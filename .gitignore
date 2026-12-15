@@ -9,3 +9,4 @@ attack_data_archive.zip
 .zircolite/
 *.pyc
 schemas/
+results-*.json

@@ -27,6 +27,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_results import Results  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -71,18 +74,19 @@ def main() -> int:
     args.sigma, args.datasets = args.sigma.resolve(), args.datasets.resolve()
     names = args.names or sorted(p.stem for p in args.sigma.glob("*.yml"))
     failed = 0
+    out = Results("sigma")
     for name in names:
         ds_file = args.datasets / name / "dataset.yml"
         rule = args.sigma / f"{name}.yml"
         if not ds_file.exists():
-            print(f"FAIL {name}: no datasets/{name}/dataset.yml")
+            out.line(f"FAIL {name}: no datasets/{name}/dataset.yml")
             failed += 1
             continue
         ds = yaml.safe_load(ds_file.read_text(encoding="utf-8"))
         checks = [("true positive", d, d.get("min_matches", 1), None) for d in ds.get("true_positive", [])]
         checks += [("benign", d, None, d.get("max_matches", 0)) for d in ds.get("benign", [])]
         if not any(c[0] == "true positive" for c in checks) or not any(c[0] == "benign" for c in checks):
-            print(f"FAIL {name}: needs at least one true-positive and one benign file")
+            out.line(f"FAIL {name}: needs at least one true-positive and one benign file")
             failed += 1
             continue
         for kind, d, lo, hi in checks:
@@ -90,13 +94,14 @@ def main() -> int:
                 events = fetch(d, ds_file.parent)
                 n = matches(args.zircolite.resolve(), rule, events, d.get("pipelines", []), d.get("zircolite_args", []))
             except RuntimeError as e:
-                print(f"FAIL {name} {kind} {d['path']}: {e}")
+                out.line(f"FAIL {name} {kind} {d['path']}: {e}")
                 failed += 1
                 continue
             ok = (lo is None or n >= lo) and (hi is None or n <= hi)
             want = f">= {lo}" if lo is not None else f"<= {hi}"
-            print(f"{'PASS' if ok else 'FAIL'} {name} {kind} {d['path']}: {n} matches (want {want})")
+            out.line(f"{'PASS' if ok else 'FAIL'} {name} {kind} {d['path']}: {n} matches (want {want})")
             failed += 0 if ok else 1
+    out.publish()
     print("all passed" if not failed else f"{failed} failed")
     return 1 if failed else 0
 

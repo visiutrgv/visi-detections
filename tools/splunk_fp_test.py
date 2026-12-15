@@ -33,6 +33,9 @@ import requests
 import urllib3
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ci_results import Results  # noqa: E402
+
 urllib3.disable_warnings()
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = "contentctl_testing_index"
@@ -96,11 +99,12 @@ def main() -> int:
 
     names = a.names or sorted(p.name for p in a.datasets.iterdir() if (p / "dataset.yml").exists())
     failed = 0
+    out = Results("splunk")
     for name in names:
         ds = yaml.safe_load((a.datasets / name / "dataset.yml").read_text(encoding="utf-8"))
         det = find_detection(name, ds)
         if not det:
-            print(f"SKIP {name}: no Splunk detection")
+            out.line(f"SKIP {name}: no Splunk detection")
             continue
         search = yaml.safe_load(det.read_text(encoding="utf-8"))["search"]
         for b in ds.get("benign", []):
@@ -120,15 +124,16 @@ def main() -> int:
                     break
                 time.sleep(5)
             else:
-                print(f"FAIL {name} benign {b['path']}: only some of {len(lines)} events were indexed")
+                out.line(f"FAIL {name} benign {b['path']}: only some of {len(lines)} events were indexed")
                 failed += 1
                 continue
             n = len(sp.search(as_search(search)))
             hi = b.get("max_matches", 0)
             ok = n <= hi
-            print(f"{'PASS' if ok else 'FAIL'} {name} benign {b['path']}: {n} results (want <= {hi})")
+            out.line(f"{'PASS' if ok else 'FAIL'} {name} benign {b['path']}: {n} results (want <= {hi})")
             failed += 0 if ok else 1
             sp.search(f'search index={INDEX} source="{source}" | delete')
+    out.publish()
     print("all passed" if not failed else f"{failed} failed")
     return 1 if failed else 0
 
