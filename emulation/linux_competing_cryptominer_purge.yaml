@@ -1,0 +1,218 @@
+rule: linux_competing_cryptominer_purge
+description: |
+  Reproduces the rival-miner purge that Linux cryptojacking droppers run before they
+  start their own miner (Trend Micro, Langflow CVE-2026-33017 campaign): a run of
+  separate "sh -c pkill ..." commands against kinsing, kdevtmpfsi, xmrig and similar
+  names, a killall over several names, a purge run as an unprivileged web user, a
+  pkill -f on a stratum pool URL, and stopping c3pool_miner.service. No miner is run:
+  the "miners" are /bin/sleep or a sleeping python3 copied or started under a miner's
+  name, and the only pool address is a .invalid host. Run as root on the disposable
+  Debian 13 range VM (Sysmon for Linux and auditd running, no internet), then roll the
+  VM back to its clean snapshot.
+
+  Feed each command block to bash on standard input (for example "bash -s < block.sh"
+  or over ssh with the block piped in), not as "bash -c '<block>'". Passed with -c, the
+  whole block (miner names and pkill included) becomes the runner's own command line:
+  the runner's bash would then match the rule itself and "pkill -f" could kill it.
+  The expect_matches counts assume stdin.
+
+  Do not record this while the XMRig emulation is running on the same VM: the purge
+  kills anything named xmrig.
+
+  On Debian /bin/sh is dash, so Sysmon reports Image /usr/bin/dash for "sh -c", and
+  /usr/bin/pkill is a symlink to pgrep, so a pkill run is reported with Image
+  /usr/bin/pgrep and "pkill ..." as its command line (the rule covers both).
+  Each "sh -c 'pkill ...'" produces two matching events: the shell (whose command line
+  contains "pkill " and the miner name) and pkill itself.
+true_positive:
+  - name: Langflow-style purge, one sh -c pkill per rival miner
+    description: |
+      Starts five sleeping decoys under rival-miner names, then runs a separate
+      "sh -c 'pkill -9 <name>'" for 15 names from the campaign's kill list, the shape
+      Trend Micro describes. 15 names x (sh + pkill) = 30 matching events.
+    expect_matches: 30
+    command: |
+      mkdir -p /tmp/.emu
+      for n in kdevtmpfsi kthreaddi dbused xmrig pdefenderd; do
+        cp /bin/sleep "/tmp/.emu/$n"
+        "/tmp/.emu/$n" 600 &
+      done
+      sleep 1
+      for n in kdevtmpfsi kinsing kingsin kthreaddi dbused pdefenderd updatecheckerd phpguard xmrig xmr-stak minerd c3pool supportxmr nanopool moneroocean; do
+        sh -c "pkill -9 $n" || true
+      done
+      sleep 1
+      kill $(jobs -p) 2>/dev/null || true
+      wait 2>/dev/null || true
+      rm -rf /tmp/.emu
+  - name: killall over several rival miner names
+    description: |
+      One killall with three rival names. psmisc (killall) may be missing on the VM;
+      then the same purge is done with one pkill using an exact-name pattern, which
+      also matches. Either way: 1 matching event.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.emu
+      for n in kdevtmpfsi kthreaddi dbused; do
+        cp /bin/sleep "/tmp/.emu/$n"
+        "/tmp/.emu/$n" 600 &
+      done
+      sleep 1
+      if command -v killall >/dev/null 2>&1; then
+        killall -q -9 kdevtmpfsi kthreaddi dbused || true
+      else
+        pkill -9 -x 'kdevtmpfsi|kthreaddi|dbused' || true
+      fi
+      sleep 1
+      kill $(jobs -p) 2>/dev/null || true
+      wait 2>/dev/null || true
+      rm -rf /tmp/.emu
+  - name: Purge run as the unprivileged web user
+    description: |
+      Droppers that land through a web application run as that application's user.
+      The user 'victim' kills a decoy kinsing it owns. runuser's own command line
+      contains "pkill" but its image is runuser, so it does not match; the sh and
+      pkill events do. 2 matching events.
+    expect_matches: 2
+    command: |
+      mkdir -p /tmp/.emu-v
+      cp /bin/sleep /tmp/.emu-v/kinsing
+      chmod 755 /tmp/.emu-v /tmp/.emu-v/kinsing
+      runuser -u victim -- /tmp/.emu-v/kinsing 600 &
+      sleep 1
+      runuser -u victim -- sh -c "pkill -9 kinsing" || true
+      sleep 1
+      pkill -9 -u victim -f /tmp/.emu-v/ 2>/dev/null || true
+      wait 2>/dev/null || true
+      rm -rf /tmp/.emu-v
+  - name: pkill -f on a stratum pool URL from bash -c
+    description: |
+      A rival "miner" (a sleeping python3 whose arguments carry a stratum pool URL on a
+      .invalid host) is killed by matching its command line. The "+" is bracketed because
+      pkill patterns are extended regular expressions (a bare "+" would be a quantifier and
+      the decoy would not be killed). bash -c with pkill plus the pkill event = 2 matching
+      events. The decoy's own start does not match.
+    expect_matches: 2
+    command: |
+      python3 -c 'import time; time.sleep(120)' -o stratum+tcp://pool.example.invalid:3333 -u WALLET --donate-level=0 &
+      sleep 1
+      bash -c "pkill -9 -f 'stratum[+]tcp://pool.example.invalid'" || true
+      sleep 1
+      kill $(jobs -p) 2>/dev/null || true
+      wait 2>/dev/null || true
+  - name: Stop and disable c3pool_miner.service
+    description: |
+      Creates a dummy c3pool_miner.service (ExecStart is /bin/sleep), starts it, then
+      stops and disables it as the campaign does. "systemctl stop" and "systemctl
+      disable" match; start and daemon-reload do not. 2 matching events.
+    expect_matches: 2
+    command: |
+      cat > /etc/systemd/system/c3pool_miner.service <<'EOF'
+      [Unit]
+      Description=VISI emulation stand-in (sleep only)
+      [Service]
+      ExecStart=/bin/sleep 600
+      [Install]
+      WantedBy=multi-user.target
+      EOF
+      systemctl daemon-reload
+      systemctl start c3pool_miner.service
+      sleep 1
+      systemctl stop c3pool_miner.service || true
+      systemctl disable c3pool_miner.service || true
+      rm -f /etc/systemd/system/c3pool_miner.service
+      systemctl daemon-reload
+benign:
+  - name: Developer kills a dev server and a node process
+    description: |
+      pkill by name and by command line on ordinary developer processes (a node
+      stand-in, copied /bin/sleep, and python3 -m http.server on loopback), twice.
+      Near miss: pkill and sh -c pkill without a miner name.
+    command: |
+      mkdir -p /tmp/benign
+      cp /bin/sleep /tmp/benign/node
+      for i in 1 2; do
+        /tmp/benign/node 300 &
+        python3 -m http.server 8765 --bind 127.0.0.1 >/dev/null 2>&1 &
+        sleep 2
+        pkill -x node || true
+        sh -c "pkill -f 'http.server 8765'" || true
+        sleep 1
+      done
+      kill $(jobs -p) 2>/dev/null || true
+      wait 2>/dev/null || true
+      rm -rf /tmp/benign
+  - name: Signal-only admin use of pkill and killall
+    description: |
+      "pkill -HUP rsyslogd" (rsyslog reopens its logs; harmless if it is not installed)
+      and "killall -USR1 nginx" (nginx is not installed; the command just fails).
+    command: |
+      pkill -HUP -x rsyslogd || true
+      if command -v killall >/dev/null 2>&1; then
+        killall -q -USR1 nginx || true
+      else
+        pkill -USR1 -x nginx || true
+      fi
+  - name: CI teardown kills browsers and Xvfb
+    description: |
+      A CI job's teardown kills chrome, chromedriver and Xvfb (stand-ins copied from
+      /bin/sleep) with one killall from sh -c, or pkill when psmisc is missing.
+    command: |
+      mkdir -p /tmp/benign
+      for n in chrome chromedriver Xvfb; do
+        cp /bin/sleep "/tmp/benign/$n"
+        "/tmp/benign/$n" 300 &
+      done
+      sleep 1
+      if command -v killall >/dev/null 2>&1; then
+        sh -c "killall -q chrome chromedriver Xvfb" || true
+      else
+        sh -c "pkill -x 'chrome|chromedriver|Xvfb'" || true
+      fi
+      sleep 1
+      kill $(jobs -p) 2>/dev/null || true
+      wait 2>/dev/null || true
+      rm -rf /tmp/benign
+  - name: Service restarts during maintenance
+    description: |
+      Stopping, starting and restarting ordinary services as an Ansible handler or an
+      apt upgrade would. Near miss for the systemctl branch: stop without a c3pool unit.
+      ssh is not touched.
+    command: |
+      systemctl stop cron || true
+      systemctl start cron || true
+      systemctl restart cron || true
+      systemctl try-restart rsyslog.service || true
+      if command -v logrotate >/dev/null 2>&1; then
+        logrotate -d /etc/logrotate.conf >/dev/null 2>&1 || true
+      fi
+  - name: Monero wallet and a game with "miner" in its name
+    description: |
+      A user closes a Monero wallet and a game called gold-miner (stand-ins copied from
+      /bin/sleep). The bare words "monero" and "miner" are left out of the rule on
+      purpose, so these must stay quiet.
+    command: |
+      mkdir -p /tmp/benign
+      cp /bin/sleep /tmp/benign/monero-wallet-gui
+      cp /bin/sleep /tmp/benign/gold-miner
+      /tmp/benign/monero-wallet-gui 300 &
+      /tmp/benign/gold-miner 300 &
+      sleep 1
+      bash -c "pkill -f /tmp/benign/monero-wallet-gui" || true
+      pkill -x gold-miner || true
+      sleep 1
+      kill $(jobs -p) 2>/dev/null || true
+      wait 2>/dev/null || true
+      rm -rf /tmp/benign
+  - name: Analyst hunts for miners without killing anything
+    description: |
+      An incident responder looks for rival-miner names and the c3pool unit with ps,
+      grep, pgrep and systemctl status. The command lines carry miner names but no
+      kill and no stop or disable, so the rule must stay quiet.
+    command: |
+      ps aux | grep -E 'kdevtmpfsi|kinsing|xmrig|c3pool' || true
+      sh -c "ps -eo pid,comm | grep -c kinsing" || true
+      pgrep -a xmrig || true
+      pgrep -af stratum || true
+      systemctl status c3pool_miner.service --no-pager || true
+      systemctl list-units --all --no-pager | grep c3pool || true

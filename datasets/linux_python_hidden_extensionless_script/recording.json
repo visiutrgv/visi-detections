@@ -1,0 +1,107 @@
+{
+ "rule": "linux_python_hidden_extensionless_script",
+ "recorded": "2026-12-15T22:52:16Z",
+ "vm": "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)",
+ "about": "6.12.105+deb13-cloud-amd64",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "system python3 runs ~/.sysinfo as a normal user",
+   "exit": 0,
+   "seconds": 9.4,
+   "sysmon_events": 104,
+   "audit_records": 761
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "python3 -u runs a module in the hidden ~/.n2 folder",
+   "exit": 0,
+   "seconds": 9.4,
+   "sysmon_events": 111,
+   "audit_records": 828
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "bundled interpreter under ~/.pyp runs ~/.sysinfo",
+   "exit": 0,
+   "seconds": 9.7,
+   "sysmon_events": 116,
+   "audit_records": 885
+  },
+  {
+   "kind": "true_positive",
+   "n": 4,
+   "name": "node parent spawns python3 on ~/.sysinfo, directly and through sh -c",
+   "exit": 0,
+   "seconds": 10.6,
+   "sysmon_events": 124,
+   "audit_records": 842
+  },
+  {
+   "kind": "true_positive",
+   "n": 5,
+   "name": "root runs a hidden extensionless script in /root",
+   "exit": 0,
+   "seconds": 9.3,
+   "sysmon_events": 100,
+   "audit_records": 677
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "python scripts with a .py extension, in and out of hidden folders",
+   "exit": 0,
+   "seconds": 8.8,
+   "sysmon_events": 129,
+   "audit_records": 1103
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "venv creation, venv interpreter and -m module runs",
+   "exit": 0,
+   "seconds": 8.6,
+   "sysmon_events": 130,
+   "audit_records": 1152
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "extensionless helpers in excluded tool folders",
+   "exit": 0,
+   "seconds": 8.4,
+   "sysmon_events": 114,
+   "audit_records": 895
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "extensionless python tool reading a hidden file as its argument",
+   "exit": 0,
+   "seconds": 8.4,
+   "sysmon_events": 114,
+   "audit_records": 828
+  },
+  {
+   "kind": "benign",
+   "n": 5,
+   "name": "hidden extensionless files run by something other than python",
+   "exit": 0,
+   "seconds": 8.4,
+   "sysmon_events": 112,
+   "audit_records": 851
+  },
+  {
+   "kind": "benign",
+   "n": 6,
+   "name": "node-gyp style node parent running a .py build helper",
+   "exit": 0,
+   "seconds": 8.4,
+   "sysmon_events": 150,
+   "audit_records": 906
+  }
+ ]
+}

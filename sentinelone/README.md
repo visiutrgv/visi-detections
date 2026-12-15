@@ -20,8 +20,8 @@ on a SentinelOne tenant you control:
 1. Install the agent on a disposable Linux VM you may attack, with no other data on it.
 2. Paste `<rule>.conf` into Event Search for the last hour, or create a STAR
    custom rule from it with the severity in `metadata.yaml`.
-3. Run the rule's emulation on that VM: `sudo tools/range/run-emulation.sh
-   emulation/<rule>.yaml` (true positives), then the benign tests.
+3. Run the rule's emulation on that VM: `sudo python3 tools/run_emulation.py
+   emulation/<rule>.yaml`, then again with `--benign`.
 4. Note whether the query returned the emulation's events and nothing from the
    benign run.
 5. Record the result in `datasets/<rule>/dataset.yml`, then regenerate:

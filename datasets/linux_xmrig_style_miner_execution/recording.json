@@ -1,0 +1,152 @@
+{
+ "rule": "linux_xmrig_style_miner_execution",
+ "recorded": "2026-12-15T22:48:42Z",
+ "vm": "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)",
+ "about": "6.12.105+deb13-cloud-amd64",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "renamed miner with an IP:port pool and wallet user",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 103,
+   "audit_records": 688
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "miner flags under nohup",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 104,
+   "audit_records": 699
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "stratum over TLS pool",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 102,
+   "audit_records": 677
+  },
+  {
+   "kind": "true_positive",
+   "n": 4,
+   "name": "xmrig run from a JSON config",
+   "exit": 0,
+   "seconds": 8.3,
+   "sysmon_events": 106,
+   "audit_records": 699
+  },
+  {
+   "kind": "true_positive",
+   "n": 5,
+   "name": "MSR modprobe child",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 104,
+   "audit_records": 699
+  },
+  {
+   "kind": "true_positive",
+   "n": 6,
+   "name": "ssh process-name masquerade",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 102,
+   "audit_records": 688
+  },
+  {
+   "kind": "true_positive",
+   "n": 7,
+   "name": "miner as an unprivileged user from shared memory",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 108,
+   "audit_records": 740
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "curl download with -o, -u and a mining port in the URL",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 98,
+   "audit_records": 666
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "wget with --user, a log file and a mining port",
+   "exit": 0,
+   "seconds": 8.1,
+   "sysmon_events": 100,
+   "audit_records": 677
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "ssh with -o options and a jump host on port 4444",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 99,
+   "audit_records": 677
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "real ssh client with -h ssh in its remote command",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 94,
+   "audit_records": 655
+  },
+  {
+   "kind": "benign",
+   "n": 5,
+   "name": "docker over ssh and a client on an ssh-named host",
+   "exit": 0,
+   "seconds": 8.1,
+   "sysmon_events": 108,
+   "audit_records": 719
+  },
+  {
+   "kind": "benign",
+   "n": 6,
+   "name": "CPU-heavy work under nice and renice",
+   "exit": 0,
+   "seconds": 8.9,
+   "sysmon_events": 101,
+   "audit_records": 703
+  },
+  {
+   "kind": "benign",
+   "n": 7,
+   "name": "database-style huge page setting",
+   "exit": 0,
+   "seconds": 8.0,
+   "sysmon_events": 95,
+   "audit_records": 666
+  },
+  {
+   "kind": "benign",
+   "n": 8,
+   "name": "modprobe dry run for the msr module",
+   "exit": 0,
+   "seconds": 8.4,
+   "sysmon_events": 94,
+   "audit_records": 655
+  },
+  {
+   "kind": "benign",
+   "n": 9,
+   "name": "binary named xmrig without a config, and a renamed tool with -c config.json",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 110,
+   "audit_records": 711
+  }
+ ]
+}

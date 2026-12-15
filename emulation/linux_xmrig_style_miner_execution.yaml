@@ -1,0 +1,166 @@
+rule: linux_xmrig_style_miner_execution
+description: |
+  Reproduces what the endpoint sees when an XMRig-style Monero miner is started on a
+  Linux server: a renamed binary in a hidden temp folder with an IP:port or stratum pool
+  and wallet user, miner-only flags (donate-level, cpu-priority, RandomX huge pages),
+  an xmrig binary driven by a JSON config, the "sh -c modprobe msr allow_writes=on"
+  child, the "-h ssh" process-name masquerade, and a miner started as an unprivileged
+  user from /dev/shm. No miner is run: every "miner" is a copy of /bin/true, which
+  ignores its arguments and exits, so only the process names, paths and command lines
+  are real. modprobe is a copy of /bin/true too, so no kernel module is loaded. Pools
+  are RFC 5737 addresses (192.0.2.10) or .invalid names; nothing leaves the VM.
+  Run as root on the disposable Debian 13 recorder VM (Sysmon for Linux, auditd, no
+  internet), rolled back to the clean snapshot afterwards.
+  Feed each command to bash on standard input (for example ssh ... 'sudo -n bash -s' <
+  command), not as a bash -c argument: the expect_matches counts assume the wrapper's own
+  command line does not contain the test strings. A bash -c wrapper would add one match
+  to each true-positive test.
+true_positive:
+  - name: renamed miner with an IP:port pool and wallet user
+    description: |
+      A copy named procq in the hidden folder /tmp/.x, started as in the Langflow
+      campaign with "-o <ip>:3333 -u <wallet>". Only the pool branch (-o host:port on a
+      mining port plus -u) matches.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/procq
+      cd /tmp/.x && ./procq -o 192.0.2.10:3333 -u 47TESTWALLETxxxxxxxx -p x -t 1 || true
+      cd / && rm -rf /tmp/.x
+  - name: miner flags under nohup
+    description: |
+      The renamed miner started in the background with nohup and the flags attackers set:
+      --donate-level=0, --cpu-priority, --randomx-1gb-pages, on a pool port (443) that is
+      not in the IP:port list, so only the flag branch matches. nohup's own command line
+      carries the same arguments, so two events match (nohup, then the miner it execs).
+    expect_matches: 2
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/procq
+      cd /tmp/.x && nohup ./procq -o 192.0.2.10:443 -u 47TESTWALLETxxxxxxxx -p x --donate-level=0 --cpu-priority=0 --randomx-1gb-pages -B >/dev/null 2>&1 || true
+      cd / && rm -rf /tmp/.x
+  - name: stratum over TLS pool
+    description: A stratum+ssl:// pool on an .invalid host with --tls.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/procq
+      cd /tmp/.x && ./procq -o stratum+ssl://pool.invalid:443 --tls -u 47TESTWALLETxxxxxxxx -p x || true
+      cd / && rm -rf /tmp/.x
+  - name: xmrig run from a JSON config
+    description: |
+      A binary named xmrig started with -c config.json, the pool and wallet only in the
+      config file. The config is written with a heredoc, so the cat that writes it has no
+      arguments that match.
+    expect_matches: 1
+    command: |
+      mkdir -p /var/tmp/.xlamb && cp /bin/true /var/tmp/.xlamb/xmrig
+      cat > /var/tmp/.xlamb/config.json <<'EOF'
+      {"donate-level": 0, "cpu": {"enabled": true}, "pools": [{"url": "stratum+tcp://pool.invalid:3333", "user": "47TESTWALLETxxxxxxxx", "pass": "x"}]}
+      EOF
+      cd /var/tmp/.xlamb && /var/tmp/.xlamb/xmrig -c config.json || true
+      cd / && rm -rf /var/tmp/.xlamb
+  - name: MSR modprobe child
+    description: |
+      XMRig running as root spawns "sh -c /sbin/modprobe msr allow_writes=on" to enable
+      its MSR mod. Here modprobe is a copy of /bin/true in /tmp/.x, so nothing is loaded.
+      Two events match: the sh -c and the modprobe stand-in it runs.
+    expect_matches: 2
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/modprobe
+      sh -c '/tmp/.x/modprobe msr allow_writes=on' || true
+      rm -rf /tmp/.x
+  - name: ssh process-name masquerade
+    description: |
+      The botnet build of XMRig 6.25.0 shows up as "ssh" with "-h ssh" and a LAN pool given
+      with -lan. bash's exec -a sets argv[0] to ssh, while the image stays
+      /tmp/.x/procq. Only the masquerade branch matches.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/procq
+      ( exec -a ssh /tmp/.x/procq -h ssh -lan 192.0.2.10 ) || true
+      rm -rf /tmp/.x
+  - name: miner as an unprivileged user from shared memory
+    description: |
+      A web-app compromise runs the miner as the service user. The copy is named kworker
+      in a hidden folder in /dev/shm (or /var/tmp if /dev/shm is mounted noexec) and
+      started by root with runuser as victim, with "-a rx/0" and an IP pool on 14444.
+      runuser's command line carries the miner's arguments, so two events match.
+    expect_matches: 2
+    command: |
+      D=/dev/shm/.k
+      findmnt -no OPTIONS /dev/shm | grep -q noexec && D=/var/tmp/.k
+      mkdir -p "$D" && cp /bin/true "$D/kworker" && chmod 755 "$D" "$D/kworker"
+      cd / && runuser -u victim -- "$D/kworker" -a rx/0 -o 192.0.2.10:14444 -u 47TESTWALLETxxxxxxxx -p x || true
+      rm -rf "$D"
+benign:
+  - name: curl download with -o, -u and a mining port in the URL
+    description: |
+      Near miss for the pool branch: -o and -u are both present and the URL is on port
+      3333, but -o is followed by an output file, not host:port. The host is unreachable,
+      so curl fails within 3 seconds.
+    command: |
+      mkdir -p /tmp/b
+      curl -s --max-time 3 -u lab:lab -o /tmp/b/out.html http://192.0.2.10:3333/status || true
+      rm -rf /tmp/b
+  - name: wget with --user, a log file and a mining port
+    description: |
+      Near miss for the pool branch: --user and -o are present and the URL uses port 4444,
+      but -o names a log file.
+    command: |
+      mkdir -p /tmp/b
+      wget -q --tries=1 --timeout=2 --user=lab -o /tmp/b/wget.log -O /tmp/b/page http://192.0.2.10:4444/ || true
+      rm -rf /tmp/b
+  - name: ssh with -o options and a jump host on port 4444
+    description: |
+      Near miss for the pool branch: "-o ProxyJump=jump.invalid:4444" is an -o value with
+      host:port on a mining port, but there is no -u or --user. The jump host does not
+      resolve, so ssh fails at once.
+    command: |
+      ssh -o BatchMode=yes -o ConnectTimeout=2 -o StrictHostKeyChecking=no -o ProxyJump=jump.invalid:4444 lab@192.0.2.10 true || true
+  - name: real ssh client with -h ssh in its remote command
+    description: |
+      Near miss for the masquerade branch: the command line contains " -h ssh" (a remote
+      pg_isready against a host named ssh), but the image is the real /usr/bin/ssh.
+    command: |
+      /usr/bin/ssh -o BatchMode=yes -o ConnectTimeout=2 -o StrictHostKeyChecking=no lab@192.0.2.10 pg_isready -h ssh || true
+  - name: docker over ssh and a client on an ssh-named host
+    description: |
+      Near misses for the masquerade branch: "docker -H ssh://host" (remote Docker over
+      ssh) and "psql -h ssh-gw..." (a database behind a host whose name starts with ssh).
+      Neither has -h followed by the bare word ssh. docker and psql are not installed, so
+      both are copies of /bin/true named docker and psql.
+    command: |
+      mkdir -p /tmp/b && cp /bin/true /tmp/b/docker && cp /bin/true /tmp/b/psql
+      /tmp/b/docker -H ssh://lab@192.0.2.10 ps || true
+      /tmp/b/psql -h ssh-gw.invalid -U app -d app -c 'select 1' || true
+      rm -rf /tmp/b
+  - name: CPU-heavy work under nice and renice
+    description: |
+      Ordinary CPU-bound work with priority changes and no miner flags (the benign set's
+      nice/renice and CPU benchmark runs; stress-ng and sysbench are not installed).
+    command: |
+      nice -n 10 python3 -c 'print(sum(i * i for i in range(3 * 10**6)))'
+      sleep 30 &
+      renice -n 5 -p $! >/dev/null
+      kill $! 2>/dev/null || true
+  - name: database-style huge page setting
+    description: |
+      Near miss for the huge-page flags: a database host sets vm.nr_hugepages with sysctl.
+      It is set to its current value, so nothing changes.
+    command: |
+      sysctl -w vm.nr_hugepages="$(sysctl -n vm.nr_hugepages)"
+  - name: modprobe dry run for the msr module
+    description: |
+      Near miss for the MSR branch: an admin checks the msr module with modprobe -n (dry
+      run, nothing is loaded); there is no allow_writes=on.
+    command: |
+      modprobe -n -v msr || true
+  - name: binary named xmrig without a config, and a renamed tool with -c config.json
+    description: |
+      Near misses for the config branch: a file named xmrig run with --version (no JSON
+      config), and an ordinary service binary started with "-c config.json" whose name is
+      not xmrig. Both are copies of /bin/true.
+    command: |
+      mkdir -p /tmp/b && cp /bin/true /tmp/b/xmrig && cp /bin/true /tmp/b/appd
+      printf '{"listen": "127.0.0.1:8080"}\n' > /tmp/b/config.json
+      /tmp/b/xmrig --version || true
+      cd /tmp/b && ./appd -c config.json || true
+      cd / && rm -rf /tmp/b

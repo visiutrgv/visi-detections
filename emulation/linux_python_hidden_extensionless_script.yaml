@@ -1,0 +1,119 @@
+rule: linux_python_hidden_extensionless_script
+description: |
+  Reproduces what the endpoint sees when the BeaverTail loader starts the
+  InvisibleFerret Python stage in the "Contagious Interview" campaign: a Python
+  interpreter (the system one, or a copy under a hidden ~/.pyp folder) running a
+  hidden, extensionless file in a home directory (~/.sysinfo, ~/.n2/pay). The
+  "stage" is a three-line Python script that prints the host name and sleeps for
+  one second. Nothing is downloaded and nothing connects to the network.
+  Run every command as root on the disposable Debian 13 VM (no internet), in
+  order, then roll the VM back. Node.js is not installed: the Node parent is
+  emulated with a copy of /bin/bash named node, which gives the same process
+  tree shape (node -> python3) but not a real Node.js runtime.
+true_positive:
+  - name: system python3 runs ~/.sysinfo as a normal user
+    description: The eSentire-observed loader shape, with the system interpreter. One python3 process, command line "python3 /home/victim/.sysinfo".
+    expect_matches: 1
+    command: |
+      set -e
+      runuser -u victim -- bash -c 'printf "import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n" > /home/victim/.sysinfo'
+      runuser -u victim -- python3 /home/victim/.sysinfo
+      rm -f /home/victim/.sysinfo
+  - name: python3 -u runs a module in the hidden ~/.n2 folder
+    description: InvisibleFerret modules live as extensionless files in ~/.n2 (pay, bow, mlip). Also checks that a single-dash interpreter flag is allowed. One python3 process.
+    expect_matches: 1
+    command: |
+      set -e
+      runuser -u victim -- mkdir -p /home/victim/.n2
+      runuser -u victim -- bash -c 'printf "import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n" > /home/victim/.n2/pay'
+      runuser -u victim -- python3 -u /home/victim/.n2/pay
+      rm -rf /home/victim/.n2
+  - name: bundled interpreter under ~/.pyp runs ~/.sysinfo
+    description: BeaverTail unpacks a portable Python into a hidden .pyp folder and runs the loader with it. Here /usr/bin/python3 is copied to ~/.pyp/python. The copy finds the system standard library through its built-in prefix; if it prints a path warning the process creation event is still recorded. One process.
+    expect_matches: 1
+    command: |
+      set -e
+      runuser -u victim -- mkdir -p /home/victim/.pyp
+      runuser -u victim -- cp "$(readlink -f /usr/bin/python3)" /home/victim/.pyp/python
+      runuser -u victim -- bash -c 'printf "import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n" > /home/victim/.sysinfo'
+      runuser -u victim -- /home/victim/.pyp/python /home/victim/.sysinfo || true
+      rm -rf /home/victim/.pyp /home/victim/.sysinfo
+  - name: node parent spawns python3 on ~/.sysinfo, directly and through sh -c
+    description: |
+      The BeaverTail process tree. Node.js is not installed, so /bin/bash is copied to
+      /tmp/visi-node/node and run with -c; "; true" keeps bash from exec-ing in place so
+      python3 gets node as its parent. The second run adds the sh -c intermediate that
+      child_process.exec produces. Two python3 processes match; the node and sh
+      processes do not (their image is not python).
+    expect_matches: 2
+    command: |
+      set -e
+      mkdir -p /tmp/visi-node && cp /bin/bash /tmp/visi-node/node && chmod 755 /tmp/visi-node /tmp/visi-node/node
+      runuser -u victim -- bash -c 'printf "import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n" > /home/victim/.sysinfo'
+      runuser -u victim -- /tmp/visi-node/node -c 'python3 /home/victim/.sysinfo; true'
+      runuser -u victim -- /tmp/visi-node/node -c "sh -c 'python3 /home/victim/.sysinfo'; true"
+      rm -rf /tmp/visi-node /home/victim/.sysinfo
+  - name: root runs a hidden extensionless script in /root
+    description: Same shape in root's home, run with the versioned interpreter path (/usr/bin/python3.13 on Debian 13) and -B. One process.
+    expect_matches: 1
+    command: |
+      set -e
+      printf 'import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n' > /root/.sysupd
+      "$(readlink -f /usr/bin/python3)" -B /root/.sysupd
+      rm -f /root/.sysupd
+benign:
+  - name: python scripts with a .py extension, in and out of hidden folders
+    description: Ordinary developer runs (python3 manage.py style, a dotfile installer, a helper under ~/.config). Near miss on the extension check.
+    command: |
+      set -e
+      runuser -u victim -- mkdir -p /home/victim/dotfiles /home/victim/.config/visi /home/victim/proj
+      for f in /home/victim/dotfiles/install.py /home/victim/.config/visi/tool.py /home/victim/proj/manage.py; do
+        runuser -u victim -- bash -c "printf 'print(\"ok\")\n' > $f"
+      done
+      runuser -u victim -- python3 /home/victim/dotfiles/install.py
+      runuser -u victim -- python3 /home/victim/.config/visi/tool.py
+      runuser -u victim -- bash -c 'cd /home/victim/proj && python3 manage.py'
+      rm -rf /home/victim/dotfiles /home/victim/.config/visi /home/victim/proj
+  - name: venv creation, venv interpreter and -m module runs
+    description: python3 -m venv into ~/.venv, the venv interpreter running a script, and python3 -m json.tool on a hidden file. Near miss on the hidden path and the -m exclusion.
+    command: |
+      set -e
+      runuser -u victim -- python3 -m venv --without-pip /home/victim/.venv
+      runuser -u victim -- bash -c 'printf "print(\"app\")\n" > /home/victim/app.py; printf "{\"a\": 1}\n" > /home/victim/.settings.json'
+      runuser -u victim -- /home/victim/.venv/bin/python /home/victim/app.py
+      runuser -u victim -- python3 -m json.tool /home/victim/.settings.json
+      rm -rf /home/victim/.venv /home/victim/app.py /home/victim/.settings.json
+  - name: extensionless helpers in excluded tool folders
+    description: Extensionless Python helpers in ~/.cache and ~/.local (the kind pipx, pyenv and IDE servers leave there). Near miss that exercises the tool-folder exclusion.
+    command: |
+      set -e
+      runuser -u victim -- mkdir -p /home/victim/.cache /home/victim/.local
+      runuser -u victim -- bash -c 'printf "print(\"helper\")\n" > /home/victim/.cache/helper; printf "print(\"helper\")\n" > /home/victim/.local/helper'
+      runuser -u victim -- python3 /home/victim/.cache/helper
+      runuser -u victim -- python3 /home/victim/.local/helper
+      rm -f /home/victim/.cache/helper /home/victim/.local/helper
+  - name: extensionless python tool reading a hidden file as its argument
+    description: A normal extensionless Python tool (like many /usr/bin scripts) given a hidden extensionless dotfile (created by the test, so it does not depend on /etc/skel) as an argument. The script itself is not hidden. Near miss on the hidden path appearing at the end of the command line.
+    command: |
+      set -e
+      mkdir -p /tmp/visi-tool && printf 'import sys\nprint(len(open(sys.argv[1]).read()))\n' > /tmp/visi-tool/cfgcheck && chmod 755 /tmp/visi-tool /tmp/visi-tool/cfgcheck
+      runuser -u victim -- bash -c 'printf "colour=1\n" > /home/victim/.visicfg'
+      runuser -u victim -- python3 /tmp/visi-tool/cfgcheck /home/victim/.visicfg
+      runuser -u victim -- python3 -c 'import sys; print(sys.argv[1])' /home/victim/.visicfg
+      rm -rf /tmp/visi-tool /home/victim/.visicfg
+  - name: hidden extensionless files run by something other than python
+    description: A shell sourcing ~/.profile and running a hidden extensionless shell script, and cat on the BeaverTail-style file name. Near miss on the interpreter check.
+    command: |
+      set -e
+      runuser -u victim -- bash -c 'printf "echo hi\n" > /home/victim/.sysinfo'
+      runuser -u victim -- bash /home/victim/.sysinfo
+      runuser -u victim -- sh /home/victim/.profile
+      runuser -u victim -- cat /home/victim/.sysinfo
+      rm -f /home/victim/.sysinfo
+  - name: node-gyp style node parent running a .py build helper
+    description: npm installs with native builds have node spawn python3 on gyp_main.py. Emulated with a bash copy named node, as in the true-positive test. Near miss on the node parent.
+    command: |
+      set -e
+      mkdir -p /tmp/visi-node/gyp && cp /bin/bash /tmp/visi-node/node && printf 'print("gyp 0.0")\n' > /tmp/visi-node/gyp/gyp_main.py && chmod -R 755 /tmp/visi-node
+      runuser -u victim -- /tmp/visi-node/node -c 'python3 /tmp/visi-node/gyp/gyp_main.py --version; true'
+      rm -rf /tmp/visi-node
