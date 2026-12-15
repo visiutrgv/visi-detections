@@ -68,6 +68,7 @@ def main() -> int:
     ap.add_argument("--datasets", type=Path, default=ROOT / "datasets", help="folder of <rule>/dataset.yml")
     ap.add_argument("names", nargs="*")
     args = ap.parse_args()
+    args.sigma, args.datasets = args.sigma.resolve(), args.datasets.resolve()
     names = args.names or sorted(p.stem for p in args.sigma.glob("*.yml"))
     failed = 0
     for name in names:
