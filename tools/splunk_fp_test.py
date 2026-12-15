@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""False-positive test for the Splunk detections, run after `contentctl-ng test run`.
+
+contentctl-ng only checks that a detection finds its attack data. This script
+replays each rule's benign files into the same test Splunk, runs the
+detection's search over them and fails if it returns more than `max_matches`
+(default 0). It then deletes the replayed events, so each file is judged alone.
+
+    python tools/splunk_fp_test.py [--datasets DIR] [name ...]
+
+Which detection: datasets/<name>/dataset.yml may set `splunk_detection` (a path
+under content/ or the upstream checkout .upstream/); otherwise
+content/detections/**/<name>.yml. Only benign entries with a `sourcetype` are
+replayed.
+
+The test Splunk is the throwaway container `contentctl-ng install --provision`
+starts (admin password from SPLUNK_PASSWORD, default contentctl-ng's). This
+script gives admin the can_delete role there and adds a HEC token, so never
+point it at a real Splunk.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+import uuid
+from pathlib import Path
+
+import requests
+import urllib3
+import yaml
+
+urllib3.disable_warnings()
+ROOT = Path(__file__).resolve().parent.parent
+INDEX = "contentctl_testing_index"
+APP = "DA-ESS-ContentUpdate"
+
+
+class Splunk:
+    def __init__(self, base: str, user: str, password: str):
+        self.base = base.rstrip("/")
+        self.s = requests.Session()
+        self.s.auth = (user, password)
+        self.s.verify = False
+        self.user = user
+
+    def post(self, path: str, **data):
+        r = self.s.post(f"{self.base}{path}", data={**data, "output_mode": "json"}, timeout=120)
+        if r.status_code >= 400 and r.status_code != 409:
+            raise RuntimeError(f"POST {path}: {r.status_code} {r.text[:500]}")
+        return r.json() if r.text else {}
+
+    def search(self, spl: str) -> list[dict]:
+        job = self.post(f"/servicesNS/{self.user}/{APP}/search/jobs", search=spl, exec_mode="blocking",
+                        earliest_time="0", latest_time="now", max_count="10000")
+        r = self.s.get(f"{self.base}/servicesNS/{self.user}/{APP}/search/jobs/{job['sid']}/results",
+                       params={"output_mode": "json", "count": 0}, timeout=120)
+        r.raise_for_status()
+        return r.json().get("results", [])
+
+
+def find_detection(name: str, ds: dict) -> Path | None:
+    if ds.get("splunk_detection"):
+        for base in (ROOT / "content", ROOT / ".upstream"):
+            p = base / ds["splunk_detection"]
+            if p.exists():
+                return p
+        return None
+    hits = list((ROOT / "content" / "detections").rglob(f"{name}.yml"))
+    return hits[0] if hits else None
+
+
+def as_search(spl: str) -> str:
+    spl = spl.strip()
+    return spl if spl.startswith("|") else f"search {spl}"
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--splunk", default="https://localhost:8089")
+    ap.add_argument("--hec", default="https://localhost:8088")
+    ap.add_argument("--user", default="admin")
+    ap.add_argument("--datasets", type=Path, default=ROOT / "datasets")
+    ap.add_argument("names", nargs="*")
+    a = ap.parse_args()
+    sp = Splunk(a.splunk, a.user, os.environ.get("SPLUNK_PASSWORD", "Chang3d!"))
+
+    sp.post(f"/services/authorization/users/{a.user}", roles=["admin", "can_delete"])
+    token = str(uuid.uuid4())
+    sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http/http", disabled="0")
+    sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http", name="visi-fp-test", token=token,
+            index=INDEX, indexes=INDEX)
+
+    names = a.names or sorted(p.name for p in a.datasets.iterdir() if (p / "dataset.yml").exists())
+    failed = 0
+    for name in names:
+        ds = yaml.safe_load((a.datasets / name / "dataset.yml").read_text(encoding="utf-8"))
+        det = find_detection(name, ds)
+        if not det:
+            print(f"SKIP {name}: no Splunk detection")
+            continue
+        search = yaml.safe_load(det.read_text(encoding="utf-8"))["search"]
+        for b in ds.get("benign", []):
+            if not b.get("sourcetype"):
+                continue
+            run = uuid.uuid4().hex[:10]
+            source = f"{b.get('source', 'visi_benign')}#{run}"
+            lines = [l for l in (a.datasets / name / b["path"]).read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
+            body = "\n".join(json.dumps({"event": l, "sourcetype": b["sourcetype"], "source": source, "index": INDEX}) for l in lines)
+            r = requests.post(f"{a.hec}/services/collector/event", data=body.encode(), verify=False, timeout=300,
+                              headers={"Authorization": f"Splunk {token}"})
+            r.raise_for_status()
+            count_spl = f'search index={INDEX} source="{source}" | stats count'
+            for _ in range(60):
+                got = sp.search(count_spl)
+                if got and int(got[0]["count"]) >= len(lines):
+                    break
+                time.sleep(5)
+            else:
+                print(f"FAIL {name} benign {b['path']}: only some of {len(lines)} events were indexed")
+                failed += 1
+                continue
+            n = len(sp.search(as_search(search)))
+            hi = b.get("max_matches", 0)
+            ok = n <= hi
+            print(f"{'PASS' if ok else 'FAIL'} {name} benign {b['path']}: {n} results (want <= {hi})")
+            failed += 0 if ok else 1
+            sp.search(f'search index={INDEX} source="{source}" | delete')
+    print("all passed" if not failed else f"{failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

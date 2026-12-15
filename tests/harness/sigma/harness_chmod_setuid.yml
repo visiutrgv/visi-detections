@@ -1,0 +1,31 @@
+title: Harness Check - Setuid or Setgid Bit Set With Chmod
+id: 6a0f7d2e-5b3c-4e8a-9c41-2f7d0b1e9a01
+status: test
+description: |
+    Test fixture for the VISI detections harness, not a published rule. It mirrors
+    Splunk's "Linux Setuid Using Chmod Utility" so the same public dataset proves the
+    Sigma (Zircolite) and Splunk (contentctl-ng) paths agree.
+references:
+    - https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_setuid_using_chmod_utility.yml
+author: VISI
+date: 2026-12-15
+tags:
+    - attack.privilege_escalation
+    - attack.t1548.001
+logsource:
+    product: linux
+    category: process_creation
+detection:
+    selection_img:
+        - Image|endswith: '/chmod'
+        - CommandLine|contains: 'chmod '
+    selection_flag:
+        CommandLine|contains:
+            - ' g+s '
+            - ' u+s '
+            - ' 4777 '
+            - ' 4577 '
+    condition: all of selection_*
+falsepositives:
+    - Administrators setting setuid or setgid bits on purpose
+level: medium

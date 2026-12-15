@@ -1,0 +1,11 @@
+.venv/
+.venv-s1/
+__pycache__/
+dist/
+testing_artifacts/
+contentctl_ng_*.log
+attack_data_archive.zip
+.upstream/
+.zircolite/
+*.pyc
+schemas/

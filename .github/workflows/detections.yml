@@ -1,0 +1,102 @@
+name: detections
+on:
+  pull_request:
+    paths: [sigma/**, datasets/**, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+  push:
+    branches: [main]
+    paths: [sigma/**, datasets/**, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  ZIRCOLITE_SHA: b5e15df09eb0e1eb9d812b36a11a8ecef97817e3 # v4.11.0
+  CONTENTCTL_NG: contentctl-ng==1.2.3
+
+jobs:
+  sigma:
+    name: Sigma rules against recorded data
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: SentinelOne conversion is up to date
+        run: |
+          python -m venv /tmp/s1 && /tmp/s1/bin/pip install -q -r tools/requirements-s1.txt
+          /tmp/s1/bin/python tools/s1_convert.py --check
+      - name: Install Zircolite
+        run: |
+          git clone -q https://github.com/wagga40/Zircolite.git /tmp/zircolite
+          git -C /tmp/zircolite checkout -q "$ZIRCOLITE_SHA"
+          python -m venv /tmp/zv && /tmp/zv/bin/pip install -q /tmp/zircolite
+      - name: Harness check (public Splunk dataset)
+        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --sigma tests/harness/sigma --datasets tests/harness/datasets
+      - name: True-positive and benign tests
+        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py
+
+  splunk:
+    name: Splunk detections (contentctl-ng)
+    runs-on: ubuntu-latest
+    env:
+      SPLUNKBASE_USERNAME: ${{ secrets.SPLUNKBASE_USERNAME }}
+      SPLUNKBASE_PASSWORD: ${{ secrets.SPLUNKBASE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - name: Check out splunk/security_content (develop) next to ours
+        uses: actions/checkout@v4
+        with:
+          repository: splunk/security_content
+          ref: develop
+          path: .upstream
+          lfs: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -q "$CONTENTCTL_NG" -r tools/requirements-splunk.txt
+      - name: Build Splunk's content with ours added
+        working-directory: .upstream
+        run: contentctl-ng build --content-dirs '[".", "../content"]'
+      - name: Which detections to test
+        id: pick
+        run: |
+          ours=$(cd content && find detections -name '*.yml' | sort | paste -sd, -)
+          smoke=$(grep -v '^#' tools/splunk_smoke.txt | paste -sd, -)
+          echo "paths=$(echo "$ours,$smoke" | sed 's/^,//;s/,$//')" >> "$GITHUB_OUTPUT"
+      - name: Plan unit tests
+        working-directory: .upstream
+        run: |
+          contentctl-ng test plan --content-dirs '[".", "../content"]' --test-type detection.unit \
+            --mode SELECTED --detection-paths '${{ steps.pick.outputs.paths }}' --plan-output ../plan.yml
+      - name: Start a test Splunk and install the content
+        if: env.SPLUNKBASE_USERNAME != ''
+        working-directory: .upstream
+        run: |
+          contentctl-ng install --content-dirs '[".", "../content"]' --provision --splunkbase-unrestricted-only \
+            --splunkbase-username "$SPLUNKBASE_USERNAME" --splunkbase-password "$SPLUNKBASE_PASSWORD"
+      - name: Run the plan (true positives)
+        if: env.SPLUNKBASE_USERNAME != ''
+        working-directory: .upstream
+        run: contentctl-ng test run --plan-input ../plan.yml --post-test-behavior NEVER_PAUSE
+      - name: Benign data (false positives)
+        if: env.SPLUNKBASE_USERNAME != ''
+        run: |
+          python tools/splunk_fp_test.py --datasets tests/harness/datasets
+          python tools/splunk_fp_test.py
+      - name: No Splunkbase login
+        if: env.SPLUNKBASE_USERNAME == ''
+        run: echo "::warning::SPLUNKBASE_USERNAME and SPLUNKBASE_PASSWORD are not set, so Splunk was not started; build and plan only."
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: splunk-test-results
+          path: |
+            .upstream/testing_artifacts/
+            .upstream/contentctl_ng_*.log
+            plan.yml
+          if-no-files-found: ignore
