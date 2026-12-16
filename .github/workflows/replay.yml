@@ -4,9 +4,12 @@ on:
     paths: [sigma/**, datasets/**, baseline/manifest.yml, baseline/README.md, tools/**, replay/**, LICENSE, .dockerignore, .github/workflows/replay.yml]
   # Every commit on main gets an image tagged with it, so any published result can be rerun in the
   # image of the commit that produced it (the layers are cached, so a commit that changes nothing
-  # the image holds costs little).
+  # the image holds costs little). The exception is a commit that only changes owners.json, which
+  # VISI TIP writes and the image never holds: the research site replays at the last commit that
+  # changed anything but owners.json, so it uses that commit's image instead.
   push:
     branches: [main]
+    paths-ignore: [owners.json]
   workflow_dispatch:
 permissions:
   contents: read
