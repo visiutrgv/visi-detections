@@ -1,10 +1,10 @@
 name: detections
 on:
   pull_request:
-    paths: [sigma/**, datasets/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+    paths: [sigma/**, datasets/**, emulation/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+    paths: [sigma/**, datasets/**, emulation/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -28,6 +28,10 @@ jobs:
         run: |
           python -m venv /tmp/s1 && /tmp/s1/bin/pip install -q -r tools/requirements-s1.txt
           /tmp/s1/bin/python tools/s1_convert.py --check
+      - name: Emulations pass the lint (tools/emulation_lint.py)
+        run: |
+          pip install -q "pyyaml>=6"
+          python tools/emulation_lint.py emulation/*.yaml
       - name: Install Zircolite
         run: |
           git clone -q https://github.com/wagga40/Zircolite.git /tmp/zircolite

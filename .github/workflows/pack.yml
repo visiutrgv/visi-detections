@@ -1,0 +1,103 @@
+name: weekly pack
+# Every Monday: if any rule changed since the last pack, rerun the Sigma tests (the same steps as
+# detections.yml) on main and, only if they pass, publish visi-detections-pack-<date>.zip as the
+# GitHub release pack-<date>. tools/pack.py builds the zip and its PACK.md (the release notes).
+on:
+  schedule:
+    - cron: "0 16 * * 1"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build a pack even if no rule changed since the last one
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+env:
+  ZIRCOLITE_SHA: b5e15df09eb0e1eb9d812b36a11a8ecef97817e3 # v4.11.0, same as detections.yml
+
+jobs:
+  pack:
+    name: Test and publish the weekly pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: weekly-pack
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "pyyaml>=6"
+      - name: Anything new since the last pack?
+        id: changed
+        run: |
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          python tools/pack.py changed --date "$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+      - name: No rule changed
+        if: steps.changed.outputs.changed != 'true' && inputs.force != true
+        run: echo "::notice::No rule changed since ${{ steps.changed.outputs.previous }}; no pack this week."
+      - name: SentinelOne conversion is up to date
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: |
+          python -m venv /tmp/s1 && /tmp/s1/bin/pip install -q -r tools/requirements-s1.txt
+          /tmp/s1/bin/python tools/s1_convert.py --check
+      - name: Emulations pass the lint
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: python tools/emulation_lint.py emulation/*.yaml
+      - name: Install Zircolite
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: |
+          git clone -q https://github.com/wagga40/Zircolite.git /tmp/zircolite
+          git -C /tmp/zircolite checkout -q "$ZIRCOLITE_SHA"
+          python -m venv /tmp/zv && /tmp/zv/bin/pip install -q /tmp/zircolite
+      - name: Unit tests for the test tools
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: /tmp/zv/bin/python -m unittest discover -s tests/unit -t . -v
+      - name: Harness check (public Splunk dataset)
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --sigma tests/harness/sigma --datasets tests/harness/datasets --no-baseline
+      - name: Cache benign baseline downloads
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        uses: actions/cache@v4
+        with:
+          path: |
+            baseline/**/*.gz
+          key: baseline-${{ hashFiles('baseline/manifest.yml') }}
+          restore-keys: baseline-
+      - name: True-positive, benign and baseline tests
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --evidence evidence
+      - name: Build the pack
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        run: /tmp/zv/bin/python tools/pack.py build --evidence evidence --out dist --date "${{ steps.changed.outputs.date }}" --commit "$GITHUB_SHA"
+      - name: Publish the release
+        if: steps.changed.outputs.changed == 'true' || inputs.force == true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATE: ${{ steps.changed.outputs.date }}
+        run: |
+          tag="pack-$DATE"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::Release $tag already exists; not replacing it."
+            exit 0
+          fi
+          gh release create "$tag" "dist/visi-detections-pack-$DATE.zip" \
+            --target "$GITHUB_SHA" --title "Detection pack $DATE" --notes-file dist/PACK.md
+          cat dist/PACK.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always() && (steps.changed.outputs.changed == 'true' || inputs.force == true)
+        with:
+          name: pack-evidence
+          path: |
+            evidence/
+            dist/
+          if-no-files-found: ignore
