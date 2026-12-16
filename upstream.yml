@@ -1,0 +1,9 @@
+# Where each rule has been offered upstream: a list, one entry per submission.
+#   rule:   name of the rule in sigma/
+#   target: SigmaHQ/sigma, splunk/security_content, splunk/attack_data or Sentinel-One/ai-siem
+#   url:    the pull request, or null when it is not opened yet
+#   note:   what the submission is and where it stands, in a sentence
+- rule: linux_xmrig_style_miner_execution
+  target: SigmaHQ/sigma
+  url: null
+  note: extends proc_creation_lnx_crypto_mining; prepared, not opened

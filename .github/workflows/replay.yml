@@ -1,0 +1,78 @@
+name: replay image
+on:
+  pull_request:
+    paths: [sigma/**, datasets/**, baseline/manifest.yml, baseline/README.md, tools/**, replay/**, LICENSE, .dockerignore, .github/workflows/replay.yml]
+  push:
+    branches: [main]
+    paths: [sigma/**, datasets/**, baseline/manifest.yml, baseline/README.md, tools/**, replay/**, LICENSE, .dockerignore, .github/workflows/replay.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/visiutrgv/visi-replay
+  ZIRCOLITE_SHA: b5e15df09eb0e1eb9d812b36a11a8ecef97817e3 # v4.11.0, same as detections.yml
+
+jobs:
+  build:
+    name: Build and smoke-test the image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: replay/Dockerfile
+          build-args: ZIRCOLITE_SHA=${{ env.ZIRCOLITE_SHA }}
+          load: true
+          push: false
+          tags: visi-replay:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test (list, test)
+        run: |
+          docker run --rm visi-replay:ci list
+          docker run --rm visi-replay:ci test
+      - name: Smoke test (scan a recorded file, read-only mount)
+        run: |
+          f=$(ls datasets/*/tp-sysmon_linux.log | head -n 1)
+          docker run --rm -v "$PWD/$(dirname "$f"):/logs:ro" visi-replay:ci scan "/logs/$(basename "$f")"
+
+  publish:
+    name: Push to ghcr.io
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Short commit
+        id: sha
+        run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: replay/Dockerfile
+          build-args: ZIRCOLITE_SHA=${{ env.ZIRCOLITE_SHA }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
+          cache-from: type=gha
+      - name: Smoke test the pushed image
+        run: docker run --rm "$IMAGE:sha-${{ steps.sha.outputs.short }}" test

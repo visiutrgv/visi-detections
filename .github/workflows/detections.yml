@@ -1,10 +1,10 @@
 name: detections
 on:
   pull_request:
-    paths: [sigma/**, datasets/**, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+    paths: [sigma/**, datasets/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+    paths: [sigma/**, datasets/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -33,10 +33,28 @@ jobs:
           git clone -q https://github.com/wagga40/Zircolite.git /tmp/zircolite
           git -C /tmp/zircolite checkout -q "$ZIRCOLITE_SHA"
           python -m venv /tmp/zv && /tmp/zv/bin/pip install -q /tmp/zircolite
+      - name: Unit tests for the test tools
+        run: /tmp/zv/bin/python -m unittest discover -s tests/unit -t . -v
       - name: Harness check (public Splunk dataset)
-        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --sigma tests/harness/sigma --datasets tests/harness/datasets
-      - name: True-positive and benign tests
-        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py
+        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --sigma tests/harness/sigma --datasets tests/harness/datasets --no-baseline
+      - name: Cache benign baseline downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            baseline/**/*.gz
+          key: baseline-${{ hashFiles('baseline/manifest.yml') }}
+          restore-keys: baseline-
+      - name: True-positive, benign and baseline tests
+        run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --evidence evidence
+      - name: Upload public evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-evidence
+          path: |
+            evidence/
+            results-sigma.json
+          if-no-files-found: ignore
 
   splunk:
     name: Splunk detections (contentctl-ng)

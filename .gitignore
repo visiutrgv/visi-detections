@@ -10,3 +10,8 @@ attack_data_archive.zip
 *.pyc
 schemas/
 results-*.json
+# Baseline downloads (see baseline/README.md); only the manifest and README are tracked.
+baseline/*
+!baseline/manifest.yml
+!baseline/README.md
+evidence/

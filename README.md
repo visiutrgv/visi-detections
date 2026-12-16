@@ -10,7 +10,10 @@ and recorded benign activity before it is published.
 | `emulation/<rule>.yaml` | How the true-positive and benign data were made, as Atomic Red Team-style tests, so anyone can record them again. |
 | `content/` | The same rules for Splunk, in [splunk/security_content](https://github.com/splunk/security_content) format, tested with Splunk's own `contentctl-ng`. |
 | `sentinelone/` | The same rules for SentinelOne (PowerQuery, usable as STAR rules), generated from `sigma/` in [Sentinel-One/ai-siem](https://github.com/Sentinel-One/ai-siem) layout. |
-| `tools/` | The converter, the test runners and the range recorder. |
+| `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it. |
+| `tools/` | The converter, the test runners, `visi_replay.py` and the range recorder. |
+| `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
+| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne) and where that stands. |
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
 
@@ -31,13 +34,64 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
    secrets `SPLUNKBASE_USERNAME` and `SPLUNKBASE_PASSWORD`; without them it only
    builds and plans.
 
-Run the Sigma tests yourself (Python 3.12 or later):
+Step 1 also replays every rule against the shared [benign baseline](#benign-baseline),
+and writes per-rule evidence (the matched events, event counts and baseline
+totals) that the public results pages are built from.
+
+## Replay it yourself
+
+One command reruns every test the way CI does: each rule over its recorded
+attack and benign data, then over the benign baseline.
+
+```sh
+docker run --rm ghcr.io/visiutrgv/visi-replay test
+```
+
+Run our rules over your own Sysmon for Linux log (one XML event per line, plain
+or `.gz`). The log is mounted read-only, Zircolite runs inside the container
+and nothing is uploaded:
+
+```sh
+docker run --rm -v "$PWD:/logs:ro" ghcr.io/visiutrgv/visi-replay scan /logs/sysmon.log
+```
+
+Syslog lines with a `sysmon[pid]: ` prefix are fine; the prefix is stripped
+and lines that are not Sysmon events are skipped. The container runs as a
+non-root user, so it cannot read a log only you can read. Run
+`chmod a+r sysmon.log` first, or add `--user "$(id -u)"` to the command.
+
+`visi-replay list` shows the rules; `scan --rule <name>` limits a scan to one
+rule. Exit codes: 0 when the tests pass (and for any scan that ran, matches or
+not), 1 when a test fails, 2 for a usage error.
+
+Without Docker (Python 3.12 or later), with Zircolite at the same commit as CI:
 
 ```sh
 git clone https://github.com/wagga40/Zircolite.git /tmp/zircolite
-python -m venv /tmp/zv && /tmp/zv/bin/pip install /tmp/zircolite
-/tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py
+git -C /tmp/zircolite checkout b5e15df09eb0e1eb9d812b36a11a8ecef97817e3   # v4.11.0
+python -m venv /tmp/zv && /tmp/zv/bin/pip install /tmp/zircolite pyyaml
+/tmp/zv/bin/python tools/visi_replay.py --help
+/tmp/zv/bin/python tools/visi_replay.py test --zircolite /tmp/zircolite/zircolite.py
+/tmp/zv/bin/python tools/visi_replay.py scan --zircolite /tmp/zircolite/zircolite.py /var/log/sysmon.log
 ```
+
+`tools/sigma_test.py` is the same test without the summary table, as CI runs it:
+`--no-baseline` skips the baseline and `--evidence DIR` writes the per-rule
+evidence JSON. The unit tests for these tools run with `python -m unittest`.
+
+## Benign baseline
+
+A rule's own benign file shows it stays quiet around its own test. The
+baseline is a bigger, shared check: days of ordinary work from several Debian 13
+lab hosts (a web host, a build server and an admin box) on an isolated network,
+logged with Sysmon for Linux and auditd. No attack emulation runs on them.
+Every rule is replayed against every Sysmon chunk and must stay at 0 matches,
+unless its `dataset.yml` allows more and says why.
+
+A pass is stated as what was measured, for example "0 matches in N events over
+D hours from H hosts". It does not mean the rule has no false positives
+elsewhere: the hosts run a small, scripted set of workloads. The files are
+release downloads checked by sha256; see [baseline/README.md](baseline/README.md).
 
 ## How the data is recorded
 

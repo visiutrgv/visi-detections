@@ -1,19 +1,22 @@
 """Results of a test run, in a form other tools can read.
 
 Every result line the test tools print ("PASS <rule> <case> <file>: <n>
-matches (want >= <m>)", "FAIL ...", "SKIP ...") also goes through here. At the
-end, inside GitHub Actions, the results are published as notice annotations
-titled "visi-results <engine>": anyone can read a public repository's
-annotations through the GitHub API without a token, so VISI TIP shows
-per-rule results without needing access to the job logs. Each run also writes
-results-<engine>.json next to the logs.
+matches (want >= <m>)", "FAIL ...", "SKIP ...", and the baseline line
+"PASS <rule> baseline baseline/manifest.yml: <n> matches (want <= <m>)")
+also goes through here. At the end, inside GitHub Actions, the results are
+published as notice annotations titled "visi-results <engine>": anyone can
+read a public repository's annotations through the GitHub API without a
+token, so VISI TIP shows per-rule results without needing access to the job
+logs. Each run also writes results-<engine>.json next to the logs.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
 from pathlib import Path
 
-LINE = re.compile(r"^(PASS|FAIL|SKIP) (\S+?)(?::| (true positive|benign) (\S+):)\s*(.*)$")
+LINE = re.compile(r"^(PASS|FAIL|SKIP) (\S+?)(?::| (true positive|benign|baseline) (\S+):)\s*(.*)$")
 COUNT = re.compile(r"(\d+) (?:matches|results) \(want ([<>]=) (\d+)\)")
 CHUNK = 3000  # characters per annotation; GitHub allows 10 notices per step
 
@@ -37,9 +40,9 @@ class Results:
             item["detail"] = rest[:300]
         self.items.append(item)
 
-    def publish(self) -> None:
+    def publish(self, folder: str | Path = ".") -> None:
         data = json.dumps({"engine": self.engine, "results": self.items}, separators=(",", ":"))
-        Path(f"results-{self.engine}.json").write_text(data, encoding="utf-8")
+        Path(folder, f"results-{self.engine}.json").write_text(data, encoding="utf-8")
         if os.environ.get("GITHUB_ACTIONS") != "true":
             return
         parts = [data[i:i + CHUNK] for i in range(0, len(data), CHUNK)] or ["{}"]
