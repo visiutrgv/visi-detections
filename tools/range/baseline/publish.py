@@ -22,12 +22,17 @@ auditd chunks are listed. The manifest keeps its header; its chunks list is
 rewritten from the index, oldest first.
 
 Without --pr the local --manifest file is rewritten (commit it yourself, in a
-pull request). With --pr the manifest is read from main, rewritten, committed
-to the branch baseline/<newest day> through the GitHub API, and a pull request
-is opened with `gh pr create`, so CI replays every rule against the new data
-before it lands. Nothing is pushed when the manifest would not change.
+pull request); it defaults to baseline/manifest.yml of the checkout this script
+is in, so outside a checkout --manifest is required. With --pr the manifest is
+read from main, rewritten, committed to a baseline/<day> branch through the
+GitHub API, and a pull request is opened with `gh pr create`, so CI replays
+every rule against the new data before it lands. While a baseline pull request
+is still open, later runs update that branch and its title instead of opening
+another (older open ones are closed as superseded). Nothing is pushed when the
+manifest would not change.
 --dry-run does the scrub check and prints what would be uploaded and the new
-manifest, and changes nothing.
+manifest, and changes nothing. With --pr it still reads the manifest from main
+(a read-only gh call), so the diff it prints is against main.
 """
 from __future__ import annotations
 
@@ -148,8 +153,25 @@ def release_assets(repo: str, create: bool) -> set[str] | None:
     return {x["name"] for x in json.loads(gh("release", "view", TAG, "-R", repo, "--json", "assets"))["assets"]}
 
 
+def open_baseline_prs(repo: str) -> list[dict]:
+    """Open pull requests from a baseline/ branch, newest first."""
+    prs = json.loads(gh("pr", "list", "-R", repo, "--state", "open", "--limit", "100",
+                        "--json", "number,headRefName,url,createdAt"))
+    prs = [p for p in prs if p["headRefName"].startswith("baseline/")]
+    return sorted(prs, key=lambda p: p["createdAt"], reverse=True)
+
+
 def open_pr(repo: str, branch: str, text: str, base_sha: str, file_sha: str, summary: str) -> str:
-    """Commit the manifest to branch (made from main) and open a PR; returns the PR URL."""
+    """Commit the manifest to branch and make sure one PR is open for it; returns the PR URL.
+
+    If a baseline PR is already open, its branch is reused (brought up to date with main
+    first) and its title updated, so a PR that waits for review or a red CI run does not
+    collect a conflicting sibling every day. Any other open baseline PR is closed as
+    superseded."""
+    open_prs = open_baseline_prs(repo)
+    if open_prs:
+        branch = open_prs[0]["headRefName"]
+        gh("api", "-X", "PUT", f"repos/{repo}/pulls/{open_prs[0]['number']}/update-branch", check=False)
     exists = subprocess.run(["gh", "api", f"repos/{repo}/git/ref/heads/{branch}"], capture_output=True).returncode == 0
     if not exists:
         gh("api", "-X", "POST", f"repos/{repo}/git/refs", "-f", f"ref=refs/heads/{branch}", "-f", f"sha={base_sha}")
@@ -162,14 +184,21 @@ def open_pr(repo: str, branch: str, text: str, base_sha: str, file_sha: str, sum
         "branch": branch,
     })
     gh("api", "-X", "PUT", f"repos/{repo}/contents/baseline/manifest.yml", "--input", "-", input_=body)
-    have = json.loads(gh("pr", "list", "-R", repo, "--head", branch, "--state", "open", "--json", "url"))
+    have = json.loads(gh("pr", "list", "-R", repo, "--head", branch, "--state", "open", "--json", "number,url"))
     if have:
-        return have[0]["url"]
-    return gh("pr", "create", "-R", repo, "--base", "main", "--head", branch,
-              "--title", f"Baseline: {summary}",
-              "--body", f"{summary}.\n\nThe chunks are assets of the `{TAG}` release and passed the scrub check "
-                        "in tools/range/baseline/publish.py. CI replays every rule against them; merge when the "
-                        "detections workflow is green.\n\nOpened by visi-baseline-publish on pve.").strip()
+        gh("pr", "edit", str(have[0]["number"]), "-R", repo, "--title", f"Baseline: {summary}")
+        url = have[0]["url"]
+    else:
+        url = gh("pr", "create", "-R", repo, "--base", "main", "--head", branch,
+                 "--title", f"Baseline: {summary}",
+                 "--body", f"{summary}.\n\nThe chunks are assets of the `{TAG}` release and passed the scrub check "
+                           "in tools/range/baseline/publish.py. CI replays every rule against them; merge when the "
+                           "detections workflow is green.\n\nOpened by visi-baseline-publish on pve.").strip()
+    for pr in open_prs:
+        if pr["headRefName"] != branch:
+            gh("pr", "close", str(pr["number"]), "-R", repo, "--delete-branch",
+               "--comment", f"Superseded by {url}, which lists every chunk.", check=False)
+    return url
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -177,26 +206,31 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--index", type=Path, required=True)
     ap.add_argument("--chunks", type=Path, required=True)
     ap.add_argument("--repo", default="visiutrgv/visi-detections")
-    ap.add_argument("--manifest", type=Path, default=ROOT / "baseline" / "manifest.yml")
+    ap.add_argument("--manifest", type=Path, help="local manifest to rewrite (without --pr); default "
+                    "baseline/manifest.yml of this checkout")
     ap.add_argument("--pr", action="store_true", help="commit the manifest to baseline/<day> and open a PR")
     ap.add_argument("--dry-run", action="store_true", help="check and print; upload and change nothing")
     a = ap.parse_args(argv)
     has_gh = shutil.which("gh") is not None
-    if not has_gh and not a.dry_run:
+    if not has_gh and (a.pr or not a.dry_run):
         print("publish.py needs the GitHub CLI (gh) and GH_TOKEN", file=sys.stderr)
+        return 2
+    manifest = a.manifest or ROOT / "baseline" / "manifest.yml"
+    if not a.pr and not manifest.is_file():
+        print(f"no manifest at {manifest}: pass --manifest, or --pr to read it from main", file=sys.stderr)
         return 2
 
     index = json.loads(a.index.read_text(encoding="utf-8"))
     chunks = [c for c in index["chunks"] if c["format"] in FORMATS]
 
     main_sha = file_sha = None
-    if a.pr and not a.dry_run:
+    if a.pr:  # read-only, so a dry run compares against main too
         main_sha = json.loads(gh("api", f"repos/{a.repo}/git/ref/heads/main"))["object"]["sha"]
         cur = json.loads(gh("api", f"repos/{a.repo}/contents/baseline/manifest.yml?ref={main_sha}"))
         file_sha = cur["sha"]
         text = base64.b64decode(cur["content"]).decode("utf-8")
     else:
-        text = a.manifest.read_text(encoding="utf-8")
+        text = manifest.read_text(encoding="utf-8")
     hosts = manifest_hosts(text)
     if not hosts:
         print("the manifest lists no hosts; refusing to publish", file=sys.stderr)
@@ -254,7 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         branch = f"baseline/{max(c['day'] for c in new) if new else days[-1]}"
         print(f"  pull request: {open_pr(a.repo, branch, new_text, main_sha, file_sha, summary)}")
     else:
-        a.manifest.write_text(new_text, encoding="utf-8", newline="\n")
+        manifest.write_text(new_text, encoding="utf-8", newline="\n")
         print(f"  manifest lists {len(chunks)} chunks; commit it in a pull request")
     return 0
 

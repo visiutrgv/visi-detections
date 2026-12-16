@@ -3,7 +3,10 @@
 # debs/ next to it). The VM has no internet: every package arrives as a .deb.
 #
 #   - Sysmon for Linux (process create/terminate, network connect, file create
-#     and delete), logged through rsyslog to /var/log/sysmon.log in syslog format
+#     and delete), logged through rsyslog to /var/log/sysmon.log in syslog format.
+#     Only messages whose sender really is /opt/sysmon/sysmon (rsyslog's trusted
+#     $!exe property) land there: `logger -t sysmon '<Event>...'` from a test
+#     cannot forge an event.
 #   - auditd with execve rules (the same rules as the VISI Detection Lab target)
 #   - `victim`, an ordinary user for user-context steps
 #   - /usr/local/sbin/visi-rec, the recorder's helper: log sizes and slices
@@ -23,12 +26,20 @@ done
 echo "  packages: ok"
 
 # ---- rsyslog: Sysmon to its own file, nowhere else
-cat > /etc/rsyslog.d/30-sysmon.conf <<'EOF'
-if $programname == 'sysmon' then {
+# Trusted properties: imuxsock looks up the sending process from the socket's
+# credentials, so $!exe is the real executable, not the tag a sender claims.
+SYSMON_EXE=/opt/sysmon/sysmon
+sed -i -E 's|^[[:space:]]*module\(load="imuxsock"[^)]*\)|module(load="imuxsock" SysSock.Annotate="on" SysSock.ParseTrusted="on")|' /etc/rsyslog.conf
+grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf || { echo "  rsyslog.conf: no imuxsock line to annotate"; exit 1; }
+cat > /etc/rsyslog.d/30-sysmon.conf <<EOF
+if \$!exe == '$SYSMON_EXE' then {
   action(type="omfile" file="/var/log/sysmon.log" template="RSYSLOG_TraditionalFileFormat")
   stop
 }
+# anything else tagged sysmon (logger -t sysmon, a script) is a forgery: drop it
+if \$programname == 'sysmon' then stop
 EOF
+rsyslogd -N1 >/dev/null 2>&1 || { echo "  rsyslog: configuration does not validate"; exit 1; }
 systemctl enable rsyslog >/dev/null 2>&1
 systemctl restart rsyslog
 
@@ -48,9 +59,14 @@ sysmon -accepteula -i /etc/visi-sysmon.xml >/dev/null 2>&1 || sysmon -c /etc/vis
 systemctl enable sysmon >/dev/null 2>&1 || true
 sleep 2
 logger -t visi-rec "setup check"
+logger -t sysmon '<Event><System><EventID>1</EventID></System><EventData><Data Name="CommandLine">visi-forgery-check</Data></EventData></Event>'
 /bin/true
 sleep 2
-grep -q '<EventID>1</EventID>' /var/log/sysmon.log && echo "  sysmon: process events in /var/log/sysmon.log"
+grep -q '<EventID>1</EventID>' /var/log/sysmon.log || { echo "  sysmon: no process events in /var/log/sysmon.log"; exit 1; }
+if grep -q 'visi-forgery-check' /var/log/sysmon.log; then
+  echo "  sysmon: a logger line tagged sysmon reached /var/log/sysmon.log"; exit 1
+fi
+echo "  sysmon: process events in /var/log/sysmon.log; other senders tagged sysmon are dropped"
 
 # ---- auditd (as the VISI Detection Lab target)
 cat > /etc/audit/rules.d/50-visi-lab.rules <<'EOF'

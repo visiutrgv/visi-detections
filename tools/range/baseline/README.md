@@ -65,13 +65,16 @@ pve-baseline.sh collect    # pull and build day chunks in /var/lib/visi-baseline
    workflow is green.
 
 ```sh
-publish.py --index /var/lib/visi-baseline/chunks/index.json --chunks /var/lib/visi-baseline/chunks --dry-run
+publish.py --index /var/lib/visi-baseline/chunks/index.json --chunks /var/lib/visi-baseline/chunks --pr --dry-run
 publish.py --index /var/lib/visi-baseline/chunks/index.json --chunks /var/lib/visi-baseline/chunks --pr
 ```
 
 `--dry-run` scrub-checks and prints what would be uploaded and the new
-manifest, and changes nothing. Without `--pr` the local manifest file is
-rewritten instead, for a commit by hand.
+manifest, and changes nothing; with `--pr` it compares against main's manifest
+(a read-only `gh` call). Without `--pr` a local manifest file is rewritten
+instead, for a commit by hand: `--manifest` is needed when the script does not
+run from a checkout (as on pve). While a baseline pull request is open, later
+runs update its branch and title instead of opening another one.
 
 ## Timers on pve
 

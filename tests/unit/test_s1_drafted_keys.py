@@ -15,8 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-HAVE_S1 = importlib.util.find_spec("sigma") is not None and \
-    importlib.util.find_spec("sigma.backends.sentinelone_pq") is not None
+try:  # find_spec raises when a parent package (sigma.backends) is missing
+    HAVE_S1 = importlib.util.find_spec("sigma.backends.sentinelone_pq") is not None
+except ImportError:
+    HAVE_S1 = False
 
 
 @unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")

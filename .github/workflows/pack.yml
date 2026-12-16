@@ -20,6 +20,8 @@ env:
 jobs:
   pack:
     name: Test and publish the weekly pack
+    # The pack is always built from main; a manual run from another branch would tag main anyway.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -40,6 +42,8 @@ jobs:
         id: changed
         run: |
           echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          # the commit actually checked out, tested and zipped (main may have moved since the trigger)
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           python tools/pack.py changed --date "$(date -u +%F)" >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
       - name: No rule changed
@@ -78,12 +82,13 @@ jobs:
         run: /tmp/zv/bin/python tools/sigma_test.py --zircolite /tmp/zircolite/zircolite.py --evidence evidence
       - name: Build the pack
         if: steps.changed.outputs.changed == 'true' || inputs.force == true
-        run: /tmp/zv/bin/python tools/pack.py build --evidence evidence --out dist --date "${{ steps.changed.outputs.date }}" --commit "$GITHUB_SHA"
+        run: /tmp/zv/bin/python tools/pack.py build --evidence evidence --out dist --date "${{ steps.changed.outputs.date }}" --commit "${{ steps.changed.outputs.sha }}"
       - name: Publish the release
         if: steps.changed.outputs.changed == 'true' || inputs.force == true
         env:
           GH_TOKEN: ${{ github.token }}
           DATE: ${{ steps.changed.outputs.date }}
+          SHA: ${{ steps.changed.outputs.sha }}
         run: |
           tag="pack-$DATE"
           if gh release view "$tag" >/dev/null 2>&1; then
@@ -91,7 +96,7 @@ jobs:
             exit 0
           fi
           gh release create "$tag" "dist/visi-detections-pack-$DATE.zip" \
-            --target "$GITHUB_SHA" --title "Detection pack $DATE" --notes-file dist/PACK.md
+            --target "$SHA" --title "Detection pack $DATE" --notes-file dist/PACK.md
           cat dist/PACK.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always() && (steps.changed.outputs.changed == 'true' || inputs.force == true)

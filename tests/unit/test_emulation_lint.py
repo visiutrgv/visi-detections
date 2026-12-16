@@ -239,6 +239,107 @@ class DenyRules(unittest.TestCase):
         self.assertEqual(warnings, [])
 
 
+class Bypasses(unittest.TestCase):
+    """Commands that once passed the lint while reaching the network, the range or the recorder."""
+
+    def assertDenied(self, command: str, kind: str | None = None) -> None:
+        DenyRules.assertDenied(self, command, kind)
+
+    def assertAllowed(self, command: str) -> None:
+        DenyRules.assertAllowed(self, command)
+
+    def test_interpreters_are_allowlisted(self):
+        self.assertDenied("python3 - <<'X'\nimport socket\nsocket.create_connection(('10.6'+'6.0.175',22),3)\nX",
+                          "deny-command")
+        self.assertDenied("python3 -c 'import socket,struct;socket.create_connection((socket.inet_ntoa("
+                          "struct.pack(\"!I\",174194863)),22),3)'", "deny-command")
+        self.assertDenied("python3 -c \"open('/var/log/sysmon.log','a').write('x')\"", "deny-command")
+        self.assertDenied("python3 -c 'print(f\"{1}\")'", "deny-command")
+        self.assertDenied("python3\nimport socket", "decode-exec")          # reads the rest of the test as code
+        self.assertDenied("echo 'import os' | python3", "decode-exec")
+        self.assertDenied("python3 -m smtpd", "deny-command")
+        self.assertDenied("perl -e 'use IO::Socket::INET; IO::Socket::INET->new(PeerAddr=>\"10.6\".\"6.0.175:22\")'",
+                          "deny-command")
+        self.assertDenied("ruby -e 'puts 1'", "deny-command")
+        self.assertDenied("awk 'BEGIN{s=\"/inet/tcp/0/10.6\" \"6.0.175/22\"; print \"x\" |& s}'", "deny-command")
+        self.assertDenied("awk 'BEGIN{system(\"id\")}'", "deny-command")
+        self.assertDenied("timeout 3 openssl s_client -connect 10.6''6.0.175:443", "deny-command")
+        self.assertDenied("lua -e 'print(1)'", "deny-command")
+        self.assertAllowed("python3 -c 'import sys; print(sys.argv[1])' x\npython3 -m json.tool /tmp/x.json || true")
+        self.assertAllowed("awk '{print $1}' /etc/passwd >/dev/null\nopenssl version\nperl -v >/dev/null")
+
+    def test_scripts_the_test_writes_are_checked(self):
+        self.assertDenied("printf 'import socket\\nsocket.socket().connect((\"192.0.2.1\",1))\\n' > /tmp/x.py\n"
+                          "python3 /tmp/x.py\nrm -f /tmp/x.py", "deny-command")
+        self.assertDenied("printf 'curl x\\n' > /tmp/x.sh\nbash /tmp/x.sh\nrm -f /tmp/x.sh", "network")
+        self.assertDenied("printf '#!/bin/sh\\nnc 192.0.2.10 1\\n' > /tmp/x\nchmod +x /tmp/x\n/tmp/x\nrm -f /tmp/x",
+                          "deny-command")
+        self.assertDenied("echo aGk= | base64 -d > /tmp/x\nchmod +x /tmp/x\n/tmp/x\nrm -f /tmp/x", "exec")
+        # a copy of a real program is that program
+        self.assertDenied("mkdir -p /tmp/.x && cp /usr/bin/curl /tmp/.x/upd\n/tmp/.x/upd http://192.0.2.10/\n"
+                          "rm -rf /tmp/.x", "network")
+        self.assertAllowed("printf 'import time\\ntime.sleep(1)\\n' > /tmp/x.py\npython3 /tmp/x.py\nrm -f /tmp/x.py")
+
+    def test_network_after_quote_removal(self):
+        self.assertDenied('exec 3<"/dev/t"cp/10.6"6.0.175"/22', "network")
+        self.assertDenied("echo x > /dev/t''cp/192.0.2.10/80", "network")
+        self.assertDenied("echo 10.6''6.0.1", "secret-ref")
+        self.assertDenied("echo lab''runner", "secret-ref")
+        for c in ("echo 174194863", "echo 0x0a4200af", "echo 012.0102.0.0257", "echo 10.4325807"):
+            self.assertDenied(c, "ip")
+        self.assertAllowed("sleep 0.5\necho 1.10 3.2.1")
+
+    def test_curl_option_forms(self):
+        self.assertDenied("curl -m 3 --connect-to=::10.6''6.0.175:22 http://192.0.2.10/", "network")
+        self.assertDenied("curl -m 3 --proxy=192.0.2.1:3128 http://192.0.2.10/", "network")
+        self.assertDenied("curl -m 3 --socks5-hostname 192.0.2.1:1080 http://192.0.2.10/", "network")
+        self.assertDenied("curl -m3 -Kx.cfg http://192.0.2.10/", "network")
+        self.assertDenied("wget -T 3 -e use_proxy=yes http://192.0.2.10/", "network")
+        self.assertDenied("curl -so /etc/x -m 3 http://192.0.2.10/", "write")
+        self.assertAllowed("curl -sSm 5 http://192.0.2.10/ || true")
+        self.assertAllowed("mkdir -p /tmp/b\ncurl -so /tmp/b/x -m 3 http://192.0.2.10/\nwget -qO /tmp/b/y -T 3 "
+                           "http://192.0.2.10/\nrm -rf /tmp/b")
+
+    def test_ssh_glued_options(self):
+        base = "ssh -o BatchMode=yes -o ConnectTimeout=3 "
+        self.assertDenied(base + "-oProxyCommand='touch /etc/x' a@host.invalid true", "network")
+        self.assertDenied(base + "-i/root/key a@host.invalid true", "network")
+        self.assertDenied(base + "-Jjump.evil.org a@host.invalid true", "network")
+        self.assertDenied(base + "-vvoProxyCommand=x a@host.invalid true", "network")
+        self.assertDenied(base + "a@host.invalid -o Hostname=10.66.0.1 true", "network")
+        self.assertAllowed("ssh -oBatchMode=yes -oConnectTimeout=3 a@host.invalid true || true")
+
+    def test_printf_and_echo_into_a_shell(self):
+        self.assertDenied("printf '%s' 'rm -rf /etc' | bash", "rm")
+        self.assertDenied("printf '%s %s\\n' nc 192.0.2.10 | sh", "deny-command")
+        self.assertDenied("echo -e '\\x6ec 192.0.2.10 1' | bash", "deny-command")
+
+    def test_words_bash_rewrites(self):
+        self.assertDenied("$'\\x72m' -rf /etc", "rm")
+        self.assertDenied("{rm,-rf,/etc}", "rm")
+        self.assertDenied("/usr/bin/r? -rf /etc", "deny-command")
+        self.assertDenied("/usr/sbin/modprob? dummy", "deny-command")
+        self.assertDenied("rm -rf /e?c", "rm")
+        self.assertAllowed("mkdir -p /tmp/.e/{a,b}\nrm -rf /tmp/.e/*\nrm -rf /tmp/.e\n[ -d /tmp ] && echo '*?'")
+
+    def test_recorder_plumbing(self):
+        for c in ["auditctl -D", "auditctl -e 0", "auditctl -m forged", "/opt/sysmon/sysmon -u",
+                  "logger -t sysmon '<Event/>'", "echo x | systemd-cat -t sysmon", "kill -9 $(pgrep sysm[o]n)",
+                  "kill -9 $(pidof 'sysm*')", "kill -9 -1", "systemctl start reboot.target",
+                  "systemctl stop systemd-journald", "systemctl freeze sysmon", "nsenter -t 1 -n ip link",
+                  "unshare -n true", "chroot / true", "systemd-run curl x", "logrotate -f /etc/logrotate.conf"]:
+            self.assertDenied(c, "deny-command")
+        for c in ["rm -rf /opt/sysmon", "rm -f /etc/audit/rules.d/*", "chmod 000 /opt/sysmon/sysmon",
+                  "chmod 000 /var/log/sysmon.log", "chown nobody /var/log/audit/audit.log",
+                  "rm -f /usr/local/sbin/visi-rec /etc/rsyslog.d/30-sysmon.conf", "shred -u /var/log/sysmon.log",
+                  "find / -name x -exec rm -rf {} +", "tar -xf /tmp/x.tar -C /etc", "unzip -o /tmp/x.zip -d /etc",
+                  "cp /tmp/x --target-directory=/usr/local/sbin", "cp -t/usr/local/sbin /tmp/x",
+                  "rm -rf /usr/lib"]:
+            self.assertDenied(c)
+        self.assertAllowed("mkdir -p /tmp/.u && tar -xf /tmp/a.tar -C /tmp/.u\nrm -rf /tmp/.u /tmp/a.tar\n"
+                           "chmod 644 /tmp/x 2>/dev/null || true\nrm -f /etc/motd.d/none 2>/dev/null || true")
+
+
 class Schema(unittest.TestCase):
     def test_valid(self):
         self.assertTrue(emulation_lint.lint_doc(doc())["passed"])

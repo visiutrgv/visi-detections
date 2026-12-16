@@ -169,6 +169,69 @@ class DryRun(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("not in the manifest's hosts", err)
 
+    def test_dry_run_with_pr_reads_main(self):
+        import base64
+        calls = []
+
+        def fake_gh(*args, check=True, input_=None):
+            calls.append(args)
+            if args[:2] == ("api", "repos/visiutrgv/visi-detections/git/ref/heads/main"):
+                return json.dumps({"object": {"sha": "c0ffee"}})
+            if args[0] == "api" and "contents/baseline/manifest.yml?ref=c0ffee" in args[1]:
+                return json.dumps({"sha": "f1", "content": base64.b64encode(MANIFEST.encode()).decode()})
+            raise AssertionError(f"unexpected gh call {args}")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            c = chunk("2026-12-16", "base-web-01", "sysmon_linux")
+            c["sha256"] = write_gz(d / c["path"], [CLEAN_SYSMON])
+            (d / "index.json").write_text(json.dumps({"chunks": [c]}), encoding="utf-8")
+            out = io.StringIO()
+            with mock.patch.object(publish.shutil, "which", return_value="/usr/bin/gh"), \
+                    mock.patch.object(publish, "gh", side_effect=fake_gh), \
+                    mock.patch.object(publish, "release_assets", return_value=set()), \
+                    mock.patch.object(publish, "ROOT", d), contextlib.redirect_stdout(out):
+                code = publish.main(["--index", str(d / "index.json"), "--chunks", str(d), "--pr", "--dry-run"])
+            self.assertEqual(code, 0)
+            self.assertIn("sha256: " + c["sha256"], out.getvalue())
+            self.assertFalse(any(a[:2] == ("api", "-X") for a in calls), calls)  # nothing written
+
+    def test_without_pr_needs_a_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(publish, "ROOT", Path(tmp)), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            d = Path(tmp)
+            (d / "index.json").write_text('{"chunks": []}', encoding="utf-8")
+            self.assertEqual(publish.main(["--index", str(d / "index.json"), "--chunks", str(d), "--dry-run"]), 2)
+            self.assertIn("pass --manifest", err.getvalue())
+
+    def test_open_pr_reuses_an_open_baseline_pr(self):
+        calls = []
+
+        def fake_gh(*args, check=True, input_=None):
+            calls.append(args)
+            if args[:2] == ("pr", "list") and "--head" not in args:
+                return json.dumps([
+                    {"number": 7, "headRefName": "baseline/2026-12-15", "url": "u7", "createdAt": "2026-12-15T09:00:00Z"},
+                    {"number": 5, "headRefName": "baseline/2026-12-14", "url": "u5", "createdAt": "2026-12-14T09:00:00Z"},
+                    {"number": 6, "headRefName": "feature/x", "url": "u6", "createdAt": "2026-12-15T10:00:00Z"}])
+            if args[:2] == ("pr", "list"):
+                return json.dumps([{"number": 7, "url": "u7"}])
+            if args[0] == "api" and "contents/baseline/manifest.yml?ref=" in args[1]:
+                return json.dumps({"sha": "branchsha"})
+            return ""
+
+        ok = mock.Mock(returncode=0)
+        with mock.patch.object(publish, "gh", side_effect=fake_gh), \
+                mock.patch.object(publish.subprocess, "run", return_value=ok):
+            url = publish.open_pr("o/r", "baseline/2026-12-16", "text", "mainsha", "mainfile", "3 chunks")
+        self.assertEqual(url, "u7")
+        put = [a for a in calls if a[:3] == ("api", "-X", "PUT") and a[3].endswith("contents/baseline/manifest.yml")]
+        self.assertEqual(len(put), 1)
+        self.assertFalse(any(a[:2] == ("pr", "create") for a in calls))
+        self.assertIn(("pr", "edit", "7", "-R", "o/r", "--title", "Baseline: 3 chunks"), calls)
+        closed = [a for a in calls if a[:2] == ("pr", "close")]
+        self.assertEqual([a[2] for a in closed], ["5"])
+
     def test_needs_gh_unless_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(publish.shutil, "which", return_value=None), \
                 contextlib.redirect_stderr(io.StringIO()):
