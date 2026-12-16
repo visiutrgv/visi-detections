@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Build the benign baseline's day chunks from the hourly files collected from
+the baseline hosts (pve-baseline.sh collect runs this).
+
+    collect.py --state /var/lib/visi-baseline --hosts /var/lib/visi-baseline/hosts.txt
+
+raw/<host>/<kind>-<UTC end of hour>.log.gz  ->  chunks/<day>/<host>-<format>.log.gz
+
+A day is built only once all of it has been collected (its last hour has
+ended and the next hour's file exists or the day is over by two hours). Each
+chunk is scrubbed like tools/record.py scrubs recordings: lab addresses become
+198.51.100.x and the lab account becomes labadmin. Sysmon lines lose their
+syslog prefix, leaving one XML event per line. chunks/index.json lists every
+chunk with its sha256, event count and time span, ready for
+baseline/manifest.yml. Hourly files are kept for 14 days, then removed.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import gzip
+import hashlib
+import json
+import re
+import sys
+import time
+from pathlib import Path
+
+SCRUB = [
+    (re.compile(r"\b10\.66\.0\.(\d{1,3})\b"), r"198.51.100.\1"),
+    (re.compile(r"\blabrunner\b"), "labadmin"),
+]
+SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event>)")
+NAME = re.compile(r"^(sysmon|audit)-(\d{8}T\d{6}Z)\.log\.gz$")
+FORMAT = {"sysmon": "sysmon_linux", "audit": "auditd"}
+
+
+def scrub(text: str) -> str:
+    for pat, rep in SCRUB:
+        text = pat.sub(rep, text)
+    return text
+
+
+def lines_of(path: Path, kind: str):
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            if kind == "sysmon":
+                if "<Event>" not in line:
+                    continue
+                line = SYSLOG_HEAD.sub("", line)
+            elif not line.strip():
+                continue
+            yield scrub(line.rstrip("\n"))
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--state", type=Path, required=True)
+    ap.add_argument("--hosts", type=Path, required=True)
+    a = ap.parse_args()
+    raw, out = a.state / "raw", a.state / "chunks"
+    out.mkdir(parents=True, exist_ok=True)
+    now = dt.datetime.now(dt.timezone.utc)
+    index_file = out / "index.json"
+    index = json.loads(index_file.read_text()) if index_file.exists() else {"chunks": []}
+    done = {(c["day"], c["host"], c["format"]) for c in index["chunks"]}
+
+    for host_dir in sorted(p for p in raw.iterdir() if p.is_dir()):
+        host = host_dir.name
+        by_day: dict[tuple[str, str], list[tuple[dt.datetime, Path]]] = {}
+        for f in host_dir.iterdir():
+            m = NAME.match(f.name)
+            if not m:
+                continue
+            end = dt.datetime.strptime(m.group(2), "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+            day = (end - dt.timedelta(minutes=30)).date().isoformat()  # the hour it covers
+            by_day.setdefault((day, m.group(1)), []).append((end, f))
+        for (day, kind), files in sorted(by_day.items()):
+            fmt = FORMAT[kind]
+            day_end = dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
+            if (day, host, fmt) in done or now < day_end + dt.timedelta(hours=2):
+                continue
+            files.sort()
+            dest = out / day / f"{host}-{fmt}.log.gz"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            n = 0
+            with gzip.open(dest, "wt", encoding="utf-8", newline="\n", compresslevel=9) as w:
+                for _, f in files:
+                    for line in lines_of(f, kind):
+                        w.write(line + "\n")
+                        n += 1
+            digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+            index["chunks"].append({
+                "day": day, "host": host, "format": fmt, "path": f"{day}/{dest.name}",
+                "asset": f"{day}_{dest.name}", "sha256": digest, "bytes": dest.stat().st_size, "events": n,
+                "hours": len(files), "start": f"{day}T00:00:00Z", "end": day_end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+            print(f"  {day} {host} {fmt}: {n} events from {len(files)} hourly files, {dest.stat().st_size // 1024} KiB")
+
+    index["chunks"].sort(key=lambda c: (c["day"], c["host"], c["format"]))
+    index["updated"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    index_file.write_text(json.dumps(index, indent=1) + "\n")
+
+    cutoff = time.time() - 14 * 86400
+    for f in raw.glob("*/*.log.gz"):
+        if f.stat().st_mtime < cutoff:
+            f.unlink()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -5,7 +5,15 @@ Each rule sigma/<name>.yml has datasets/<name>/dataset.yml listing its
 true-positive files (each must match at least `min_matches`, default 1) and
 its benign files (each must match at most `max_matches`, default 0).
 
+After its own files, every rule is replayed against the shared benign baseline
+in baseline/manifest.yml (every `format: sysmon_linux` chunk). A rule passes
+the baseline only if it stays at or under the manifest's `max_matches` on all
+of it. A rule may allow more only with `baseline: {max_matches: N, reason:
+"..."}` in its dataset.yml.
+
     python tools/sigma_test.py --zircolite path/to/zircolite.py [name ...]
+    python tools/sigma_test.py --zircolite ... --evidence evidence   # per-rule JSON for the public site
+    python tools/sigma_test.py --zircolite ... --no-baseline
 
 Zircolite (https://github.com/wagga40/Zircolite) reads Sysmon for Windows and
 Linux, auditd, EVTX, XML and JSON logs and runs native Sigma rules through
@@ -17,8 +25,11 @@ pySigma pipelines. A dataset file may name `pipelines` for it (for example
 from __future__ import annotations
 
 import argparse
+import datetime as dt
+import gzip
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -31,9 +42,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_results import Results  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+MANIFEST = ROOT / "baseline" / "manifest.yml"
+SAMPLE = 25  # matched events kept per file in the evidence
+CHUNK_KEYS = ("path", "url", "sha256", "host", "format", "start", "end", "events")
+FORMATS = ("sysmon_linux", "auditd")
+# Zircolite's own bookkeeping fields, not part of the event.
+INTERNAL_FIELDS = {"row_id", "OriginalLogfile"}
+# How Zircolite reads a baseline chunk: Sysmon for Linux is one XML event per line.
+FORMAT_ARGS = {"sysmon_linux": ["--xml-input"]}
 
 
-def matches(zircolite: Path, rule: Path, events: Path, pipelines: list[str], extra: list[str]) -> int:
+# ---------------------------------------------------------------- Zircolite
+
+def zircolite_run(zircolite: Path, rule: Path, events: Path, pipelines: list[str], extra: list[str]) -> list[dict]:
+    """Run one rule over one file and return Zircolite's detections (its output JSON)."""
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "detected.json"
         cmd = [sys.executable, str(zircolite), "--events", str(events), "--ruleset", str(rule),
@@ -45,9 +67,64 @@ def matches(zircolite: Path, rule: Path, events: Path, pipelines: list[str], ext
         if run.returncode != 0:
             raise RuntimeError(f"zircolite failed ({run.returncode}): {(run.stderr or run.stdout).strip()[-2000:]}")
         if not out.exists():
-            return 0
+            return []
         data = json.loads(out.read_text(encoding="utf-8") or "[]")
-        return sum(int(d.get("count", len(d.get("matches", [])))) for d in data)
+        return data if isinstance(data, list) else []
+
+
+def match_count(detections: list[dict]) -> int:
+    return sum(int(d.get("count", len(d.get("matches") or []))) for d in detections)
+
+
+def flatten(obj: dict, prefix: str = "") -> dict:
+    flat: dict = {}
+    for k, v in obj.items():
+        key = f"{prefix}.{k}" if prefix else str(k)
+        if isinstance(v, dict):
+            flat.update(flatten(v, key))
+        elif isinstance(v, list):
+            flat[key] = ", ".join(str(x) for x in v)
+        else:
+            flat[key] = v
+    return flat
+
+
+def matched_events(detections: list[dict], limit: int = SAMPLE) -> list[dict]:
+    """Up to `limit` matched events from Zircolite's output, as flat {field: value} dicts."""
+    out: list[dict] = []
+    for d in detections:
+        for ev in d.get("matches") or []:
+            if len(out) >= limit:
+                return out
+            if isinstance(ev, dict):
+                out.append({k: v for k, v in flatten(ev).items() if k not in INTERNAL_FIELDS})
+    return out
+
+
+def matches(zircolite: Path, rule: Path, events: Path, pipelines: list[str], extra: list[str]) -> int:
+    """Number of matches of one rule over one file (kept for callers of the old interface)."""
+    return match_count(zircolite_run(zircolite, rule, events, pipelines, extra))
+
+
+def count_events(path: Path) -> int:
+    """Events in a log file: one event per non-empty line (Sysmon for Linux XML, auditd, JSON lines)."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rb") as f:
+        return sum(1 for line in f if line.strip())
+
+
+# ---------------------------------------------------------------- data files
+
+def download(url: str, sha256: str, dest: Path) -> Path:
+    """Download `url` into `dest` once; a cached copy is reused while its hash matches."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if not dest.exists() or hashlib.sha256(dest.read_bytes()).hexdigest() != sha256:
+        with urllib.request.urlopen(url, timeout=300) as r:
+            dest.write_bytes(r.read())
+    digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+    if digest != sha256:
+        raise RuntimeError(f"{url}: sha256 {digest}, want {sha256}")
+    return dest
 
 
 def fetch(entry: dict, folder: Path) -> Path:
@@ -55,52 +132,298 @@ def fetch(entry: dict, folder: Path) -> Path:
     dest = folder / entry["path"]
     if "url" not in entry:
         return dest
-    if not dest.exists() or hashlib.sha256(dest.read_bytes()).hexdigest() != entry["sha256"]:
-        with urllib.request.urlopen(entry["url"], timeout=300) as r:
-            dest.write_bytes(r.read())
-    digest = hashlib.sha256(dest.read_bytes()).hexdigest()
-    if digest != entry["sha256"]:
-        raise RuntimeError(f"{entry['url']}: sha256 {digest}, want {entry['sha256']}")
-    return dest
+    return download(entry["url"], entry["sha256"], dest)
 
 
-def main() -> int:
+# ---------------------------------------------------------------- baseline
+
+def parse_time(value) -> dt.datetime:
+    t = value if isinstance(value, dt.datetime) else dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+
+
+def load_manifest(path: Path) -> dict:
+    """Read and check baseline/manifest.yml. Raises ValueError on a malformed manifest."""
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: not a mapping")
+    data.setdefault("max_matches", 0)
+    data["hosts"] = data.get("hosts") or []
+    data["chunks"] = data.get("chunks") or []
+    if not isinstance(data["max_matches"], int) or isinstance(data["max_matches"], bool) or data["max_matches"] < 0:
+        raise ValueError(f"{path}: max_matches must be a whole number, 0 or more")
+    names = set()
+    for h in data["hosts"]:
+        if not isinstance(h, dict) or not h.get("name"):
+            raise ValueError(f"{path}: every host needs a name")
+        names.add(h["name"])
+    for i, c in enumerate(data["chunks"]):
+        if not isinstance(c, dict):
+            raise ValueError(f"{path}: chunk {i} is not a mapping")
+        missing = [k for k in CHUNK_KEYS if c.get(k) in (None, "")]
+        if missing:
+            raise ValueError(f"{path}: chunk {i} lacks {', '.join(missing)}")
+        if c["format"] not in FORMATS:
+            raise ValueError(f"{path}: chunk {i} format {c['format']!r}, want one of {', '.join(FORMATS)}")
+        if names and c["host"] not in names:
+            raise ValueError(f"{path}: chunk {i} host {c['host']!r} is not in hosts")
+        p = Path(str(c["path"]))
+        if p.is_absolute() or ".." in p.parts:
+            raise ValueError(f"{path}: chunk {i} path must stay inside baseline/")
+        if not isinstance(c["events"], int) or c["events"] < 0:
+            raise ValueError(f"{path}: chunk {i} events must be a whole number")
+        c["start"], c["end"] = parse_time(c["start"]), parse_time(c["end"])
+        if c["end"] <= c["start"]:
+            raise ValueError(f"{path}: chunk {i} ends before it starts")
+    return data
+
+
+def covered_hours(chunks: list[dict]) -> float:
+    """Wall-clock hours the chunks cover; overlapping chunks (several hosts, same day) count once."""
+    total = 0.0
+    cur_s = cur_e = None
+    for s, e in sorted((c["start"], c["end"]) for c in chunks):
+        if cur_e is None or s > cur_e:
+            if cur_e is not None:
+                total += (cur_e - cur_s).total_seconds()
+            cur_s, cur_e = s, e
+        else:
+            cur_e = max(cur_e, e)
+    if cur_e is not None:
+        total += (cur_e - cur_s).total_seconds()
+    return round(total / 3600, 2)
+
+
+def baseline_totals(chunks: list[dict], per_chunk_matches: list[int] | None = None) -> dict:
+    """Aggregate baseline facts: {chunks, events, hosts, hours, matches}."""
+    return {
+        "chunks": len(chunks),
+        "events": sum(int(c["events"]) for c in chunks),
+        "hosts": len({c["host"] for c in chunks}),
+        "hours": covered_hours(chunks),
+        "matches": None if per_chunk_matches is None else sum(per_chunk_matches),
+    }
+
+
+class Baseline:
+    """The sysmon_linux chunks of the manifest, downloaded (cached) and unpacked once per run."""
+
+    def __init__(self, manifest: Path, cache: Path | None = None):
+        self.manifest = manifest
+        self.data = load_manifest(manifest)
+        self.cache = cache or manifest.parent
+        self.chunks = [c for c in self.data["chunks"] if c["format"] == "sysmon_linux"]
+        self.max_matches = self.data["max_matches"]
+        self._tmp: tempfile.TemporaryDirectory | None = None
+        self._files: list[Path] | None = None
+
+    def files(self) -> list[Path]:
+        if self._files is None:
+            self._tmp = tempfile.TemporaryDirectory(prefix="visi-baseline-")
+            files = []
+            for i, c in enumerate(self.chunks):
+                gz = download(c["url"], c["sha256"], self.cache / c["path"])
+                plain = Path(self._tmp.name) / f"{i:04d}.log"
+                measured = 0
+                with gzip.open(gz, "rb") as src, open(plain, "wb") as dst:
+                    for line in src:
+                        if line.strip():
+                            measured += 1
+                        dst.write(line)
+                if measured != int(c["events"]):
+                    raise RuntimeError(f"{c['path']}: manifest says {c['events']} events, the file has {measured}")
+                files.append(plain)
+            self._files = files
+        return self._files
+
+    def close(self) -> None:
+        if self._tmp is not None:
+            self._tmp.cleanup()
+        self._tmp = None
+        self._files = None
+
+
+def rel(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return path.as_posix()
+
+
+# ---------------------------------------------------------------- the run
+
+def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = None,
+        baseline: Baseline | None = None, evidence: Path | None = None,
+        out: Results | None = None, zircolite_version: str | None = None) -> tuple[int, Results]:
+    """Test the rules; returns (number of failed checks, results)."""
+    out = out or Results("sigma")
+    names = names or sorted(p.stem for p in sigma.glob("*.yml"))
+    failed = 0
+    summary: dict = {}
+    if evidence:
+        evidence.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        ds_file = datasets / name / "dataset.yml"
+        rule = sigma / f"{name}.yml"
+        ev: dict = {"rule": name, "files": [], "baseline": None}
+        rs = {"passed": False, "tp_files": 0, "tp_matches": 0, "benign_files": 0, "benign_matches": 0,
+              "baseline_matches": None, "failures": 0}
+        summary[name] = rs
+        if not ds_file.exists():
+            out.line(f"FAIL {name}: no datasets/{name}/dataset.yml")
+            failed += 1
+            rs["failures"] += 1
+            write_evidence(evidence, ev)
+            continue
+        ds = yaml.safe_load(ds_file.read_text(encoding="utf-8")) or {}
+        checks = [("true positive", d, d.get("min_matches", 1), None) for d in ds.get("true_positive") or []]
+        checks += [("benign", d, None, d.get("max_matches", 0)) for d in ds.get("benign") or []]
+        if not any(c[0] == "true positive" for c in checks) or not any(c[0] == "benign" for c in checks):
+            out.line(f"FAIL {name}: needs at least one true-positive and one benign file")
+            failed += 1
+            rs["failures"] += 1
+            write_evidence(evidence, ev)
+            continue
+        for kind, d, lo, hi in checks:
+            want = f">= {lo}" if lo is not None else f"<= {hi}"
+            item = {"case": kind, "path": rel(ds_file.parent / d["path"]), "want": want}
+            try:
+                events = fetch(d, ds_file.parent)
+                det = zircolite_run(zircolite, rule, events, d.get("pipelines", []), d.get("zircolite_args", []))
+            except RuntimeError as e:
+                out.line(f"FAIL {name} {kind} {d['path']}: {e}")
+                failed += 1
+                rs["failures"] += 1
+                item.update(passed=False, error=str(e)[:500])
+                ev["files"].append(item)
+                continue
+            n = match_count(det)
+            ok = (lo is None or n >= lo) and (hi is None or n <= hi)
+            out.line(f"{'PASS' if ok else 'FAIL'} {name} {kind} {d['path']}: {n} matches (want {want})")
+            failed += 0 if ok else 1
+            rs["failures"] += 0 if ok else 1
+            key = "tp" if kind == "true positive" else "benign"
+            rs[f"{key}_files"] += 1
+            rs[f"{key}_matches"] += n
+            if evidence:
+                item.update(passed=ok, matches=n, events_total=count_events(events), sample=matched_events(det))
+                ev["files"].append(item)
+        if baseline is not None:
+            bad, ev["baseline"] = check_baseline(name, rule, ds, baseline, zircolite, out)
+            failed += bad
+            rs["failures"] += bad
+            rs["baseline_matches"] = ev["baseline"]["matches"]
+        rs["passed"] = rs["failures"] == 0
+        write_evidence(evidence, ev)
+    if evidence:
+        doc = {"generated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "zircolite": zircolite_version or "unknown", "rules": summary}
+        (evidence / "summary.json").write_text(json.dumps(doc, indent=1, default=str) + "\n", encoding="utf-8")
+    return failed, out
+
+
+def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolite: Path,
+                   out: Results) -> tuple[int, dict]:
+    """Replay one rule over every baseline chunk; returns (failed checks, evidence block)."""
+    label = rel(baseline.manifest)
+    if Path(label).is_absolute():  # outside the repo: keep the label short and free of spaces
+        label = f"{baseline.manifest.parent.name}/{baseline.manifest.name}"
+    block = baseline_totals(baseline.chunks)
+    block["host_names"] = sorted({c["host"] for c in baseline.chunks})
+    opt = ds.get("baseline")
+    opt = {} if opt is None else opt
+    hi = opt.get("max_matches", baseline.max_matches) if isinstance(opt, dict) else None
+    if not isinstance(hi, int) or isinstance(hi, bool) or hi < 0:
+        out.line(f"FAIL {name} baseline {label}: dataset.yml baseline must be {{max_matches: N, reason: ...}}")
+        block["status"] = "fail"
+        return 1, block
+    reason = opt.get("reason")
+    block["max_matches"] = hi
+    if reason:
+        block["reason"] = str(reason)
+    if hi > baseline.max_matches and not reason:
+        out.line(f"FAIL {name} baseline {label}: dataset.yml raises the baseline max_matches to {hi} without a reason")
+        block["status"] = "fail"
+        return 1, block
+    if not baseline.chunks:
+        out.line(f"SKIP {name} baseline {label}: no baseline chunks collected yet")
+        block["status"] = "skip"
+        return 0, block
+    per_chunk: list[int] = []
+    sample: list[dict] = []
+    try:
+        for c, f in zip(baseline.chunks, baseline.files()):
+            extra = c.get("zircolite_args") or FORMAT_ARGS[c["format"]]
+            det = zircolite_run(zircolite, rule, f, c.get("pipelines", []), extra)
+            per_chunk.append(match_count(det))
+            if len(sample) < SAMPLE:
+                sample += [dict(e, _chunk=c["path"]) for e in matched_events(det, SAMPLE - len(sample))]
+    except (RuntimeError, OSError) as e:
+        out.line(f"FAIL {name} baseline {label}: {e}")
+        block["status"] = "fail"
+        block["error"] = str(e)[:500]
+        return 1, block
+    n = sum(per_chunk)
+    ok = n <= hi
+    note = f"; allowed by dataset.yml: {reason}" if reason and hi > baseline.max_matches else ""
+    out.line(f"{'PASS' if ok else 'FAIL'} {name} baseline {label}: {n} matches (want <= {hi}){note}")
+    block.update(matches=n, per_chunk=per_chunk, sample=sample, status="pass" if ok else "fail")
+    return (0 if ok else 1), block
+
+
+def write_evidence(evidence: Path | None, ev: dict) -> None:
+    if evidence:
+        (evidence / f"{ev['rule']}.json").write_text(json.dumps(ev, indent=1, default=str) + "\n", encoding="utf-8")
+
+
+def zircolite_commit(zircolite: Path) -> str | None:
+    """The Zircolite commit in use: $ZIRCOLITE_SHA, else the git HEAD of its checkout."""
+    if os.environ.get("ZIRCOLITE_SHA"):
+        return os.environ["ZIRCOLITE_SHA"]
+    try:
+        r = subprocess.run(["git", "-C", str(zircolite.parent), "rev-parse", "HEAD"],
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (r.stdout.strip() or None) if r.returncode == 0 else None
+
+
+def open_baseline(manifest: Path, cache: Path | None) -> Baseline:
+    """Load the manifest; raises ValueError when it is missing or malformed."""
+    if not manifest.exists():
+        raise ValueError(f"no baseline manifest at {manifest}; use --no-baseline to skip it")
+    try:
+        return Baseline(manifest.resolve(), cache.resolve() if cache else None)
+    except yaml.YAMLError as e:
+        raise ValueError(f"{manifest}: {e}") from e
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--zircolite", type=Path, required=True)
     ap.add_argument("--sigma", type=Path, default=ROOT / "sigma", help="folder of Sigma rules")
     ap.add_argument("--datasets", type=Path, default=ROOT / "datasets", help="folder of <rule>/dataset.yml")
+    ap.add_argument("--baseline", type=Path, default=MANIFEST, help="baseline manifest (default baseline/manifest.yml)")
+    ap.add_argument("--baseline-cache", type=Path, help="where baseline downloads are kept (default: next to the manifest)")
+    ap.add_argument("--no-baseline", action="store_true", help="skip the shared benign baseline")
+    ap.add_argument("--evidence", type=Path, help="write <rule>.json and summary.json into this folder")
     ap.add_argument("names", nargs="*")
-    args = ap.parse_args()
-    args.sigma, args.datasets = args.sigma.resolve(), args.datasets.resolve()
-    names = args.names or sorted(p.stem for p in args.sigma.glob("*.yml"))
-    failed = 0
-    out = Results("sigma")
-    for name in names:
-        ds_file = args.datasets / name / "dataset.yml"
-        rule = args.sigma / f"{name}.yml"
-        if not ds_file.exists():
-            out.line(f"FAIL {name}: no datasets/{name}/dataset.yml")
-            failed += 1
-            continue
-        ds = yaml.safe_load(ds_file.read_text(encoding="utf-8"))
-        checks = [("true positive", d, d.get("min_matches", 1), None) for d in ds.get("true_positive", [])]
-        checks += [("benign", d, None, d.get("max_matches", 0)) for d in ds.get("benign", [])]
-        if not any(c[0] == "true positive" for c in checks) or not any(c[0] == "benign" for c in checks):
-            out.line(f"FAIL {name}: needs at least one true-positive and one benign file")
-            failed += 1
-            continue
-        for kind, d, lo, hi in checks:
-            try:
-                events = fetch(d, ds_file.parent)
-                n = matches(args.zircolite.resolve(), rule, events, d.get("pipelines", []), d.get("zircolite_args", []))
-            except RuntimeError as e:
-                out.line(f"FAIL {name} {kind} {d['path']}: {e}")
-                failed += 1
-                continue
-            ok = (lo is None or n >= lo) and (hi is None or n <= hi)
-            want = f">= {lo}" if lo is not None else f"<= {hi}"
-            out.line(f"{'PASS' if ok else 'FAIL'} {name} {kind} {d['path']}: {n} matches (want {want})")
-            failed += 0 if ok else 1
+    args = ap.parse_args(argv)
+    zircolite = args.zircolite.resolve()
+    baseline = None
+    if not args.no_baseline:
+        try:
+            baseline = open_baseline(args.baseline, args.baseline_cache)
+        except ValueError as e:
+            print(f"bad baseline manifest: {e}", file=sys.stderr)
+            return 2
+    try:
+        failed, out = run(zircolite, args.sigma.resolve(), args.datasets.resolve(), args.names, baseline,
+                          args.evidence.resolve() if args.evidence else None,
+                          zircolite_version=zircolite_commit(zircolite))
+    finally:
+        if baseline is not None:
+            baseline.close()
     out.publish()
     print("all passed" if not failed else f"{failed} failed")
     return 1 if failed else 0

@@ -1,0 +1,277 @@
+diff --git a/regression_data/pipelines/process_creation_fieldmapping.yml b/regression_data/pipelines/process_creation_fieldmapping.yml
+index d73937e..84fb0f5 100644
+--- a/regression_data/pipelines/process_creation_fieldmapping.yml
++++ b/regression_data/pipelines/process_creation_fieldmapping.yml
+@@ -21,3 +21,12 @@ transformations:
+           - type: logsource
+             category: registry_set
+             product: windows
++    - id: field_mapping_process_creation_linux
++      type: field_name_mapping
++      mapping:
++          CommandLine: Event.EventData.CommandLine
++          Image: Event.EventData.Image
++      rule_conditions:
++          - type: logsource
++            category: process_creation
++            product: linux
+diff --git a/regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/debb5193-f717-4dd5-a134-2f5a15a335fd.json b/regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/debb5193-f717-4dd5-a134-2f5a15a335fd.json
+new file mode 100644
+index 0000000..ac86051
+--- /dev/null
++++ b/regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/debb5193-f717-4dd5-a134-2f5a15a335fd.json
+@@ -0,0 +1 @@
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:47.265003000Z"}},"EventRecordID":2286,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:47.270","ProcessGuid":"{2cf96d03-c40b-6b21-e9a5-b9099d550000}","ProcessId":1087,"Image":"/tmp/.x/procq","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"ssh -h ssh -lan 192.0.2.10","CurrentDirectory":"/home/labadmin","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":31,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c40b-6b21-61df-daacba550000}","ParentProcessId":1084,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
+\ No newline at end of file
+diff --git a/regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/info.yml b/regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/info.yml
+new file mode 100644
+index 0000000..6742af3
+--- /dev/null
++++ b/regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/info.yml
+@@ -0,0 +1,14 @@
++id: bc4b521d-64b2-4713-8a38-ef4bf0658a84
++description: N/A
++date: 2026-12-15
++author: VISI
++rule_metadata:
++    - id: debb5193-f717-4dd5-a134-2f5a15a335fd
++      title: XMRig Botnet Build Process Masquerading As SSH
++regression_tests_info:
++    - name: Positive Detection Test
++      type: ndjson
++      match_count: 1
++      pipelines:
++          - regression_data/pipelines/process_creation_fieldmapping.yml
++      path: regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/debb5193-f717-4dd5-a134-2f5a15a335fd.json
+diff --git a/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/4382a905-0cc0-41bf-92e4-ed453e31cf4f.json b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/4382a905-0cc0-41bf-92e4-ed453e31cf4f.json
+new file mode 100644
+index 0000000..25d7cdd
+--- /dev/null
++++ b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/4382a905-0cc0-41bf-92e4-ed453e31cf4f.json
+@@ -0,0 +1,3 @@
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:48:49.076907000Z"}},"EventRecordID":1108,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:48:49.083","ProcessGuid":"{2cf96d03-c3d1-6b21-e9f5-846523560000}","ProcessId":730,"Image":"/tmp/.x/procq","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"./procq -o 192.0.2.10:3333 -u 47TESTWALLETxxxxxxxx -p x -t 1","CurrentDirectory":"/tmp/.x","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":6,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c3d1-6b21-612f-893ddb550000}","ParentProcessId":727,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:58.922771000Z"}},"EventRecordID":2526,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:58.928","ProcessGuid":"{2cf96d03-c416-6b21-7900-204d32560000}","ProcessId":1161,"Image":"/usr/sbin/runuser","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"runuser -u victim -- /dev/shm/.k/kworker -a rx/0 -o 192.0.2.10:14444 -u 47TESTWALLETxxxxxxxx -p x","CurrentDirectory":"/","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":36,"IntegrityLevel":"no level","Hashes":"SHA256=ea71a94cb0097f3e1d5ce2fa8fb775bf1bd1ddd74960fad3ee22d7d8d1ef4488","ParentProcessGuid":"{2cf96d03-c416-6b21-61cf-b95007560000}","ParentProcessId":1155,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:58.930361000Z"}},"EventRecordID":2527,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:58.936","ProcessGuid":"{2cf96d03-c416-6b21-e9d5-c189c6550000}","ProcessId":1162,"Image":"/dev/shm/.k/kworker","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"/dev/shm/.k/kworker -a rx/0 -o 192.0.2.10:14444 -u 47TESTWALLETxxxxxxxx -p x","CurrentDirectory":"/","User":"victim","LogonGuid":"{2cf96d03-0000-0000-e903-000000000000}","LogonId":1001,"TerminalSessionId":36,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c416-6b21-7900-204d32560000}","ParentProcessId":1161,"ParentImage":"/usr/sbin/runuser","ParentCommandLine":"runuser","ParentUser":"root"}}}
+\ No newline at end of file
+diff --git a/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/info.yml b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/info.yml
+new file mode 100644
+index 0000000..e6718d5
+--- /dev/null
++++ b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/info.yml
+@@ -0,0 +1,14 @@
++id: 260c4dfa-9624-43ba-87dd-498fb23e14fb
++description: N/A
++date: 2026-12-15
++author: VISI
++rule_metadata:
++    - id: 4382a905-0cc0-41bf-92e4-ed453e31cf4f
++      title: Potential Crypto Miner Execution With Pool Address On Common Stratum Port
++regression_tests_info:
++    - name: Positive Detection Test
++      type: ndjson
++      match_count: 3
++      pipelines:
++          - regression_data/pipelines/process_creation_fieldmapping.yml
++      path: regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/4382a905-0cc0-41bf-92e4-ed453e31cf4f.json
+diff --git a/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/9069ea3c-b213-4c52-be13-86506a227ab1.json b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/9069ea3c-b213-4c52-be13-86506a227ab1.json
+new file mode 100644
+index 0000000..10d291c
+--- /dev/null
++++ b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/9069ea3c-b213-4c52-be13-86506a227ab1.json
+@@ -0,0 +1,8 @@
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:00.554903000Z"}},"EventRecordID":1342,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:00.560","ProcessGuid":"{2cf96d03-c3dc-6b21-4923-a1476d550000}","ProcessId":801,"Image":"/usr/bin/nohup","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"nohup ./procq -o 192.0.2.10:443 -u 47TESTWALLETxxxxxxxx -p x --donate-level=0 --cpu-priority=0 --randomx-1gb-pages -B","CurrentDirectory":"/tmp/.x","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":11,"IntegrityLevel":"no level","Hashes":"SHA256=2e579d785cd3592027349610f4cd9f5936791092b62918ef40575d3e193f5560","ParentProcessGuid":"{2cf96d03-c3dc-6b21-61df-c38743560000}","ParentProcessId":798,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:00.556859000Z"}},"EventRecordID":1343,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:00.560","ProcessGuid":"{2cf96d03-c3dc-6b21-e9c5-1f7db0550000}","ProcessId":801,"Image":"/tmp/.x/procq","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"./procq -o 192.0.2.10:443 -u 47TESTWALLETxxxxxxxx -p x --donate-level=0 --cpu-priority=0 --randomx-1gb-pages -B","CurrentDirectory":"/tmp/.x","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":11,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c3dc-6b21-61df-c38743560000}","ParentProcessId":798,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:12.332187000Z"}},"EventRecordID":1578,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:12.335","ProcessGuid":"{2cf96d03-c3e8-6b21-e9e5-209ac5550000}","ProcessId":872,"Image":"/tmp/.x/procq","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"./procq -o stratum+ssl://pool.invalid:443 --tls -u 47TESTWALLETxxxxxxxx -p x","CurrentDirectory":"/tmp/.x","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":16,"IntegrityLevel":"no level","Hashes":"-","ParentProcessGuid":"{2cf96d03-c3e8-6b21-612f-5a1dc9550000}","ParentProcessId":869,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:24.166974000Z"}},"EventRecordID":1815,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:24.173","ProcessGuid":"{2cf96d03-c3f4-6b21-e9e5-0bb9bf550000}","ProcessId":944,"Image":"/var/tmp/.xlamb/xmrig","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"/var/tmp/.xlamb/xmrig -c config.json","CurrentDirectory":"/var/tmp/.xlamb","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":21,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c3f4-6b21-61af-b2495e550000}","ParentProcessId":940,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:35.737243000Z"}},"EventRecordID":2050,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:35.743","ProcessGuid":"{2cf96d03-c3ff-6b21-613c-098e9e550000}","ProcessId":1015,"Image":"/usr/bin/dash","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"sh -c /tmp/.x/modprobe msr allow_writes=on","CurrentDirectory":"/home/labadmin","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":26,"IntegrityLevel":"no level","Hashes":"SHA256=a6f559e00b69a4aa4d8cb607be18d9386c5aee55c509e2c075549dcf00e00fc7","ParentProcessGuid":"{2cf96d03-c3ff-6b21-61bf-f8b434560000}","ParentProcessId":1012,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:35.737807000Z"}},"EventRecordID":2051,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:35.744","ProcessGuid":"{2cf96d03-c3ff-6b21-e955-d7180a560000}","ProcessId":1016,"Image":"/tmp/.x/modprobe","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"/tmp/.x/modprobe msr allow_writes=on","CurrentDirectory":"/home/labadmin","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":26,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c3ff-6b21-613c-098e9e550000}","ParentProcessId":1015,"ParentImage":"/usr/bin/dash","ParentCommandLine":"sh","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:58.922771000Z"}},"EventRecordID":2526,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:58.928","ProcessGuid":"{2cf96d03-c416-6b21-7900-204d32560000}","ProcessId":1161,"Image":"/usr/sbin/runuser","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"runuser -u victim -- /dev/shm/.k/kworker -a rx/0 -o 192.0.2.10:14444 -u 47TESTWALLETxxxxxxxx -p x","CurrentDirectory":"/","User":"root","LogonGuid":"{2cf96d03-0000-0000-0000-000000000000}","LogonId":0,"TerminalSessionId":36,"IntegrityLevel":"no level","Hashes":"SHA256=ea71a94cb0097f3e1d5ce2fa8fb775bf1bd1ddd74960fad3ee22d7d8d1ef4488","ParentProcessGuid":"{2cf96d03-c416-6b21-61cf-b95007560000}","ParentProcessId":1155,"ParentImage":"/usr/bin/bash","ParentCommandLine":"bash","ParentUser":"root"}}}
++{"Event":{"System":{"Provider":{"#attributes":{"Name":"Linux-Sysmon","Guid":"{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"}},"EventID":1,"Version":5,"Level":4,"Task":1,"Opcode":0,"Keywords":"0x8000000000000000","TimeCreated":{"#attributes":{"SystemTime":"2026-12-15T22:49:58.930361000Z"}},"EventRecordID":2527,"Correlation":null,"Execution":{"#attributes":{"ProcessID":"652","ThreadID":"652"}},"Channel":"Linux-Sysmon/Operational","Computer":"lab-linux-01","Security":{"#attributes":{"UserId":"0"}}},"EventData":{"RuleName":"-","UtcTime":"2026-12-15 22:49:58.936","ProcessGuid":"{2cf96d03-c416-6b21-e9d5-c189c6550000}","ProcessId":1162,"Image":"/dev/shm/.k/kworker","FileVersion":"-","Description":"-","Product":"-","Company":"-","OriginalFileName":"-","CommandLine":"/dev/shm/.k/kworker -a rx/0 -o 192.0.2.10:14444 -u 47TESTWALLETxxxxxxxx -p x","CurrentDirectory":"/","User":"victim","LogonGuid":"{2cf96d03-0000-0000-e903-000000000000}","LogonId":1001,"TerminalSessionId":36,"IntegrityLevel":"no level","Hashes":"SHA256=b381cc8c55ec524b9fa92897f0882e855357468b4a763519cec47e05994d61ff","ParentProcessGuid":"{2cf96d03-c416-6b21-7900-204d32560000}","ParentProcessId":1161,"ParentImage":"/usr/sbin/runuser","ParentCommandLine":"runuser","ParentUser":"root"}}}
+\ No newline at end of file
+diff --git a/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/info.yml b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/info.yml
+new file mode 100644
+index 0000000..d758952
+--- /dev/null
++++ b/regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/info.yml
+@@ -0,0 +1,14 @@
++id: 2248007c-6873-46cd-8049-6b99dc58984a
++description: N/A
++date: 2026-12-15
++author: VISI
++rule_metadata:
++    - id: 9069ea3c-b213-4c52-be13-86506a227ab1
++      title: Linux Crypto Mining Indicators
++regression_tests_info:
++    - name: Positive Detection Test
++      type: ndjson
++      match_count: 8
++      pipelines:
++          - regression_data/pipelines/process_creation_fieldmapping.yml
++      path: regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/9069ea3c-b213-4c52-be13-86506a227ab1.json
+diff --git a/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade.yml b/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade.yml
+new file mode 100644
+index 0000000..6a8e726
+--- /dev/null
++++ b/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade.yml
+@@ -0,0 +1,36 @@
++title: XMRig Botnet Build Process Masquerading As SSH
++id: debb5193-f717-4dd5-a134-2f5a15a335fd
++status: experimental
++description: |
++    Detects the process name masquerading option of a customized "private version for botnet" XMRig 6.25.0 build used in a 2026 Linux cryptomining campaign.
++    The build replaces the standard XMRig argument parser with short custom flags, where "-h <name>" spoofs the process name shown in ps, top and /proc/<pid>/comm, for example "-h ssh".
++    The rule looks for "-h" followed by the bare word "ssh" in a process whose image is not the ssh client itself.
++references:
++    - https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/
++author: VISI
++date: 2026-12-15
++tags:
++    - attack.stealth
++    - attack.t1036
++    - attack.impact
++    - attack.t1496
++    - detection.emerging-threats
++logsource:
++    product: linux
++    category: process_creation
++detection:
++    selection:
++        # We use regex to ensure a case sensitive argument detection and to only match the bare word "ssh"
++        # This excludes e.g. "docker -H ssh://host" or "psql -h ssh-gateway"
++        CommandLine|re: '\s-h ssh(\s|$)'
++    filter_main_ssh:
++        # Full paths only, so a dropped binary named "ssh" (e.g. /tmp/.x/ssh) is not excluded
++        Image:
++            - '/usr/bin/ssh'
++            - '/bin/ssh'
++            - '/usr/local/bin/ssh'
++    condition: selection and not 1 of filter_main_*
++falsepositives:
++    - Clients connecting to a host literally named "ssh" with "-h" (e.g. "psql -h ssh" or "mysql -h ssh")
++level: high
++regression_tests_path: regression_data/rules-emerging-threats/2026/Malware/XMRig-Botnet-Build/proc_creation_lnx_malware_xmrig_botnet_ssh_masquerade/info.yml
+diff --git a/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port.yml b/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port.yml
+new file mode 100644
+index 0000000..7f5f879
+--- /dev/null
++++ b/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port.yml
+@@ -0,0 +1,35 @@
++title: Potential Crypto Miner Execution With Pool Address On Common Stratum Port
++id: 4382a905-0cc0-41bf-92e4-ed453e31cf4f
++related:
++    - id: 9069ea3c-b213-4c52-be13-86506a227ab1
++      type: similar
++status: experimental
++description: |
++    Detects a process started with XMRig-style pool arguments where the pool is given as a bare "host:port" (without a stratum URL scheme) on a common mining pool port, together with a wallet or user argument.
++    Renamed and customized XMRig builds dropped by Linux cryptojacking campaigns are often started as "<name> -o <ip>:3333 -u <wallet>", which does not contain any of the strings covered by the generic crypto mining indicators rule.
++references:
++    - https://xmrig.com/docs/miner/command-line-options
++    - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
++author: VISI
++date: 2026-12-15
++tags:
++    - attack.impact
++    - attack.t1496
++logsource:
++    product: linux
++    category: process_creation
++detection:
++    selection_pool:
++        # We use regex to ensure a case sensitive argument detection and to anchor the port number at the end of the pool address
++        # e.g. "-o 192.0.2.10:3333" or "--url=pool.example:14444"
++        CommandLine|re: '\s(-o|--url)[= ]\S+:(3333|4444|5555|7777|14433|14444|45700)(\s|/|$)'
++    selection_user:
++        CommandLine|contains:
++            - ' -u '
++            - ' --user '
++            - ' --user='
++    condition: all of selection_*
++falsepositives:
++    - Other command line utilities that take "-o" or "--url" with a host and port on one of these ports together with a user argument (e.g. "curl --url http://host:3333/ -u user:pass")
++level: medium
++regression_tests_path: regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/info.yml
+diff --git a/rules/linux/process_creation/proc_creation_lnx_crypto_mining.yml b/rules/linux/process_creation/proc_creation_lnx_crypto_mining.yml
+index 3671d65..17662f1 100644
+--- a/rules/linux/process_creation/proc_creation_lnx_crypto_mining.yml
++++ b/rules/linux/process_creation/proc_creation_lnx_crypto_mining.yml
+@@ -1,12 +1,16 @@
+ title: Linux Crypto Mining Indicators
+ id: 9069ea3c-b213-4c52-be13-86506a227ab1
+ status: test
+-description: Detects command line parameters or strings often used by crypto miners
++description: |
++    Detects command line parameters or strings often used by crypto miners, such as XMRig-style Monero miners.
++    This includes pool URLs using the stratum schemes, miner-only options (donate level, CPU priority, RandomX huge pages and MSR options, coin and algorithm selection),
++    the "modprobe msr allow_writes=on" sub process XMRig starts when running as root, and a binary named xmrig started with a configuration file.
+ references:
+     - https://web.archive.org/web/20220816044708/https://www.poolwatch.io/coin/monero
+-author: Florian Roth (Nextron Systems)
++    - https://xmrig.com/docs/miner/command-line-options
++author: Florian Roth (Nextron Systems), VISI
+ date: 2021-10-26
+-modified: 2022-12-25
++modified: 2026-12-15
+ tags:
+     - attack.impact
+     - attack.t1496
+@@ -14,29 +18,52 @@ logsource:
+     product: linux
+     category: process_creation
+ detection:
+-    selection:
++    selection_cli:
+         CommandLine|contains:
+             - ' --cpu-priority='
+-            - '--donate-level=0'
++            - ' --cpu-priority '
++            - '--donate-level'
+             - ' -o pool.'
+             - ' --nicehash'
+-            - ' --algo=rx/0 '
++            - ' --algo=rx/0'
++            - ' --algo rx/0'
++            - ' -a rx/0'
++            - '--coin=monero'
++            - '--coin monero'
++            - '--randomx-1gb-pages'
++            - '--randomx-wrmsr'
++            - '--randomx-no-rdmsr'
++            - '--huge-pages-jit'
+             - 'stratum+tcp://'
+             - 'stratum+udp://'
+-            # Sub process started by xmrig - the most popular Monero crypto miner - unknown if this causes any false positives
+-            - 'sh -c /sbin/modprobe msr allow_writes=on'
++            - 'stratum+ssl://'
++            # Sub process started by xmrig - the most popular Monero crypto miner - when running as root
++            # Matches both the "sh -c /sbin/modprobe ..." wrapper and the modprobe process itself, regardless of the modprobe path
++            - 'modprobe msr allow_writes=on'
+             # base64 encoded: --donate-level=
+             - 'LS1kb25hdGUtbGV2ZWw9'
+             - '0tZG9uYXRlLWxldmVsP'
+             - 'tLWRvbmF0ZS1sZXZlbD'
+-            # base64 encoded: stratum+tcp:// and stratum+udp://
++            # base64 encoded: stratum+tcp://, stratum+udp:// and stratum+ssl://
+             - 'c3RyYXR1bSt0Y3A6Ly'
+             - 'N0cmF0dW0rdGNwOi8v'
+             - 'zdHJhdHVtK3RjcDovL'
+             - 'c3RyYXR1bSt1ZHA6Ly'
+             - 'N0cmF0dW0rdWRwOi8v'
+             - 'zdHJhdHVtK3VkcDovL'
+-    condition: selection
++            - 'c3RyYXR1bStzc2w6Ly'
++            - 'N0cmF0dW0rc3NsOi8v'
++            - 'zdHJhdHVtK3NzbDovL'
++    selection_xmrig_config_img:
++        Image|endswith: '/xmrig'
++    selection_xmrig_config_cli:
++        CommandLine|contains:
++            - ' -c '
++            - ' --config'
++    condition: selection_cli or all of selection_xmrig_config_*
+ falsepositives:
+     - Legitimate use of crypto miners
++    - Scripts or analysts searching for these strings (e.g. "grep stratum+tcp://" or "pkill -f donate-level"), as their own command line contains the string
++    - CPU undervolting or thermal tools that load the msr module with "allow_writes=on"
+ level: high
++regression_tests_path: regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_mining/info.yml
