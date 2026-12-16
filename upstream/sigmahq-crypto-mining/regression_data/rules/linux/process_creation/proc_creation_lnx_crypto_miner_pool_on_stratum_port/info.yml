@@ -1,0 +1,14 @@
+id: 260c4dfa-9624-43ba-87dd-498fb23e14fb
+description: N/A
+date: 2026-12-15
+author: VISI
+rule_metadata:
+    - id: 4382a905-0cc0-41bf-92e4-ed453e31cf4f
+      title: Potential Crypto Miner Execution With Pool Address On Common Stratum Port
+regression_tests_info:
+    - name: Positive Detection Test
+      type: ndjson
+      match_count: 3
+      pipelines:
+          - regression_data/pipelines/process_creation_fieldmapping.yml
+      path: regression_data/rules/linux/process_creation/proc_creation_lnx_crypto_miner_pool_on_stratum_port/4382a905-0cc0-41bf-92e4-ed453e31cf4f.json
