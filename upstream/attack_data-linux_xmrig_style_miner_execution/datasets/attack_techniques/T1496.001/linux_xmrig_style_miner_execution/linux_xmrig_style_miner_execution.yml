@@ -1,0 +1,17 @@
+author: VISI
+id: d47b1c93-6e25-4f8a-a0d1-9b3e5c7f2a18
+date: '2026-12-15'
+description: 'XMRig-style miner start-ups on Linux: stratum+ssl and IP:port pools with a wallet user, RandomX and huge-page flags, an xmrig binary run from a JSON config, the modprobe msr child, and the -h ssh process-name masquerade of the 2026 botnet build. Recorded on a Debian 13 VM with Sysmon for Linux and auditd; every miner is a copy of /bin/true, pools are RFC 5737 addresses or .invalid names, and the VM had no internet access.'
+environment: visi_range
+directory: linux_xmrig_style_miner_execution
+mitre_technique:
+- T1496.001
+datasets:
+- name: sysmon_linux
+  path: /datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/sysmon_linux.log
+  sourcetype: sysmon:linux
+  source: Syslog:Linux-Sysmon/Operational
+- name: linux_auditd
+  path: /datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/linux_auditd.log
+  sourcetype: auditd
+  source: auditd

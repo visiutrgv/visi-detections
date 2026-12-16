@@ -56,6 +56,31 @@ jobs:
             results-sigma.json
           if-no-files-found: ignore
 
+  upstream-dupes:
+    name: Upstream duplicate check (SigmaHQ, warning only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "pyyaml>=6"
+      - name: Compare changed rules with SigmaHQ
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rules=$(git diff --name-only --diff-filter=AM "$BASE" HEAD -- 'sigma/*.yml')
+          if [ -z "$rules" ]; then echo "No Sigma rule changed."; exit 0; fi
+          # Warnings only: a high overlap means "extend the upstream rule", not "fail".
+          python tools/upstream_dupes.py $rules --target sigma --open-prs --github-warnings \
+            --cache /tmp/upstream --top 5 --out-dir /tmp/dupes || echo "::warning::upstream_dupes.py did not finish"
+          cat /tmp/dupes/*.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+
   splunk:
     name: Splunk detections (contentctl-ng)
     runs-on: ubuntu-latest

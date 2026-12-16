@@ -1,0 +1,17 @@
+author: VISI
+id: 8a3e2f74-91c6-4d0b-b5e8-2f4c7a1d6e92
+date: '2026-12-15'
+description: 'A Python interpreter (system python3, and a copy under a hidden .pyp folder) running hidden extensionless scripts in a home directory, such as ~/.sysinfo and ~/.n2/pay, the way the BeaverTail loader starts the InvisibleFerret backdoor (DPRK Contagious Interview). Recorded on a Debian 13 VM with Sysmon for Linux and auditd; the scripts are harmless stand-ins that print the host name.'
+environment: visi_range
+directory: linux_python_hidden_extensionless_script
+mitre_technique:
+- T1059.006
+datasets:
+- name: sysmon_linux
+  path: /datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/sysmon_linux.log
+  sourcetype: sysmon:linux
+  source: Syslog:Linux-Sysmon/Operational
+- name: linux_auditd
+  path: /datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/linux_auditd.log
+  sourcetype: auditd
+  source: auditd
