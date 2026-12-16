@@ -3,7 +3,9 @@
 #   docker run --rm ghcr.io/visiutrgv/visi-replay test
 #   docker run --rm -v "$PWD:/logs:ro" ghcr.io/visiutrgv/visi-replay scan /logs/sysmon.log
 #
-# Build from the repository root:  docker build -f replay/Dockerfile -t visi-replay .
+# Build from the repository root:  docker build -f replay/Dockerfile --build-arg VISI_COMMIT=$(git rev-parse HEAD) -t visi-replay .
+# Every main commit is pushed as :latest, :sha-<7 chars> and :sha-<full commit>; pin a result with
+# ghcr.io/visiutrgv/visi-replay@sha256:<digest> (the digest is in each run's summary and in the site's evidence).
 # ZIRCOLITE_SHA must match the one in .github/workflows/detections.yml.
 
 ARG PYTHON_IMAGE=python:3.12-slim
@@ -22,7 +24,11 @@ RUN python -m venv /opt/zv \
 
 FROM ${PYTHON_IMAGE}
 ARG ZIRCOLITE_SHA=b5e15df09eb0e1eb9d812b36a11a8ecef97817e3
+# The visi-detections commit the rules and data come from (CI passes github.sha); it goes into every
+# evidence file the image writes, as source.detections_commit.
+ARG VISI_COMMIT=unknown
 LABEL org.opencontainers.image.source="https://github.com/visiutrgv/visi-detections" \
+      org.opencontainers.image.revision="${VISI_COMMIT}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="visi-replay" \
       org.opencontainers.image.description="Rerun VISI's detection tests, or run the rules over your own Sysmon for Linux logs."
@@ -47,7 +53,8 @@ ENV PATH="/opt/zv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     VISI_ZIRCOLITE=/opt/zircolite/zircolite.py \
     VISI_BASELINE_CACHE=/home/visi/.cache/visi-baseline \
-    ZIRCOLITE_SHA=${ZIRCOLITE_SHA}
+    ZIRCOLITE_SHA=${ZIRCOLITE_SHA} \
+    VISI_COMMIT=${VISI_COMMIT}
 
 USER visi
 # Zircolite runs in a temporary folder; the baseline downloads go to VISI_BASELINE_CACHE (mount a volume

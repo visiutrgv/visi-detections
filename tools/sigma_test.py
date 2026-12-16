@@ -30,6 +30,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,7 +44,9 @@ from ci_results import Results  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "baseline" / "manifest.yml"
-SAMPLE = 25  # matched events kept per file in the evidence
+SAMPLE = 25  # matched baseline events kept in the evidence
+TP_SAMPLE = 200  # matched events kept per true-positive or benign file (all of them, normally)
+RECORD_ID = re.compile(r"<EventRecordID>(\d+)</EventRecordID>")
 CHUNK_KEYS = ("path", "url", "sha256", "host", "format", "start", "end", "events")
 FORMATS = ("sysmon_linux", "auditd")
 # Zircolite's own bookkeeping fields, not part of the event.
@@ -89,12 +92,12 @@ def flatten(obj: dict, prefix: str = "") -> dict:
     return flat
 
 
-def matched_events(detections: list[dict], limit: int = SAMPLE) -> list[dict]:
-    """Up to `limit` matched events from Zircolite's output, as flat {field: value} dicts."""
+def matched_events(detections: list[dict], limit: int | None = SAMPLE) -> list[dict]:
+    """Up to `limit` (None: all) matched events from Zircolite's output, as flat {field: value} dicts."""
     out: list[dict] = []
     for d in detections:
         for ev in d.get("matches") or []:
-            if len(out) >= limit:
+            if limit is not None and len(out) >= limit:
                 return out
             if isinstance(ev, dict):
                 out.append({k: v for k, v in flatten(ev).items() if k not in INTERNAL_FIELDS})
@@ -111,6 +114,82 @@ def count_events(path: Path) -> int:
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rb") as f:
         return sum(1 for line in f if line.strip())
+
+
+# ---------------------------------------------------------------- attribution
+
+def scenario_of(events: Path, ds_dir: Path, kind: str) -> list[dict] | None:
+    """Which recorded test (scenario) wrote each event of a recorded file.
+
+    tools/record.py writes datasets/<rule>/tp-sysmon_linux.log (and benign-...) as
+    each test's new events in order, and recording.json the number per test. So
+    test n owns the lines after the earlier tests' ones. Returns
+    [{"n", "name", "ids": {EventRecordID, ...}}], or None when the file isn't a
+    recorded one or no longer lines up with recording.json.
+    """
+    prefix = "tp" if kind == "true positive" else "benign"
+    rec_file = ds_dir / "recording.json"
+    if events.name != f"{prefix}-sysmon_linux.log" or not rec_file.exists():
+        return None
+    try:
+        rec = json.loads(rec_file.read_text(encoding="utf-8"))
+        tests = [t for t in rec.get("tests") or [] if t.get("kind") == ("true_positive" if prefix == "tp" else "benign")]
+        lines = [l for l in events.read_text(encoding="utf-8").splitlines() if "<Event>" in l]
+    except (OSError, ValueError):
+        return None
+    if not tests or sum(int(t.get("sysmon_events") or 0) for t in tests) != len(lines):
+        return None
+    out, at = [], 0
+    for t in tests:
+        n = int(t.get("sysmon_events") or 0)
+        ids = {m.group(1) for l in lines[at:at + n] if (m := RECORD_ID.search(l))}
+        out.append({"n": t.get("n"), "name": t.get("name"), "ids": ids})
+        at += n
+    # EventRecordID must name one line, or attribution would guess.
+    if sum(len(x["ids"]) for x in out) != len(lines):
+        return None
+    return out
+
+
+def by_scenario(scenarios: list[dict] | None, events: list[dict]) -> list[dict] | None:
+    """Matches per recorded test: [{"n", "name", "matches"}]."""
+    if scenarios is None:
+        return None
+    counts = {x["n"]: 0 for x in scenarios}
+    for e in events:
+        rid = str(e.get("EventRecordID", ""))
+        for x in scenarios:
+            if rid in x["ids"]:
+                counts[x["n"]] += 1
+                e["_scenario"] = x["n"]
+                break
+    return [{"n": x["n"], "name": x["name"], "matches": counts[x["n"]]} for x in scenarios]
+
+
+def git_commit(path: Path) -> tuple[str | None, bool]:
+    """(HEAD commit, whether tracked files differ from it) of the repo at path, or (None, False)."""
+    try:
+        head = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10)
+        if head.returncode != 0 or not head.stdout.strip():
+            return None, False
+        dirty = subprocess.run(["git", "-C", str(path), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, timeout=30)
+        return head.stdout.strip(), bool(dirty.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return None, False
+
+
+def source_info(zircolite_version: str | None) -> dict:
+    """What produced the evidence, so anyone can rerun exactly that.
+
+    detections_commit: $VISI_COMMIT (set in the replay image and by CI), else this checkout's HEAD.
+    replay_image: $VISI_REPLAY_IMAGE, the image pinned by digest (ghcr.io/...@sha256:...) when the
+    replay ran in it; None when it ran natively.
+    """
+    env = os.environ.get("VISI_COMMIT")
+    commit, dirty = (env, False) if env and env != "unknown" else git_commit(ROOT)
+    return {"detections_commit": commit, "dirty": dirty, "zircolite": zircolite_version or "unknown",
+            "replay_image": os.environ.get("VISI_REPLAY_IMAGE") or None}
 
 
 # ---------------------------------------------------------------- data files
@@ -260,12 +339,13 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
     names = names or sorted(p.stem for p in sigma.glob("*.yml"))
     failed = 0
     summary: dict = {}
+    source = source_info(zircolite_version)
     if evidence:
         evidence.mkdir(parents=True, exist_ok=True)
     for name in names:
         ds_file = datasets / name / "dataset.yml"
         rule = sigma / f"{name}.yml"
-        ev: dict = {"rule": name, "files": [], "baseline": None}
+        ev: dict = {"rule": name, "source": source, "files": [], "baseline": None}
         rs = {"passed": False, "tp_files": 0, "tp_matches": 0, "benign_files": 0, "benign_matches": 0,
               "baseline_matches": None, "failures": 0}
         summary[name] = rs
@@ -306,7 +386,11 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
             rs[f"{key}_files"] += 1
             rs[f"{key}_matches"] += n
             if evidence:
-                item.update(passed=ok, matches=n, events_total=count_events(events), sample=matched_events(det))
+                every = matched_events(det, None)
+                scen = by_scenario(scenario_of(events, ds_file.parent, kind), every)
+                item.update(passed=ok, matches=n, events_total=count_events(events), sample=every[:TP_SAMPLE])
+                if scen is not None:
+                    item["by_scenario"] = scen
                 ev["files"].append(item)
         if baseline is not None:
             bad, ev["baseline"] = check_baseline(name, rule, ds, baseline, zircolite, out)
@@ -317,7 +401,7 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
         write_evidence(evidence, ev)
     if evidence:
         doc = {"generated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               "zircolite": zircolite_version or "unknown", "rules": summary}
+               "zircolite": zircolite_version or "unknown", "source": source, "rules": summary}
         (evidence / "summary.json").write_text(json.dumps(doc, indent=1, default=str) + "\n", encoding="utf-8")
     return failed, out
 
