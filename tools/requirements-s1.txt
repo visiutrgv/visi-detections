@@ -1,0 +1,2 @@
+pySigma-backend-sentinelone-pq==0.1.6
+pyyaml>=6

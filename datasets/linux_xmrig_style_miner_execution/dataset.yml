@@ -1,0 +1,24 @@
+# Test data for sigma/linux_xmrig_style_miner_execution.yml, recorded with tools/record.py from emulation/linux_xmrig_style_miner_execution.yaml.
+rule: linux_xmrig_style_miner_execution
+recorded: '2026-12-15T22:48:42Z'
+recorded_on: Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)
+emulation: emulation/linux_xmrig_style_miner_execution.yaml
+true_positive:
+- path: tp-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 10
+  source: Syslog:Linux-Sysmon/Operational
+  sourcetype: sysmon:linux
+benign:
+- path: benign-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: Syslog:Linux-Sysmon/Operational
+  sourcetype: sysmon:linux
+also_recorded:
+- tp-auditd.log
+- benign-auditd.log

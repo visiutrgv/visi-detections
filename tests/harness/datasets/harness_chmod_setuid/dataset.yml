@@ -1,0 +1,16 @@
+# Harness fixture. The true positive is Splunk's public attack_data file (Apache-2.0),
+# fetched by URL and checked by hash. The benign file is derived from the same file:
+# its events without chmod, plus six ordinary chmod runs made by editing the command
+# line of real events. Host names were replaced with lab-linux-01.
+splunk_detection: detections/endpoint/linux_setuid_using_chmod_utility.yml
+true_positive:
+  - url: https://media.githubusercontent.com/media/splunk/attack_data/master/datasets/attack_techniques/T1548.001/chmod_uid/sysmon_linux.log
+    sha256: df6651ae53e6efc1da5f303fe10cd27b8ba744ffc6d85a4bd53c11aa1601b66c
+    path: tp-sysmon_linux.log
+    zircolite_args: [--xml-input]
+    min_matches: 3
+benign:
+  - path: benign-sysmon_linux.log
+    zircolite_args: [--xml-input]
+    source: Syslog:Linux-Sysmon/Operational
+    sourcetype: sysmon:linux

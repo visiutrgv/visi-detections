@@ -1,0 +1,2 @@
+# Upstream Splunk detections run in every CI job to prove the harness works.
+detections/endpoint/linux_setuid_using_chmod_utility.yml

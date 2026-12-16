@@ -1,0 +1,107 @@
+{
+ "rule": "linux_competing_cryptominer_purge",
+ "recorded": "2026-12-15T22:45:46Z",
+ "vm": "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)",
+ "about": "6.12.105+deb13-cloud-amd64",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "Langflow-style purge, one sh -c pkill per rival miner",
+   "exit": 0,
+   "seconds": 10.6,
+   "sysmon_events": 191,
+   "audit_records": 1128
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "killall over several rival miner names",
+   "exit": 0,
+   "seconds": 10.1,
+   "sysmon_events": 122,
+   "audit_records": 765
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "Purge run as the unprivileged web user",
+   "exit": 0,
+   "seconds": 10.2,
+   "sysmon_events": 118,
+   "audit_records": 807
+  },
+  {
+   "kind": "true_positive",
+   "n": 4,
+   "name": "pkill -f on a stratum pool URL from bash -c",
+   "exit": 0,
+   "seconds": 10.1,
+   "sysmon_events": 102,
+   "audit_records": 699
+  },
+  {
+   "kind": "true_positive",
+   "n": 5,
+   "name": "Stop and disable c3pool_miner.service",
+   "exit": 0,
+   "seconds": 10.9,
+   "sysmon_events": 353,
+   "audit_records": 1329
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "Developer kills a dev server and a node process",
+   "exit": 0,
+   "seconds": 14.2,
+   "sysmon_events": 129,
+   "audit_records": 831
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "Signal-only admin use of pkill and killall",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 97,
+   "audit_records": 666
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "CI teardown kills browsers and Xvfb",
+   "exit": 0,
+   "seconds": 10.5,
+   "sysmon_events": 125,
+   "audit_records": 776
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "Service restarts during maintenance",
+   "exit": 0,
+   "seconds": 8.5,
+   "sysmon_events": 125,
+   "audit_records": 793
+  },
+  {
+   "kind": "benign",
+   "n": 5,
+   "name": "Monero wallet and a game with \"miner\" in its name",
+   "exit": 0,
+   "seconds": 10.2,
+   "sysmon_events": 117,
+   "audit_records": 765
+  },
+  {
+   "kind": "benign",
+   "n": 6,
+   "name": "Analyst hunts for miners without killing anything",
+   "exit": 0,
+   "seconds": 8.2,
+   "sysmon_events": 114,
+   "audit_records": 754
+  }
+ ]
+}
