@@ -4,7 +4,7 @@
 
 This folder turns VISI's rule `sigma/linux_xmrig_style_miner_execution.yml` (and its recording in `datasets/linux_xmrig_style_miner_execution/`) into a pull request for [SigmaHQ/sigma](https://github.com/SigmaHQ/sigma). The paths below mirror the SigmaHQ repo, so the files can be copied into a fork as-is.
 
-It was prepared against SigmaHQ master `f4a212d3de9f708b25982eac20488578be00dc20` (2026-12-15).
+It was prepared against SigmaHQ master `f4a212d3de9f708b25982eac20488578be00dc20` (2026-12-15). The duplicate check is in [`../dupes/linux_xmrig_style_miner_execution.md`](../dupes/linux_xmrig_style_miner_execution.md): `Linux Crypto Mining Indicators` overlaps highly, which is why this draft extends it.
 
 ## Contents
 

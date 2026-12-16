@@ -14,6 +14,7 @@ and recorded benign activity before it is published.
 | `tools/` | The converter, the test runners, `visi_replay.py` and the range recorder. |
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
 | `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne) and where that stands. |
+| `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). |
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
 
@@ -33,6 +34,9 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
    requires none. This job needs a free Splunkbase login in the repository
    secrets `SPLUNKBASE_USERNAME` and `SPLUNKBASE_PASSWORD`; without them it only
    builds and plans.
+4. **Already upstream?** `tools/upstream_dupes.py` compares each changed rule with
+   SigmaHQ's rules and open pull requests, and warns when one overlaps. It
+   never fails the build. See [upstream/dupes/](upstream/dupes/README.md).
 
 Step 1 also replays every rule against the shared [benign baseline](#benign-baseline),
 and writes per-rule evidence (the matched events, event counts and baseline

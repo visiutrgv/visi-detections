@@ -1,0 +1,17 @@
+author: VISI
+id: 5c0f6d51-2b0e-4a8e-9f3c-6d7e1b2a9c41
+date: '2026-12-15'
+description: 'Process kills and a systemctl stop aimed at rival cryptominers (kinsing, kdevtmpfsi, xmrig, c3pool and others), as run by Linux cryptojacking droppers such as the one in the Langflow CVE-2026-33017 campaign. Recorded on a Debian 13 VM with Sysmon for Linux and auditd; the rival miners are sleeping decoy processes and the only pool address is a .invalid host.'
+environment: visi_range
+directory: linux_competing_cryptominer_purge
+mitre_technique:
+- T1496.001
+datasets:
+- name: sysmon_linux
+  path: /datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/sysmon_linux.log
+  sourcetype: sysmon:linux
+  source: Syslog:Linux-Sysmon/Operational
+- name: linux_auditd
+  path: /datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/linux_auditd.log
+  sourcetype: auditd
+  source: auditd

@@ -7,3 +7,39 @@
   target: SigmaHQ/sigma
   url: null
   note: extends proc_creation_lnx_crypto_mining; prepared, not opened
+- rule: linux_xmrig_style_miner_execution
+  target: splunk/security_content
+  url: null
+  note: new detection in upstream/security_content-linux_xmrig_style_miner_execution/, test reads the attack_data dataset; prepared, not opened
+- rule: linux_xmrig_style_miner_execution
+  target: splunk/attack_data
+  url: null
+  note: tp recording as a dataset in upstream/attack_data-linux_xmrig_style_miner_execution/, submit before security_content; prepared, not opened
+- rule: linux_xmrig_style_miner_execution
+  target: Sentinel-One/ai-siem
+  url: null
+  note: community STAR rule in upstream/ai-siem-linux_xmrig_style_miner_execution/, not tested on a tenant; prepared, not opened
+- rule: linux_competing_cryptominer_purge
+  target: splunk/security_content
+  url: null
+  note: new detection in upstream/security_content-linux_competing_cryptominer_purge/, test reads the attack_data dataset; prepared, not opened
+- rule: linux_competing_cryptominer_purge
+  target: splunk/attack_data
+  url: null
+  note: tp recording as a dataset in upstream/attack_data-linux_competing_cryptominer_purge/, submit before security_content; prepared, not opened
+- rule: linux_competing_cryptominer_purge
+  target: Sentinel-One/ai-siem
+  url: null
+  note: community STAR rule in upstream/ai-siem-linux_competing_cryptominer_purge/, not tested on a tenant; prepared, not opened
+- rule: linux_python_hidden_extensionless_script
+  target: splunk/security_content
+  url: null
+  note: new detection in upstream/security_content-linux_python_hidden_extensionless_script/, test reads the attack_data dataset; prepared, not opened
+- rule: linux_python_hidden_extensionless_script
+  target: splunk/attack_data
+  url: null
+  note: tp recording as a dataset in upstream/attack_data-linux_python_hidden_extensionless_script/, submit before security_content; prepared, not opened
+- rule: linux_python_hidden_extensionless_script
+  target: Sentinel-One/ai-siem
+  url: null
+  note: community STAR rule in upstream/ai-siem-linux_python_hidden_extensionless_script/, not tested on a tenant; prepared, not opened
