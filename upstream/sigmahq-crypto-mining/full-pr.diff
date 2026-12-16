@@ -32,7 +32,7 @@ index 0000000..6742af3
 +id: bc4b521d-64b2-4713-8a38-ef4bf0658a84
 +description: N/A
 +date: 2026-12-15
-+author: VISI
++author: Damian Villarreal (VISI)
 +rule_metadata:
 +    - id: debb5193-f717-4dd5-a134-2f5a15a335fd
 +      title: XMRig Botnet Build Process Masquerading As SSH
@@ -62,7 +62,7 @@ index 0000000..e6718d5
 +id: 260c4dfa-9624-43ba-87dd-498fb23e14fb
 +description: N/A
 +date: 2026-12-15
-+author: VISI
++author: Damian Villarreal (VISI)
 +rule_metadata:
 +    - id: 4382a905-0cc0-41bf-92e4-ed453e31cf4f
 +      title: Potential Crypto Miner Execution With Pool Address On Common Stratum Port
@@ -97,7 +97,7 @@ index 0000000..d758952
 +id: 2248007c-6873-46cd-8049-6b99dc58984a
 +description: N/A
 +date: 2026-12-15
-+author: VISI
++author: Damian Villarreal (VISI)
 +rule_metadata:
 +    - id: 9069ea3c-b213-4c52-be13-86506a227ab1
 +      title: Linux Crypto Mining Indicators
@@ -123,7 +123,7 @@ index 0000000..6a8e726
 +    The rule looks for "-h" followed by the bare word "ssh" in a process whose image is not the ssh client itself.
 +references:
 +    - https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/
-+author: VISI
++author: Damian Villarreal (VISI)
 +date: 2026-12-15
 +tags:
 +    - attack.stealth
@@ -168,7 +168,7 @@ index 0000000..7f5f879
 +references:
 +    - https://xmrig.com/docs/miner/command-line-options
 +    - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
-+author: VISI
++author: Damian Villarreal (VISI)
 +date: 2026-12-15
 +tags:
 +    - attack.impact
@@ -208,7 +208,7 @@ index 3671d65..17662f1 100644
      - https://web.archive.org/web/20220816044708/https://www.poolwatch.io/coin/monero
 -author: Florian Roth (Nextron Systems)
 +    - https://xmrig.com/docs/miner/command-line-options
-+author: Florian Roth (Nextron Systems), VISI
++author: Florian Roth (Nextron Systems), Damian Villarreal (VISI)
  date: 2021-10-26
 -modified: 2022-12-25
 +modified: 2026-12-15

@@ -42,6 +42,6 @@ With the file copied into a clone of `develop`:
 
 ## Open questions
 
-- **Author string.** Upstream uses `Name, Organization` (for example `Nasreddine Bencherchali, Splunk`). The draft says `VISI`.
+- **Author string.** Decided: `Damian Villarreal, VISI`, the `Name, Organization` form upstream uses (for example `Nasreddine Bencherchali, Splunk`).
 - **Status.** `production` is what upstream needs for CI to test the detection. Keep `experimental` only if Splunk asks.
 - **Stories.** Compromised Linux Host. A new story (DPRK Contagious Interview, or developer-targeted supply-chain lures) would fit better, but upstream stories are usually written by the Splunk Threat Research Team.

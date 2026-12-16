@@ -3,7 +3,7 @@ id: c25dff21-ef98-4217-a0ff-bd9c0092e921
 version: 1
 creation_date: '2026-12-15'
 modification_date: '2026-12-15'
-author: VISI
+author: Damian Villarreal, VISI
 status: experimental
 type: Anomaly
 description: The following analytic detects a Python interpreter started with a single hidden, extensionless script in a home directory as its only argument, for example "python3 /home/<user>/.sysinfo" or "/home/<user>/.pyp/python /home/<user>/.n2/pay". This is how the BeaverTail loader starts the InvisibleFerret Python backdoor in the DPRK "Contagious Interview" campaign, which targets developers and students with fake job-interview coding tasks and npm packages. The loader saves the next stage as a hidden file in the home directory, keeps its modules in a hidden folder such as .n2 and may run them with a bundled interpreter under a hidden .pyp folder. The search uses Sysmon for Linux process creation data mapped to the Endpoint data model and matches the interpreter (python, python2, python3, python3.N, or anything under /.pyp/), then a command line made of the interpreter, optional single-dash flags and one script path of the form /home/<user>/.<name> or /root/.<name>, or one level deeper inside such a hidden folder, with no extension. Python tool folders (.pyenv, .local, .venv, .virtualenvs, .cache, .vscode-server, .cursor-server, .nvm, .conda) and "-m" or "-c" runs are excluded. Raise the priority when the parent process is node, or a shell whose parent is node, or when the interpreter is under /.pyp/.

@@ -3,7 +3,7 @@ id: 0e3bfdf0-d9a0-47be-a963-45e221f6a5f4
 version: 1
 creation_date: '2026-12-15'
 modification_date: '2026-12-15'
-author: VISI
+author: Damian Villarreal, VISI
 status: production
 type: TTP
 description: The following analytic detects a Linux process started with the command line of an XMRig-style Monero miner, whether the binary is named xmrig or renamed. It fires on any of four branches. First, miner-only flags in the command line, such as a stratum+tcp, stratum+ssl or stratum+udp pool URL, --donate-level, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm, the RandomX huge-page and MSR options (--randomx-1gb-pages, --randomx-wrmsr, --randomx-no-rdmsr, --huge-pages-jit, --hugepage-size), or the "modprobe msr allow_writes=on" child that XMRig spawns as root. Second, a pool given as host:port on a common stratum port (3333, 4444, 5555, 7777, 14433, 14444, 45700) right after -o or --url, together with -u or --user, which keeps ssh -o, curl -o and gcc -o out. Third, a binary named xmrig run from a JSON config file with -c or --config. Fourth, the "-h ssh" process-name masquerade of the botnet build of XMRig 6.25.0 described by Group-IB (-h followed by the bare word ssh, so docker -H ssh://host and psql -h ssh-gw do not match), when the image is not the real ssh client. Miners of this kind were dropped on Linux servers in the Langflow CVE-2026-33017 campaign. A renamed binary run with only "-c config.json" or with no arguments is not caught by a single event; hunt for processes started from /tmp, /var/tmp, /dev/shm or a hidden directory that keep a CPU busy. If the alert is too noisy, raise it only when a host has two or more hits within 10 minutes, since a real miner usually shows up with its wrapper (nohup, runuser, cron) and is relaunched.

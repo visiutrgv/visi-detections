@@ -1,7 +1,7 @@
 id: 260c4dfa-9624-43ba-87dd-498fb23e14fb
 description: N/A
 date: 2026-12-15
-author: VISI
+author: Damian Villarreal (VISI)
 rule_metadata:
     - id: 4382a905-0cc0-41bf-92e4-ed453e31cf4f
       title: Potential Crypto Miner Execution With Pool Address On Common Stratum Port

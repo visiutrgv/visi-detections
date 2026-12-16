@@ -7,7 +7,7 @@ description: |
     Sigma (Zircolite) and Splunk (contentctl-ng) paths agree.
 references:
     - https://github.com/splunk/security_content/blob/develop/detections/endpoint/linux_setuid_using_chmod_utility.yml
-author: VISI
+author: Damian Villarreal (VISI)
 date: 2026-12-15
 tags:
     - attack.privilege_escalation

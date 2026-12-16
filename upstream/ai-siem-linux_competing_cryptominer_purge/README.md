@@ -18,7 +18,7 @@ Prepared against `main` `c781ac9f3306` (2026-12-14).
 ## Changes from `sentinelone/`
 
 - The header comment drops "Apache-2.0" and links to our repo instead. ai-siem is AGPL-3.0, and CONTRIBUTING says contributions are released under it.
-- `author: VISI` is added to `metadata.yaml`, as in their `sql-security-latest`.
+- `author: Damian Villarreal (VISI)` is added to `metadata.yaml`, as in their `sql-security-latest`.
 
 ## Duplicate check
 
@@ -38,4 +38,4 @@ The query is converted from the Sigma rule, which is tested against the recordin
 
 - **License.** Contributing puts these three rules under AGPL-3.0 in ai-siem. We keep the copyright, so our Apache-2.0 copy stays as it is. Confirm that is acceptable.
 - **Tenant test** before submitting, or submit as converted-only.
-- **Author string** (`VISI` now).
+- **Author string.** Decided: `Damian Villarreal (VISI)`, the same credit as the Sigma rule.

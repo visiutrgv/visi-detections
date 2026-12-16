@@ -8,7 +8,7 @@ description: |
 references:
     - https://web.archive.org/web/20220816044708/https://www.poolwatch.io/coin/monero
     - https://xmrig.com/docs/miner/command-line-options
-author: Florian Roth (Nextron Systems), VISI
+author: Florian Roth (Nextron Systems), Damian Villarreal (VISI)
 date: 2021-10-26
 modified: 2026-12-15
 tags:

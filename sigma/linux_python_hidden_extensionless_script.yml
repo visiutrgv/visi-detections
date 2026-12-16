@@ -26,7 +26,7 @@ references:
     - https://any.run/cybersecurity-blog/invisibleferret-malware-analysis/
     - https://unit42.paloaltonetworks.com/north-korean-threat-actors-lure-tech-job-seekers-as-fake-recruiters/
     - https://blog.talosintelligence.com/beavertail-and-ottercookie/
-author: VISI
+author: Damian Villarreal (VISI)
 date: 2026-12-15
 tags:
     - attack.execution
