@@ -11,11 +11,14 @@ import hashlib
 import io
 import json
 import os
+import re
+import shutil
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -46,6 +49,9 @@ needles = [needles] if isinstance(needles, str) else needles
 hits = []
 for n, line in enumerate(open(a.events, encoding="utf-8"), 1):
     fields = dict(re.findall(r'<Data Name="([^"]+)">([^<]*)</Data>', line))
+    rid = re.search(r"<EventRecordID>(\d+)</EventRecordID>", line)
+    if rid:
+        fields["EventRecordID"] = rid.group(1)
     if any(s in fields.get("CommandLine", "") for s in needles):
         hits.append(dict(row_id=n, OriginalLogfile=a.events, **fields))
 out = [{"title": rule["title"], "id": rule.get("id"), "rule_level": rule.get("level"),
@@ -54,8 +60,9 @@ json.dump(out, open(a.o, "w", encoding="utf-8"))
 '''
 
 
-def event(cmd: str, image: str = "/usr/bin/true", host: str = "lab-linux-01") -> str:
-    return (f'<Event><System><EventID>1</EventID><Computer>{host}</Computer></System><EventData>'
+def event(cmd: str, image: str = "/usr/bin/true", host: str = "lab-linux-01", rid: int | None = None) -> str:
+    rec = f"<EventRecordID>{rid}</EventRecordID>" if rid is not None else ""
+    return (f'<Event><System><EventID>1</EventID>{rec}<Computer>{host}</Computer></System><EventData>'
             f'<Data Name="UtcTime">2026-12-16 01:00:00.000</Data><Data Name="Image">{image}</Data>'
             f'<Data Name="CommandLine">{cmd}</Data><Data Name="User">root</Data>'
             f'<Data Name="ParentImage">/usr/bin/bash</Data></EventData></Event>')
@@ -284,13 +291,71 @@ class RunTests(unittest.TestCase):
         # Downloads are cached under the manifest's folder.
         self.assertTrue((self.t.baseline_dir / "cache" / "web.log.gz").exists())
 
-    def test_sample_is_capped(self):
+    def test_sample_keeps_every_match_up_to_the_cap(self):
         self.t.rule("rule_a", tp=[event(f"m --donate-level {i}") for i in range(40)])
         self.t.run(evidence=self.evidence)
         ev = json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8"))
         self.assertEqual(ev["files"][0]["matches"], 40)
-        self.assertEqual(len(ev["files"][0]["sample"]), sigma_test.SAMPLE)
+        self.assertEqual(len(ev["files"][0]["sample"]), 40)
         self.assertIsNone(ev["baseline"])
+        shutil.rmtree(self.evidence)
+        (self.t.datasets / "rule_a" / "tp.log").write_text(
+            "\n".join(event(f"m --donate-level {i}") for i in range(sigma_test.TP_SAMPLE + 5)) + "\n", encoding="utf-8")
+        self.t.run(evidence=self.evidence)
+        ev = json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(ev["files"][0]["sample"]), sigma_test.TP_SAMPLE)
+
+    def recorded(self, per_test: list[list[str]], break_count: bool = False) -> None:
+        """rule_a with a recorded tp-sysmon_linux.log: one list of command lines per test."""
+        self.t.rule("rule_a")
+        d = self.t.datasets / "rule_a"
+        lines, tests, rid = [], [], 100
+        for n, cmds in enumerate(per_test, 1):
+            for c in cmds:
+                rid += 1
+                lines.append(event(c, rid=rid))
+            tests.append({"kind": "true_positive", "n": n, "name": f"test {n}", "sysmon_events": len(cmds) + (1 if break_count else 0)})
+        tests.append({"kind": "benign", "n": 1, "name": "b", "sysmon_events": 2})
+        (d / "tp-sysmon_linux.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (d / "recording.json").write_text(json.dumps({"tests": tests}), encoding="utf-8")
+        ds = yaml.safe_load((d / "dataset.yml").read_text(encoding="utf-8"))
+        ds["true_positive"][0]["path"] = "tp-sysmon_linux.log"
+        (d / "dataset.yml").write_text(yaml.safe_dump(ds), encoding="utf-8")
+
+    def test_matches_by_recorded_scenario(self):
+        self.recorded([["xmrig --donate-level 1", "ls"], ["ls", "ls -la"], ["x -o stratum+tcp://p:1", "y --donate-level 2"]])
+        self.t.run(evidence=self.evidence)
+        tp = json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8"))["files"][0]
+        self.assertEqual(tp["by_scenario"], [{"n": 1, "name": "test 1", "matches": 1}, {"n": 2, "name": "test 2", "matches": 0},
+                                             {"n": 3, "name": "test 3", "matches": 2}])
+        self.assertEqual([e["_scenario"] for e in tp["sample"]], [1, 3, 3])
+        self.assertNotIn("by_scenario", json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8"))["files"][1])
+
+    def test_no_scenarios_when_the_recording_does_not_line_up(self):
+        self.recorded([["xmrig --donate-level 1"], ["ls"]], break_count=True)
+        self.t.run(evidence=self.evidence)
+        tp = json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8"))["files"][0]
+        self.assertNotIn("by_scenario", tp)
+        self.assertEqual(tp["matches"], 1)
+
+    def test_source_names_commit_zircolite_and_image(self):
+        self.t.rule("rule_a")
+        with mock.patch.dict(os.environ, {"VISI_COMMIT": "a" * 40, "VISI_REPLAY_IMAGE": "ghcr.io/visiutrgv/visi-replay@sha256:" + "b" * 64}):
+            self.t.run(evidence=self.evidence)
+        src = {"detections_commit": "a" * 40, "dirty": False, "zircolite": "fake",
+               "replay_image": "ghcr.io/visiutrgv/visi-replay@sha256:" + "b" * 64}
+        self.assertEqual(json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8"))["source"], src)
+        self.assertEqual(json.loads((self.evidence / "summary.json").read_text(encoding="utf-8"))["source"], src)
+
+    def test_source_without_env_uses_git_or_none(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("VISI_COMMIT", "VISI_REPLAY_IMAGE")}
+        with mock.patch.dict(os.environ, env, clear=True):
+            src = sigma_test.source_info(None)
+        self.assertIsNone(src["replay_image"])
+        self.assertEqual(src["zircolite"], "unknown")
+        self.assertTrue(src["detections_commit"] is None or re.fullmatch(r"[0-9a-f]{40}", src["detections_commit"]))
+        with mock.patch.dict(os.environ, {"VISI_COMMIT": "unknown"}):
+            self.assertNotEqual(sigma_test.source_info(None)["detections_commit"], "unknown")
 
     def test_baseline_match_fails_and_aggregates(self):
         self.t.rule("rule_a")

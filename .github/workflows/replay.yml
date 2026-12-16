@@ -2,9 +2,11 @@ name: replay image
 on:
   pull_request:
     paths: [sigma/**, datasets/**, baseline/manifest.yml, baseline/README.md, tools/**, replay/**, LICENSE, .dockerignore, .github/workflows/replay.yml]
+  # Every commit on main gets an image tagged with it, so any published result can be rerun in the
+  # image of the commit that produced it (the layers are cached, so a commit that changes nothing
+  # the image holds costs little).
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, baseline/manifest.yml, baseline/README.md, tools/**, replay/**, LICENSE, .dockerignore, .github/workflows/replay.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,7 +29,9 @@ jobs:
         with:
           context: .
           file: replay/Dockerfile
-          build-args: ZIRCOLITE_SHA=${{ env.ZIRCOLITE_SHA }}
+          build-args: |
+            ZIRCOLITE_SHA=${{ env.ZIRCOLITE_SHA }}
+            VISI_COMMIT=${{ github.sha }}
           load: true
           push: false
           tags: visi-replay:ci
@@ -64,15 +68,33 @@ jobs:
         id: sha
         run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
       - name: Build and push
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: replay/Dockerfile
-          build-args: ZIRCOLITE_SHA=${{ env.ZIRCOLITE_SHA }}
+          build-args: |
+            ZIRCOLITE_SHA=${{ env.ZIRCOLITE_SHA }}
+            VISI_COMMIT=${{ github.sha }}
           push: true
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:sha-${{ steps.sha.outputs.short }}
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
           cache-from: type=gha
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "### visi-replay for ${GITHUB_SHA}"
+            echo
+            echo "Pinned image: \`${IMAGE}@${DIGEST}\`"
+            echo
+            echo "Tags: \`latest\`, \`sha-${GITHUB_SHA::7}\`, \`sha-${GITHUB_SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Smoke test the pushed image
-        run: docker run --rm "$IMAGE:sha-${{ steps.sha.outputs.short }}" test
+        run: |
+          docker run --rm "$IMAGE@${{ steps.push.outputs.digest }}" test
+          # The image knows its commit, and writes it into the evidence.
+          docker run --rm --entrypoint sh "$IMAGE@${{ steps.push.outputs.digest }}" -c 'test "$VISI_COMMIT" = "${{ github.sha }}"'
