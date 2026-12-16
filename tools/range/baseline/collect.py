@@ -93,7 +93,10 @@ def main() -> int:
             index["chunks"].append({
                 "day": day, "host": host, "format": fmt, "path": f"{day}/{dest.name}",
                 "asset": f"{day}_{dest.name}", "sha256": digest, "bytes": dest.stat().st_size, "events": n,
-                "hours": len(files), "start": f"{day}T00:00:00Z", "end": day_end.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                # The span the hourly files cover, not the whole day: a host that started at 02:00 covers 02:00 on.
+                "hours": len(files),
+                "start": max(files[0][0] - dt.timedelta(hours=1), day_end - dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "end": min(files[-1][0], day_end).strftime("%Y-%m-%dT%H:%M:%SZ"),
             })
             print(f"  {day} {host} {fmt}: {n} events from {len(files)} hourly files, {dest.stat().st_size // 1024} KiB")
 

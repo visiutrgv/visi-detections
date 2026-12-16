@@ -11,7 +11,7 @@ and recorded benign activity before it is published.
 | `content/` | The same rules for Splunk, in [splunk/security_content](https://github.com/splunk/security_content) format, tested with Splunk's own `contentctl-ng`. |
 | `sentinelone/` | The same rules for SentinelOne (PowerQuery, usable as STAR rules), generated from `sigma/` in [Sentinel-One/ai-siem](https://github.com/Sentinel-One/ai-siem) layout. |
 | `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it. |
-| `tools/` | The converter, the test runners, `visi_replay.py` and the range recorder. |
+| `tools/` | The converter, the test runners, the emulation lint, the weekly pack builder, `visi_replay.py` and the range recorder. |
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
 | `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne) and where that stands. |
 | `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). |
@@ -115,6 +115,59 @@ The SentinelOne queries are converted from the Sigma rules with
 Their logic is tested through the Sigma rule; the query itself is marked "not yet
 tested on a SentinelOne tenant" until someone runs the emulation against a real
 agent and records the result. See [sentinelone/README.md](sentinelone/README.md).
+
+## Drafted with AI
+
+Some rules start as drafts written by Claude, an AI model from Anthropic, inside
+VISI TIP (VISI's internal threat-intelligence portal). Nothing a model writes
+reaches this repository without passing the same tests as a hand-written rule
+and a person's approval:
+
+1. **Topic.** Once a day, and when CISA adds a Known Exploited Vulnerability,
+   TIP picks public topics: VISI Daily stories and advisories, new KEV entries
+   and the weekly threat report. The topic text is treated as untrusted data,
+   and the model has no tools.
+2. **Draft.** For a topic with Linux endpoint behavior, Claude writes a Sigma
+   rule (process creation, Sysmon for Linux field names) and an emulation file
+   in this repository's format, with its reasoning and the sources it used, or
+   it skips the topic.
+3. **Lint.** The emulation must pass [tools/emulation_lint.py](tools/emulation_lint.py):
+   no network tools or downloads, only RFC 5737 addresses and `.invalid` names,
+   no changes to the recorder's logging, writes only to scratch folders, and
+   harmless stand-ins instead of real tools. The policy is at the top of the
+   script; CI lints every `emulation/*.yaml`.
+4. **Record and test.** The emulation runs on the isolated range VM (no
+   internet, rolled back after every run), the logs are scrubbed, and the rule
+   must match every true-positive test, stay at 0 on its benign tests and on the
+   shared baseline, and convert to SentinelOne.
+5. **Approve.** A VISI officer or lead reviews the rule, the emulation and the
+   evidence in TIP and approves or rejects it. Only then does TIP open a pull
+   request here, which goes through the normal CI before it is merged, and the
+   approver becomes the rule's owner.
+
+A drafted rule says so in its Sigma file:
+
+```yaml
+author: Jane Doe (VISI)                # the approver
+x_visi_ai_drafted: true
+x_visi_drafted_by: claude-opus-5-5     # the model that wrote the draft
+x_visi_approved_by: jdoe               # the approver's TIP username
+```
+
+These keys are ignored by Sigma tools and by `tools/s1_convert.py`, so the
+SentinelOne output does not change when the approver is filled in.
+
+## Weekly pack
+
+Every Monday at 16:00 UTC, [.github/workflows/pack.yml](.github/workflows/pack.yml)
+checks whether any rule changed since the last pack. If one did, it reruns the
+full Sigma tests on main and, only if they all pass, publishes
+`visi-detections-pack-<date>.zip` as the release `pack-<date>`. The zip holds
+`sigma/`, `sentinelone/`, `content/detections/`, `emulation/`, each
+`datasets/<rule>/dataset.yml`, the licence and `PACK.md`, which lists every rule
+with its ATT&CK techniques, level, owners, true-positive, benign and baseline
+results, and whether it was drafted with AI. [tools/pack.py](tools/pack.py)
+builds it.
 
 ## Licence
 

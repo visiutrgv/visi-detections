@@ -1,0 +1,7 @@
+# Installed on pve as /etc/systemd/system/visi-baseline-collect.service (see README.md).
+[Unit]
+Description=VISI benign baseline: pull hourly logs from the baseline hosts and build day chunks
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /root/visi-detections-range/baseline/pve-baseline.sh collect
+TimeoutStartSec=2h

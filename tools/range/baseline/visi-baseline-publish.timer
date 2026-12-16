@@ -1,0 +1,11 @@
+# Daily at 09:00 UTC, after the 06:20 UTC collect run has built the previous day's chunks.
+[Unit]
+Description=VISI benign baseline: publish daily
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,8 @@
+# Installed on pve as /etc/systemd/system/visi-baseline-collect.timer (see README.md).
+[Unit]
+Description=VISI benign baseline: collect every 6 hours
+[Timer]
+OnCalendar=*-*-* 00/6:20:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target

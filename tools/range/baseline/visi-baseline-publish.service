@@ -1,0 +1,20 @@
+# Publish the benign baseline's new day chunks: scrub-check, upload to the
+# baseline-linux release, and open a pull request with the new manifest.
+# Install on pve (see README.md):
+#   install -m 644 visi-baseline-publish.service visi-baseline-publish.timer /etc/systemd/system/
+#   install -d -m 700 /etc/visi-baseline
+#   printf 'GH_TOKEN=%s\n' '<token>' > /etc/visi-baseline/github.env && chmod 600 /etc/visi-baseline/github.env
+#   systemctl daemon-reload && systemctl enable --now visi-baseline-publish.timer
+[Unit]
+Description=VISI benign baseline: publish new day chunks and open a manifest pull request
+After=network-online.target visi-baseline-collect.service
+Wants=network-online.target
+ConditionPathExists=/etc/visi-baseline/github.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/visi-baseline/github.env
+ExecStart=/usr/bin/python3 /root/visi-detections-range/baseline/publish.py --index /var/lib/visi-baseline/chunks/index.json --chunks /var/lib/visi-baseline/chunks --pr
+TimeoutStartSec=1h
+NoNewPrivileges=yes
+PrivateTmp=yes

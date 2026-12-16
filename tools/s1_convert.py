@@ -10,6 +10,11 @@ for. The conversion uses pySigma's SentinelOne PowerQuery backend.
 
 A rule is converted, not tested on a SentinelOne tenant; metadata.yaml says so
 until a tenant test is recorded in the rule's dataset.yml (s1_tenant_test).
+
+The output does not carry the rule's author or its x_visi_* keys
+(x_visi_ai_drafted, x_visi_drafted_by, x_visi_approved_by): VISI TIP sets the
+author and approver of a drafted rule when it publishes it, after this output
+was generated, and --check must not go stale because of that.
 """
 
 from __future__ import annotations
