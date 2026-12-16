@@ -10,7 +10,7 @@ description: |
 references:
     - https://xmrig.com/docs/miner/command-line-options
     - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
-author: VISI
+author: Damian Villarreal (VISI)
 date: 2026-12-15
 tags:
     - attack.impact

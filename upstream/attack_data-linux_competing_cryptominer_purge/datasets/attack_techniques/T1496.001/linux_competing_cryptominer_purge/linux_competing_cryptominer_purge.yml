@@ -1,4 +1,4 @@
-author: VISI
+author: Damian Villarreal, VISI
 id: 5c0f6d51-2b0e-4a8e-9f3c-6d7e1b2a9c41
 date: '2026-12-15'
 description: 'Process kills and a systemctl stop aimed at rival cryptominers (kinsing, kdevtmpfsi, xmrig, c3pool and others), as run by Linux cryptojacking droppers such as the one in the Langflow CVE-2026-33017 campaign. Recorded on a Debian 13 VM with Sysmon for Linux and auditd; the rival miners are sleeping decoy processes and the only pool address is a .invalid host.'

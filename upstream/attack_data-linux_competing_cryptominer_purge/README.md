@@ -34,6 +34,6 @@ The logs are the full recording window, not only the matching events: 5 purges (
 
 ## Open questions
 
-- **Author string** (`VISI` now).
+- **Author string.** Decided: `Damian Villarreal, VISI`, the `Name, Organization` form Splunk uses.
 - **Whether to include the auditd log.** No upstream detection needs it for this rule, but it is the same window, and their auditd detections could use it. Drop it for a smaller PR.
 - **One PR or three.** The three datasets are independent. One PR with all three plus `environments/visi_range.md` is less work for reviewers.

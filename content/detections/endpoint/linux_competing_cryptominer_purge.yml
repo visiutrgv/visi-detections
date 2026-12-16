@@ -3,7 +3,7 @@ id: 735b084f-55e1-40be-b087-3e68d3d5b147
 version: 1
 creation_date: '2026-12-15'
 modification_date: '2026-12-15'
-author: VISI
+author: Damian Villarreal, VISI
 status: experimental
 type: TTP
 description: The following analytic detects a process kill aimed at a rival cryptominer by name, the clean-up step that Linux cryptojacking droppers run before they start their own XMRig. It uses Sysmon for Linux process creation data mapped to the Endpoint.Processes data model and looks for pkill, killall or kill (or a sh, bash or dash command line that runs pkill or killall) whose command line names a known rival miner such as kdevtmpfsi, kinsing, kthreaddi, dbused, xmrig, moneroocean, supportxmr, nanopool or c3pool, and for systemctl stopping, disabling, masking or killing a c3pool unit. On Debian /usr/bin/pkill is a symlink to pgrep, so Sysmon reports pkill runs with process_name pgrep; the search also accepts pgrep (and BusyBox) when the command line runs a kill command. The Langflow CVE-2026-33017 cryptominer ran dozens of separate "sh -c pkill ..." commands of this kind. The bare words "miner" and "monero" are left out because they appear in ordinary process names. One dropper run produces a burst of results from the same parent process; group by dest and parent_process when triaging.

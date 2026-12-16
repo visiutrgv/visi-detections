@@ -27,7 +27,7 @@ references:
     - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
     - https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/
     - https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_crypto_mining.yml
-author: VISI
+author: Damian Villarreal (VISI)
 date: 2026-12-15
 tags:
     - attack.impact
