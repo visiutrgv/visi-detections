@@ -1,0 +1,184 @@
+rule: win_xmrig_style_miner_execution
+platform: windows
+description: |
+  Reproduces what the endpoint sees when an XMRig-style Monero miner is started on a
+  Windows server: a renamed binary with an IP:port or stratum pool and wallet user,
+  miner-only flags (donate-level, cpu-max-threads-hint, RandomX huge pages), an xmrig.exe
+  driven by a JSON config, and renamed miners in user-writable folders (C:\Users\Public,
+  %TEMP%, C:\ProgramData) on ordinary ports, started directly, through cmd /c and with
+  Start-Process. No miner is run: every "miner" is a copy of C:\Windows\System32\whoami.exe,
+  which rejects the arguments and exits at once, so only the process names, paths and
+  command lines are real. Pools are RFC 5737 addresses (192.0.2.10) or .invalid names;
+  nothing connects anywhere, and the recorder has no network route out anyway.
+  Run as a local administrator on the disposable Windows Server 2025 recorder VM (Sysmon,
+  no internet), rolled back to the clean snapshot afterwards.
+  Each command is a Windows PowerShell script. tools/record.py sends it on standard input
+  to "powershell -Command -" (as one base64 line), not as a -Command or -EncodedCommand
+  argument: the expect_matches counts assume the wrapper's own command line does not
+  contain the test strings.
+true_positive:
+  - name: renamed miner with an IP:port pool and wallet user
+    description: |
+      A copy named procq.exe in C:\visi-tmp, started with "-o <ip>:3333 -u <wallet>". Only
+      the pool branch (-o host:port on a mining port plus -u) matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\procq.exe
+      & C:\visi-tmp\x\procq.exe -o 192.0.2.10:3333 -u 47TESTWALLETxxxxxxxx -p x -t 1 *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: miner flags on a masquerading svchost.exe
+    description: |
+      The renamed miner, named svchost.exe outside System32, with the flags attackers set:
+      --donate-level=0, --cpu-max-threads-hint and --randomx-1gb-pages, on a pool port (443)
+      that is not in the IP:port list, so only the flag branch matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\svchost.exe
+      & C:\visi-tmp\x\svchost.exe -o 192.0.2.10:443 -u 47TESTWALLETxxxxxxxx -p x --donate-level=0 --cpu-max-threads-hint=50 --randomx-1gb-pages -B *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: stratum over TLS pool
+    description: A stratum+ssl:// pool on an .invalid host with --tls.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\procq.exe
+      & C:\visi-tmp\x\procq.exe -o stratum+ssl://pool.invalid:443 --tls -u 47TESTWALLETxxxxxxxx -p x *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: xmrig.exe run from a JSON config
+    description: |
+      A binary named xmrig.exe started with -c config.json, the pool and wallet only in the
+      config file. The config is written by PowerShell itself, so no process carries it.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\xm | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\xm\xmrig.exe
+      Set-Content -Path C:\visi-tmp\xm\config.json -Value '{"donate-level": 0, "cpu": {"enabled": true}, "pools": [{"url": "stratum+tcp://pool.invalid:3333", "user": "47TESTWALLETxxxxxxxx", "pass": "x"}]}'
+      Push-Location C:\visi-tmp\xm
+      & .\xmrig.exe -c config.json *> $null
+      Pop-Location
+      Remove-Item -Recurse -Force C:\visi-tmp\xm
+  - name: renamed miner in C:\Users\Public on an ordinary port
+    description: |
+      A dropper leaves the miner as WmiPrvSE.exe in C:\Users\Public\Libraries with its pool on
+      port 443, which is not a mining port. Only the user-writable folder branch (pool as
+      host:port on any port, plus -u) matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\Users\Public\Libraries\wmi | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\Users\Public\Libraries\wmi\WmiPrvSE.exe
+      & C:\Users\Public\Libraries\wmi\WmiPrvSE.exe -o pool.invalid:443 -u 47TESTWALLETxxxxxxxx -p x -k *> $null
+      Remove-Item -Recurse -Force C:\Users\Public\Libraries\wmi
+  - name: renamed miner in the user's TEMP folder with --url and --user
+    description: |
+      The miner as updater.exe in a folder under %TEMP%, with "--url=<host>:8080" and
+      "--user=<wallet>". Only the user-writable folder branch matches.
+    expect_matches: 1
+    command: |
+      $d = Join-Path $env:TEMP 'msedge_cache'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe (Join-Path $d 'updater.exe')
+      & (Join-Path $d 'updater.exe') --url=pool.invalid:8080 --user=47TESTWALLETxxxxxxxx --pass=x *> $null
+      Remove-Item -Recurse -Force $d
+  - name: miner in C:\ProgramData through cmd /c
+    description: |
+      A scheduled-task style launch: cmd /c starts msupd.exe from C:\ProgramData with an IP
+      pool on 5555. cmd.exe's command line carries the miner's arguments, so two events
+      match (cmd.exe, then the miner it starts).
+    expect_matches: 2
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\ProgramData\msupd | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\ProgramData\msupd\msupd.exe
+      & cmd.exe /c "C:\ProgramData\msupd\msupd.exe -o 192.0.2.10:5555 -u 47TESTWALLETxxxxxxxx -p x" *> $null
+      Remove-Item -Recurse -Force C:\ProgramData\msupd
+  - name: hidden Start-Process launch on 7777
+    description: |
+      PowerShell's Start-Process with a hidden window and an argument list, as droppers do;
+      the pool is on 7777. Only the miner's own event matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\audiodg.exe
+      Start-Process -FilePath C:\visi-tmp\x\audiodg.exe -ArgumentList '-o', '192.0.2.10:7777', '-u', '47TESTWALLETxxxxxxxx', '-p', 'x', '--background' -WindowStyle Hidden -Wait
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+benign:
+  - name: download tool with -o, -u and a mining port in the URL
+    description: |
+      Near miss for the pool branch: -o and -u are both present and the URL is on port
+      3333, but -o is followed by an output file, not host:port. The tool is a stand-in
+      (a copy of whoami.exe named fetch.exe), so nothing connects.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\fetch.exe
+      & C:\visi-tmp\b\fetch.exe -s -u lab:lab -o C:\visi-tmp\b\out.html http://192.0.2.10:3333/status *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: agent in C:\ProgramData with -o log file and --user
+    description: |
+      Near miss for the user-writable folder branch: an agent under C:\ProgramData started
+      with --config, "-o <log file>" and --user, but -o names a file, not host:port.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\ProgramData\VendorAgent | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\ProgramData\VendorAgent\agent.exe
+      & C:\ProgramData\VendorAgent\agent.exe --config C:\ProgramData\VendorAgent\agent.yml -o C:\ProgramData\VendorAgent\agent.log --user svc_agent *> $null
+      Remove-Item -Recurse -Force C:\ProgramData\VendorAgent
+  - name: installer helper in TEMP with an https --url and --user
+    description: |
+      Near miss for the user-writable folder branch: a setup helper in %TEMP% given
+      "--url=https://host:8443/..." and --user. The value after --url is a URL with a
+      scheme, not a bare host:port pool.
+    command: |
+      $d = Join-Path $env:TEMP 'setup-1234'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe (Join-Path $d 'setup-helper.exe')
+      & (Join-Path $d 'setup-helper.exe') --url=https://updates.invalid:8443/feed.xml --user=installer --quiet *> $null
+      Remove-Item -Recurse -Force $d
+  - name: database client with -S host,port, -U and -o
+    description: |
+      Near miss for the pool branch: an sqlcmd-style client (a stand-in) with -U (matching
+      the -u check, case-insensitively) and -o naming an output file; the server is given as
+      host,port, not after -o.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\sqlcmd.exe
+      & C:\visi-tmp\b\sqlcmd.exe -S 192.0.2.10,1433 -U app -P x -o C:\visi-tmp\b\q.txt -Q "select 1" *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: remote-shell client with an -o jump host on port 4444
+    description: |
+      Near miss for the pool branch: "-o ProxyJump=jump.invalid:4444" is an -o value with
+      host:port on a mining port, but there is no -u or --user. The client is a stand-in.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\jumpcli.exe
+      & C:\visi-tmp\b\jumpcli.exe -o BatchMode=yes -o ProxyJump=jump.invalid:4444 lab@192.0.2.10 hostname *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: binary named xmrig.exe without a config, and a renamed tool with -c config.json
+    description: |
+      Near misses for the config branch: a file named xmrig.exe run with --version (no JSON
+      config), and an ordinary service binary started with "-c config.json" whose name is
+      not xmrig.exe. Both are copies of whoami.exe.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\xmrig.exe
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\appd.exe
+      Set-Content -Path C:\visi-tmp\b\config.json -Value '{"listen": "127.0.0.1:8080"}'
+      & C:\visi-tmp\b\xmrig.exe --version *> $null
+      Push-Location C:\visi-tmp\b
+      & .\appd.exe -c config.json *> $null
+      Pop-Location
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: admin looks at busy processes
+    description: |
+      What an admin runs when a host is slow: the busiest processes, tasklist and whoami.
+    command: |
+      Get-Process | Sort-Object CPU -Descending | Select-Object -First 5 | Out-Null
+      & C:\Windows\System32\tasklist.exe /v /fo csv *> $null
+      & C:\Windows\System32\whoami.exe /all *> $null
+  - name: CPU-heavy PowerShell loop at low priority
+    description: |
+      Ordinary CPU-bound work with a priority change and no miner flags.
+    command: |
+      [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
+      $x = 0
+      foreach ($i in 1..2000000) { $x += $i }
+      [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Normal'

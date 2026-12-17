@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lint emulation/<rule>.yaml files before they run on the range.
+r"""Lint emulation/<rule>.yaml files before they run on the range.
 
     python tools/emulation_lint.py emulation/*.yaml          # exit 0 pass, 1 fail, 2 usage
     python tools/emulation_lint.py emulation/x.yaml --json   # {passed, errors, warnings}
@@ -116,6 +116,204 @@ folder (tar -P fails). find -exec checks the command with {} as each starting po
 
 Warning only: a command that creates something under /tmp (mkdir, cp, a redirect)
 should remove it again.
+
+Platforms
+---------
+An emulation may say "platform: linux" (the default: everything above) or "platform:
+windows" at the top level; any other value is a schema error. VISI TIP's mirror still
+rejects "platform" (its drafts are Linux only), so Windows emulations are written by hand.
+
+Windows (platform: windows)
+---------------------------
+Each command is one Windows PowerShell 5.1 script, run as the local administrator
+(labrunner) on the disposable Windows Server 2025 recorder (Sysmon64/SysmonDrv, sshd,
+Defender on, no internet, rolled back to "clean"): record.py sends it base64 on stdin to
+"powershell -NoProfile -NonInteractive -Command -". The lint tokenizes PowerShell (quotes
+with '' and backtick escapes, @' '@ and @" "@ here-strings, # and <# #> comments, backtick
+line continuation, ; | & && ||, (), $(), @(), @{}, {} blocks, [type] literals, members,
+the call operator & and dot-sourcing) and checks every statement, including those inside
+blocks, $(...) in strings, hashtables and the bodies of if/foreach/try/function. Names are
+compared case-insensitively, after backtick escapes and quotes are removed (I`EX, i''ex),
+with module prefixes (Microsoft.PowerShell.Utility\Invoke-Expression) and aliases
+resolved (iex, iwr, irm, curl, wget, icm, saps, kill, sc = Set-Content, ...). Simple
+assignments ($d = 'x', $d = Join-Path $env:TEMP 'x', 'a'+'b', "$d\x"), Set-Variable,
+Set-Location/Push-Location/Pop-Location and foreach over a literal list or an a..b range (at
+most 64 values; the loop variable takes each) are followed; anything else computed at run
+time fails where it matters: a command name (& $x, & ('i'+'ex'), .( ), & $a[0]), a write or
+Remove-Item target, a path that is read, a member name (.$m(), .'Invoke'()), the arguments
+of a checked program. A file written twice with different content (in both branches of an
+if) has unknown content.
+
+Commands are allowlisted. Allowed cmdlets: the read-only Get-* cmdlets in WIN_GET_OK (any
+other Get-* fails: Get-PackageProvider -ForceBootstrap downloads, Get-Certificate enrolls,
+Get-WindowsUpdateLog fetches symbols), Get-WmiObject/Get-CimInstance only for the classes in
+WMI_CLASSES in root\cimv2 (-Class/-ClassName, or -Query "SELECT ... FROM <class>";
+Win32_PingStatus resolves and pings any host, Win32_Product repairs installs), the Get-*
+cmdlets in WIN_GET_STRICT only with the parameters listed there (Get-Counter's counter paths
+and Get-Module's -Name/-FullyQualifiedName and Get-Volume's -FilePath are read paths:
+"\\host\Processor(*)\..." reads another computer's counters; Get-WindowsFeature -Vhd/-LogPath
+and Get-WindowsOptionalFeature -Path/-LogPath mount images or write logs and fail;
+Get-CimClass only in root\cimv2), Test-Path,
+the pipeline and formatting cmdlets (Select-, Sort-, Where-, ForEach-, Measure-, Group-,
+Compare-Object, Format-*, Out-Null/String/Host, Write-*, ConvertTo-/ConvertFrom-*), Join-/
+Split-/Resolve-Path, Start-Sleep, Set-StrictMode, New-Object (of an allowed type), the file
+cmdlets below (checked), Start-Process and Stop-Process (checked), the local-user cmdlets
+for visi-* users and New-Service (see Services). Allowed programs (bare, by path, or
+through cmd): whoami hostname tasklist ipconfig (/all) systeminfo where findstr find more
+timeout netstat query quser qwinsta qprocess getmac driverquery tree fc comp chcp clip, and
+with checks: cmd, powershell/pwsh, net (list accounts, add/remove visi-* users; /domain
+fails, it asks a domain controller), sc (queries; create/delete under Services), reg
+(query; add/delete under the registry rules below, by key and /v name), schtasks (/query),
+certutil (-hashfile only), sort.exe (/O and /T targets are writes), icacls/takeown/attrib
+(targets as writes, icacls /save FILE too), xcopy/robocopy (the source is read, the
+destination written; robocopy's file arguments are names, /log*: files are writes, /mov
+removes the source, /job and /save fail), taskkill (/im only). Windows' console tools take
+-x as /x, so options are compared in the / form: /s, /u, /p, /server (another computer or
+account) fail on tasklist, systeminfo, getmac, driverquery, query, quser, qwinsta, qprocess,
+taskkill, schtasks and takeown. Anything else, cmdlet or program, is not on the list and
+fails. Functions the test defines may be called (their
+bodies are checked). Splatting (@args), --%, class/enum/using/workflow, Set-Alias/
+New-Alias, Import-Module and Set-Item fail.
+
+Denied, with the reason in the message:
+  - network: Invoke-WebRequest, Invoke-RestMethod, Start-BitsTransfer, bitsadmin, curl.exe,
+    certutil other than -hashfile, Test-NetConnection, Test-Connection, Resolve-DnsName,
+    nslookup, ping, tracert, ssh, scp, sftp, ftp, tftp, telnet, Invoke-Command,
+    New-/Enter-PSSession, New-PSDrive, net use/view, netsh, route, arp, Send-MailMessage;
+    a -ComputerName/-CN/-Session/-CimSession/-Credential/-GPOSession parameter on any cmdlet,
+    -PolicyStore other than a local store (ActiveStore, PersistentStore, localhost, RSOP, ...:
+    a Group Policy object is read from a domain controller); $PSDefaultParameterValues in any
+    spelling (it would give every later command a -ComputerName): the name anywhere in the
+    text, session-state access (SessionState, PSVariable, GetVariableValue), a variable name
+    computed at run time or with a wildcard in Get-/Set-/New-Variable, Tee-Object -Variable
+    and the -OutVariable/-ErrorVariable/-PipelineVariable/... common parameters, Get-Variable
+    without a -Name, and the Variable: drive listed whole or with a wildcard; WMI classes
+    off the list (Win32_PingStatus); .NET network types ([Net.*], System.Net.*, WebClient,
+    WebRequest, HttpClient, TcpClient, UdpClient, Sockets, DnsClient)
+  - network paths, in any spelling: two leading separators in any mix (\\host, //host,
+    \/host, /\host: Win32 reads / as \), \\?\UNC\, \\.\UNC\, \??\, GLOBALROOT, \Device\Mup,
+    ipv6-literal.net. In text, a UNC host may be an RFC 5737 address or a .invalid, .example
+    or .test name (a PsExec-style "\\192.0.2.20" argument to a stand-in), but a network path
+    is never read, entered, written or run. Paths that are read are checked as such: every
+    argument of the cmdlets that read paths (READ_PATH_CMDLETS: Get-Item, Get-ChildItem,
+    Get-Content, Get-FileHash, Get-Acl, Test-Path, Resolve-Path, Import-Csv/-Clixml,
+    Select-String -Path, Get-WinEvent -Path, Set-/Push-Location, ...) except the values of
+    parameters that are not paths (READ_NOT_PATH), the source of Copy-Item, Move-Item and the
+    archive cmdlets, Start-Process -WorkingDirectory/-RedirectStandardInput, [IO.File]/
+    [IO.Directory] reads, every argument of a native program (after /x: or x= too) and the
+    paths of cmd's type, dir, cd, copy, ...; such a path computed at run time fails as well
+    (('\' * 2) + 'host\share' and [char]92 build one), and so does a path piped into these
+    cmdlets from anything but Get-ChildItem, Get-Item or Resolve-Path
+  - code the lint cannot see: Invoke-Expression, -EncodedCommand in every abbreviation and
+    dash (-e, -en, -ec, -EncodedC, /e, an en dash), [scriptblock]::Create, Add-Type,
+    Start-Job, Start-ThreadJob, Register-*Event, Invoke-WmiMethod, Invoke-CimMethod, wmic,
+    schtasks /create, Register-/New-ScheduledTask*, services (but see Services), Invoke-Item,
+    mshta, wscript, cscript, msbuild, installutil, regsvr32, rundll32, regasm, regsvcs,
+    msiexec, forfiles, pcalua, conhost, runas, python/node/perl/java and other LOLBins,
+    [Reflection.Assembly]::Load*, [Runtime.InteropServices.Marshal], [Activator], [type],
+    New-Object -ComObject, $ExecutionContext, members that run, load, stop, send or write
+    (.Invoke, .InvokeMember, .Assembly, .GetType, .GetMethod, .Load, .DownloadString,
+    .Start, .Kill, .Stop, .Delete, .SetValue, .Replace (FileInfo.Replace writes anywhere; use
+    -replace), the WMI methods that act (.StopService, .Reboot, .Put, ...); WIN_DENY_MEMBERS),
+    the same members called by name (ForEach-Object -MemberName, and the intrinsic
+    .ForEach('Name', ...), whose string names a member: it must be literal and not in
+    WIN_DENY_MEMBERS; .ForEach takes otherwise only a { script block } or a [type], and
+    .Where only a { script block }), and .NET types not in
+    WIN_TYPES (static members limited where listed, e.g. [Diagnostics.Process] only
+    GetCurrentProcess/GetProcessById/GetProcesses*). Scripts: running or dot-sourcing a
+    .ps1/.psm1/.bat/.cmd is allowed only when the test wrote it with literal content
+    (Set-Content -Value '...', New-Item -Value '...'); that content is then checked as
+    PowerShell or cmd. Any other script (.vbs .js .hta .wsf .sct .msi .lnk ...), a file
+    whose content the lint cannot see (Out-File, Expand-Archive, a copied folder), or a
+    script from PATH fails. Nested powershell/pwsh: -Command text that is literal is
+    checked recursively (three levels), -File only for a script the test wrote as above;
+    reading commands from stdin (no command, -Command -), -NoExit, -Version, -PSConsoleFile
+    and -ConfigurationName fail. cmd /c and /k bodies are checked as cmd (carets removed,
+    %VAR% resolved for the well-known folders, anything else fails): echo, type, dir, cd,
+    set (without =), copy/move/ren/del/mkdir/rd (as writes), start, and programs, checked
+    like PowerShell's; for, if, call, goto, pushd, ( ) blocks and < fail; cmd without /c
+    reads stdin and fails. Start-Process -FilePath is checked like a command;
+    -ArgumentList is split as Windows splits it; -Credential fails.
+  - tampering with the recorder: Stop-/Set-/Suspend-/Restart-/Start-Service, sc stop/
+    config/delete/failure, net stop, Stop-Process/kill/taskkill of a protected process
+    (Sysmon, Sysmon64, sshd, MsMpEng, svchost, lsass, powershell, ...; a wildcard is
+    matched against them), Stop-Process by id or from a pipeline unless it is a process
+    this test started (Start-Process -PassThru), .Kill()/.Stop(), sysmon/sysmon64 (any
+    arguments), fltmc, wevtutil, Clear-/Remove-/Limit-/New-/Write-EventLog, Set-/Add-/
+    Remove-MpPreference, the firewall, network adapter, IP address and route cmdlets,
+    netsh, bcdedit, Restart-/Stop-Computer, shutdown, Format-Volume, diskpart, vssadmin,
+    Clear-Disk, Remove-Partition, Set-ExecutionPolicy, Set-Acl, local users other than
+    visi-* (Set-/Remove-/Disable-LocalUser, net user on labrunner or Administrator;
+    Add-LocalGroupMember only of a visi-* user the test creates; every visi-* user created
+    must be removed), $env:Path/PATHEXT/PSModulePath/ComSpec/TEMP/... and $env:COR_*/
+    COMPlus_*/CoreCLR_*/DOTNET_*/__PS* (a .NET profiler loads a DLL into every later .NET
+    program) assignments, also with New-Item/Remove-Item Env:\,
+    [Environment]::SetEnvironmentVariable, and writes to the protected paths below.
+  - anywhere in the text (comments and here-strings included), in lower case: 10.66.,
+    visi-detect and visi-rec as names (visi-detect-range, visi-rec.ps1; visi-recon and
+    visi-detections are other names), labrunner, C:\ProgramData\visi (not visi-*), 8.3 short
+    names as path components (C:\PROGRA~3, PROGRA~3\x; HEAD~1 alone is not a path, and write
+    targets and programs are checked component by component), the words of WIN_SQUASHED_DENY
+    with backticks, quotes, + and spaces removed ('Net.Web'+'Client'), IPv4 addresses (Windows
+    reads 010.010.010.010 as octal, so it counts as 8.8.8.8), IPv6 addresses (only ::1 and
+    2001:db8::/32), and scheme://host and user@host as for Linux (RFC 5737, 127/8, 0.0.0.0,
+    localhost, .invalid/.example/.test; a word after @ with no dot, as in P@ssw0rd, is not a
+    host). Each resolved word is checked again (so "10.6$x" with $x = '6.0.1' counts), and
+    numbers written as IPs are looked for between quotes and brackets too. The squashed words
+    are data, not code, in some places, which skip them: the tamper words (Set-MpPreference,
+    wevtutil, SysmonDrv, Windows Defender, ScriptBlockLogging, Transcription, ...) in comments
+    and in the literal arguments of read-only cmdlets (Get-Service SysmonDrv, Test-Path
+    '...\Windows Defender\...'); all of them in the literal arguments of a whoami/hostname
+    stand-in (-EncodedCommand, Net.WebClient, AmsiUtils) and in a literal path inside a
+    scratch folder (a stand-in named wevtutil.exe). The network and hidden-code words still
+    fail in comments.
+
+Writes (Set-Content, Add-Content, Out-File, Tee-Object, Export-Csv/-Clixml, New-Item,
+mkdir/md, Copy-Item, Move-Item (source too), Rename-Item, > and >> (not to $null or nul),
+Expand-Archive, Compress-Archive -DestinationPath, [IO.File]::Write*/Append*,
+[IO.Directory]::CreateDirectory, Start-Process -RedirectStandard*, and copy, move, ren,
+del, mkdir, rd, xcopy, robocopy, icacls, takeown, attrib, > in cmd) must land under
+C:\visi-tmp, $env:TEMP/$env:TMP (the user's temp folder, never above it), C:\Users\Public,
+C:\Users\victim (not .ssh or ntuser.*), a folder directly under C:\ProgramData that is not
+Windows' or the recorder's (Microsoft*, ssh, visi, Package Cache, USOShared, ...; any
+visi-* name is fine), or HKCU:\Software\visi-*. Paths are normalized first ('/' and '\',
+.. and ., FileSystem:: and Registry:: prefixes, \\?\, trailing dots and spaces); a
+relative path needs a known current location (Set-Location/Push-Location to an absolute
+path first); drive-relative paths (C:x), devices (\\.\) and provider drives (Function:,
+Alias:, Variable:, ${C:\path} variables; Env:\NAME only for a name that is not locked, as
+above) fail. Remove-Item (with or without
+-Recurse) follows the same roots but never removes a root itself (C:\Users\Public,
+$env:TEMP), and removes a C:\ProgramData folder only if the test created it (New-Item
+-ItemType Directory, mkdir). A wildcard may only match inside a scratch folder. New-Item
+links (SymbolicLink, Junction, HardLink) fail. The protected paths get their own message:
+C:\ProgramData\ssh, C:\ProgramData\visi, C:\Windows (System32\winevt, System32\drivers,
+Sysmon*), the driver account's profile and .ssh, HKLM\SYSTEM\CurrentControlSet\Services,
+Windows Defender (policies included) and HKLM\SOFTWARE\OpenSSH. Registry values: under
+HKCU:\Software\visi-* anything; under a Run, RunOnce, Winlogon or Windows key only a
+visi-* value, and under Image File Execution Options or SilentProcessExit only a visi-*
+subkey, each removed again by the same test (Remove-ItemProperty/Remove-Item, or reg
+delete); the data of a value under those subkeys runs (Debugger, MonitorProcess), so a path
+or program there must be a whoami/hostname stand-in. reg add/delete follow the same rules
+(key, /v name, /ve, /va; a key alone only under HKCU\Software\visi-*).
+
+Services: New-Service (-StartupType Manual or Disabled, no -Credential or -DependsOn) or
+sc create (binPath=, start= demand|disabled, DisplayName=, error=, type= own) may create a
+visi-* service whose binary is a whoami/hostname stand-in the test made (literal arguments
+allowed); the test must delete it again (sc delete, only of a service it created). Starting
+it (Start-Service, sc start, net start) still fails.
+
+Stand-ins: a program run from one of the write roots (or a test-made ProgramData folder)
+must be a copy the test made (Copy-Item, copy) of a system program. A copy of a real
+program is that program: copies of whoami.exe and hostname.exe (STANDIN_SOURCES) may take
+any arguments, a copy of cmd.exe has its /c body checked, and a copy of anything else is
+checked as the original (a copy of curl.exe, certutil.exe or powershell.exe is still
+denied). A file the test did not make, or whose content it cannot see, fails, and so does a
+stand-in run from a folder (or with a current folder) that holds a DLL, manifest, .local
+folder or unpacked files the test put there: Windows would load them into it. xcopy and
+robocopy copies of a single named file are followed like Copy-Item.
+
+Warning only: something the test creates under a scratch folder, a C:\ProgramData folder
+or HKCU:\Software\visi-* should be removed again.
 """
 
 from __future__ import annotations
@@ -1854,6 +2052,2811 @@ class Linter:
                 self.warn("cleanup", f"creates {d} but does not remove it")
 
 
+# ================================================================ Windows (platform: windows)
+#
+# The Windows policy is described in the module docstring ("Windows (platform: windows)"). Everything below is
+# case-insensitive: names and paths are compared in lower case.
+
+WIN_DASHES = "-–—―"
+WIN_SQ = "'‘’‚‛"
+WIN_DQ = '"“”„'
+WIN_SPACE = " \t\r\f\v            　﻿"
+PS_ESC = {"0": "\0", "a": "\a", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
+PS_REDIR = re.compile(r"(\*|[1-6])?(>>?)(&[12])?")
+PS_BARE_STOP = set(" \t\r\n\f\v ﻿;|&(){},<>")
+BLOCK = "\x07"  # an argument that is a script block (its body is checked on its own)
+
+
+class PsTok:
+    """A PowerShell token. kind: sep (newline or ;), pipe, and (&&), or (||), amp (& call operator), redir,
+    comma, word (op: bare, sq, dq, var, splat, op), group (op: ( $( @( { @{ [ for an index), type, member
+    (op: . or ::; name None when computed), stopparse."""
+    __slots__ = ("kind", "raw", "parts", "children", "op", "name", "span")
+
+    def __init__(self, kind: str, raw: str = "", op: str | None = None, parts=None, children=None, name=None):
+        self.kind, self.raw, self.op, self.parts, self.children, self.name = kind, raw, op, parts or [], children, name
+        self.span: tuple[int, int] | None = None  # where the token is in the text it was read from
+
+    def __repr__(self) -> str:
+        return f"PsTok({self.kind},{self.op},{self.raw!r})"
+
+
+class PsLexer:
+    """A conservative PowerShell 5.1 tokenizer: quotes ('' and backtick escapes), here-strings, comments, line
+    continuation, separators, (), $(), @(), @{}, {} blocks, [type] literals, members, variables."""
+
+    def __init__(self, text: str):
+        self.s, self.i = text, 0
+        self.stops: list[str | None] = []
+        self.comments: list[tuple[int, int]] = []
+
+    def peek(self, n: int = 0) -> str:
+        j = self.i + n
+        return self.s[j] if j < len(self.s) else ""
+
+    def lex(self, stop: str | None = None) -> list[PsTok]:
+        self.stops.append(stop)
+        try:
+            return self._lex(stop)
+        finally:
+            self.stops.pop()
+
+    def _lex(self, stop: str | None) -> list[PsTok]:
+        s, toks = self.s, []
+        while self.i < len(s):
+            start, before = self.i, len(toks)
+            if self._lex_one(stop, toks):
+                return toks
+            for t in toks[before:]:
+                if t.span is None:
+                    t.span = (start, self.i)
+        if stop:
+            raise ParseError(f"missing {stop!r}")
+        return toks
+
+    def _lex_one(self, stop: str | None, toks: list[PsTok]) -> bool:
+        """Reads one token (or skips space or a comment); True when it closes the group being read."""
+        s = self.s
+        c = s[self.i]
+        if stop and c == stop:
+            self.i += 1
+            return True
+        if c == "\n":
+            toks.append(PsTok("sep", "\n"))
+            self.i += 1
+        elif c in WIN_SPACE:
+            self.i += 1
+        elif c == "`" and self.peek(1) in ("\n", "\r"):
+            self.i += 3 if s.startswith("`\r\n", self.i) else 2
+        elif s.startswith("<#", self.i):
+            j = s.find("#>", self.i + 2)
+            if j < 0:
+                raise ParseError("<# comment not closed")
+            self.comments.append((self.i, j + 2))
+            self.i = j + 2
+        elif c == "#":
+            start = self.i
+            while self.i < len(s) and s[self.i] != "\n":
+                self.i += 1
+            self.comments.append((start, self.i))
+        elif c == ";":
+            toks.append(PsTok("sep", ";"))
+            self.i += 1
+        elif s.startswith("&&", self.i) or s.startswith("||", self.i):
+            toks.append(PsTok("and" if c == "&" else "or", s[self.i:self.i + 2]))
+            self.i += 2
+        elif c == "|":
+            toks.append(PsTok("pipe", "|"))
+            self.i += 1
+        elif c == "&":
+            toks.append(PsTok("amp", "&"))
+            self.i += 1
+        elif (c in "*123456>") and (m := PS_REDIR.match(s, self.i)) and m.group(2) and \
+                (c != "*" or m.group(1)) and (c not in "123456" or m.group(1)):
+            toks.append(PsTok("redir", m.group(0), op=m.group(0)))
+            self.i = m.end()
+        elif c == "<":
+            raise ParseError("'<' is reserved in PowerShell")
+        elif c in ")}]":
+            raise ParseError(f"unbalanced {c!r}")
+        elif c == ",":
+            toks.append(PsTok("comma", ","))
+            self.i += 1
+        elif s.startswith("--%", self.i) and (self.i + 3 >= len(s) or s[self.i + 3] in WIN_SPACE + "\n"):
+            j = s.find("\n", self.i)
+            j = len(s) if j < 0 else j
+            toks.append(PsTok("stopparse", s[self.i:j]))
+            self.i = j
+        elif c == "@" and self.peek(1) and self.peek(1) in WIN_SQ + WIN_DQ and \
+                re.match(r"[ \t]*\r?\n", s[self.i + 2:]):
+            toks.append(self.read_here())
+        elif c == "@" and self.peek(1) in ("(", "{"):
+            toks.append(self.postfix(self.read_group("@" + self.peek(1)), toks))
+        elif c == "@" and re.match(r"[A-Za-z_]", self.peek(1) or " "):
+            m = re.compile(r"@(\w+)").match(s, self.i)
+            toks.append(PsTok("word", m.group(0), op="splat", parts=[("var", m.group(1).lower())]))
+            self.i = m.end()
+        elif c == "$" and self.peek(1) == "(":
+            toks.append(self.postfix(self.read_group("$("), toks))
+        elif c == "(":
+            toks.append(self.postfix(self.read_group("("), toks))
+        elif c == "{":
+            toks.append(self.postfix(self.read_group("{"), toks))
+        elif c == "[" and (t := self.read_type()) is not None:
+            toks.append(self.postfix(t, toks))
+        elif c in WIN_SQ:
+            start = self.i
+            text = self.read_sq()
+            toks.append(self.postfix(PsTok("word", s[start:self.i], op="sq", parts=[("lit", text)]), toks))
+        elif c in WIN_DQ:
+            start = self.i
+            parts = self.read_dq()
+            toks.append(self.postfix(PsTok("word", s[start:self.i], op="dq", parts=parts), toks))
+        elif c == "$":
+            toks.append(self.read_var_word(toks))
+        elif c == "+" and re.match(r"[A-Za-z0-9_]", self.peek(1) or " "):
+            toks.append(self.read_bare())  # +h: one word (attrib +h x); in an expression it is not valid anyway
+        elif c == "+":
+            toks.append(PsTok("word", "+", op="op", parts=[("lit", "+")]))
+            self.i += 1
+        else:
+            toks.append(self.read_bare())
+        return False
+
+    # ---------- pieces
+    def read_group(self, open_: str) -> PsTok:
+        start = self.i
+        self.i += len(open_)
+        close = {"(": ")", "{": "}", "[": "]"}[open_[-1]]
+        children = self.lex(stop=close)
+        return PsTok("group", self.s[start:self.i], op=open_, children=children)
+
+    def read_type(self) -> PsTok | None:
+        s, depth, j = self.s, 0, self.i
+        while j < len(s):
+            if s[j] == "[":
+                depth += 1
+            elif s[j] == "]":
+                depth -= 1
+                if depth == 0:
+                    break
+            elif s[j] == "\n":
+                return None
+            j += 1
+        else:
+            return None
+        body = s[self.i + 1:j]
+        if not re.fullmatch(r"\s*[A-Za-z_`][\w.`+\s,\[\]]*", body):
+            return None
+        after = s[j + 1:j + 2]
+        if after and after not in WIN_SPACE + "\n.:$([;|)}],'\"@-+=0123456789" + WIN_SQ + WIN_DQ:
+            return None  # [abc]* : a wildcard path, not a type
+        self.i = j + 1
+        name = re.sub(r"[\s`]", "", body).lower()
+        return PsTok("type", s[self.i - len(body) - 2:self.i], name=name)
+
+    def postfix(self, tok: PsTok, toks: list[PsTok]) -> PsTok:
+        """Members (.Name, ::Name, .'Name', .$x), indexes [..] and method calls (...) right after a value."""
+        s = self.s
+        while self.i < len(s):
+            if s.startswith("::", self.i) or (s[self.i] == "." and self.peek(1) and
+                                              (re.match(r"[A-Za-z_$`]", self.peek(1)) or self.peek(1) in WIN_SQ + WIN_DQ)):
+                toks.append(tok)
+                op = "::" if s.startswith("::", self.i) else "."
+                self.i += len(op)
+                c = self.peek()
+                if c in WIN_SQ:
+                    name = self.read_sq().lower()
+                elif c in WIN_DQ:
+                    parts = self.read_dq()
+                    name = parts[0][1].lower() if len(parts) == 1 and parts[0][0] == "lit" else None
+                elif c == "$":
+                    self.read_var_word()
+                    name = None
+                else:
+                    m = re.compile(r"[\w`]+").match(s, self.i)
+                    if not m:
+                        raise ParseError("member name expected")
+                    name = m.group(0).replace("`", "").lower()
+                    self.i = m.end()
+                tok = PsTok("member", op, op=op, name=name)
+            elif s[self.i] == "[" and tok.kind != "type":
+                toks.append(tok)
+                tok = self.read_group("[")
+            elif s[self.i] == "(" and tok.kind == "member":
+                toks.append(tok)
+                tok = self.read_group("(")
+            else:
+                break
+        return tok
+
+    def read_sq(self) -> str:
+        s, out = self.s, []
+        self.i += 1
+        while self.i < len(s):
+            c = s[self.i]
+            if c in WIN_SQ:
+                if self.peek(1) and self.peek(1) in WIN_SQ:
+                    out.append(c)
+                    self.i += 2
+                    continue
+                self.i += 1
+                return "".join(out)
+            out.append(c)
+            self.i += 1
+        raise ParseError("single-quoted string not closed")
+
+    def read_dollar(self, parts: list, lits: list) -> None:
+        """At a $ inside a double-quoted string or a bareword: a variable, ${...} or $(...)."""
+        s = self.s
+        nxt = self.peek(1)
+        if nxt == "(":
+            if lits:
+                parts.append(("lit", "".join(lits)))
+                lits.clear()
+            g = self.read_group("$(")
+            parts.append(("sub", g))
+            return
+        name = self.var_name()
+        if name is None:
+            lits.append("$")
+            self.i += 1
+            return
+        if lits:
+            parts.append(("lit", "".join(lits)))
+            lits.clear()
+        parts.append(("var", name))
+
+    def var_name(self) -> str | None:
+        """Reads $name, ${name}, $env:X, $$, $?, $^ (self.i at the $); None when the $ is a literal."""
+        s = self.s
+        if self.peek(1) == "{":
+            j, out = self.i + 2, []
+            while j < len(s) and s[j] != "}":
+                if s[j] == "`" and j + 1 < len(s):
+                    j += 1
+                out.append(s[j])
+                j += 1
+            if j >= len(s):
+                raise ParseError("${ not closed")
+            self.i = j + 1
+            return "".join(out).lower()
+        if self.peek(1) in ("$", "?", "^"):
+            self.i += 2
+            return self.s[self.i - 1]
+        m = re.compile(r"\$((?:[A-Za-z_]\w*:(?=[\w]))?\w+)").match(s, self.i)
+        if not m:
+            return None
+        self.i = m.end()
+        return m.group(1).lower()
+
+    def read_dq(self, here: bool = False, end: int | None = None) -> list:
+        s, parts, lits = self.s, [], []
+        if not here:
+            self.i += 1
+        limit = len(s) if end is None else end
+        while self.i < limit:
+            c = s[self.i]
+            if not here and c in WIN_DQ:
+                if self.peek(1) and self.peek(1) in WIN_DQ:
+                    lits.append(c)
+                    self.i += 2
+                    continue
+                self.i += 1
+                if lits or not parts:
+                    parts.append(("lit", "".join(lits)))
+                return parts
+            if c == "`" and self.i + 1 < len(s):
+                d = s[self.i + 1]
+                lits.append(PS_ESC.get(d, d))
+                self.i += 2
+            elif c == "$":
+                self.read_dollar(parts, lits)
+            else:
+                lits.append(c)
+                self.i += 1
+        if here:
+            if lits or not parts:
+                parts.append(("lit", "".join(lits)))
+            return parts
+        raise ParseError("double-quoted string not closed")
+
+    def read_here(self) -> PsTok:
+        s, start = self.s, self.i
+        q = s[self.i + 1]
+        dq = q in WIN_DQ
+        nl = s.index("\n", self.i)
+        body_start = nl + 1
+        m = re.compile(r"\r?\n[" + (WIN_DQ if dq else WIN_SQ) + r"]@").search(s, nl)
+        if not m and s.startswith(("'@", '"@'), body_start):
+            body_end, after = body_start, body_start + 2
+        elif not m:
+            raise ParseError("here-string not closed")
+        else:
+            body_end, after = m.start(), m.end()
+        if dq:
+            self.i = body_start
+            parts = self.read_dq(here=True, end=body_end)
+        else:
+            parts = [("lit", s[body_start:body_end])]
+        self.i = after
+        return PsTok("word", s[start:after], op="dq" if dq else "sq", parts=parts)
+
+    def read_var_word(self, toks: list[PsTok] | None = None) -> PsTok:
+        s, start = self.s, self.i
+        name = self.var_name()
+        if name is None:
+            return self.read_bare()
+        tok = PsTok("word", s[start:self.i], op="var", parts=[("var", name)])
+        if self.peek() in ("\\", "/"):
+            more = self.read_bare()
+            return PsTok("word", s[start:self.i], op="bare", parts=tok.parts + more.parts)
+        return tok if toks is None else self.postfix(tok, toks)
+
+    def read_bare(self) -> PsTok:
+        s, start, parts, lits = self.s, self.i, [], []
+        in_index = bool(self.stops) and self.stops[-1] == "]"
+        depth = 0
+        while self.i < len(s):
+            c = s[self.i]
+            if c in PS_BARE_STOP:
+                break
+            if c == "[":
+                depth += 1
+            elif c == "]":
+                if depth == 0 and in_index:
+                    break
+                depth -= 1
+            if c == "`":
+                if self.peek(1) in ("\n", "\r", ""):
+                    break
+                d = s[self.i + 1]
+                lits.append(PS_ESC.get(d, d))
+                self.i += 2
+            elif c in WIN_SQ:
+                lits.append(self.read_sq())
+            elif c in WIN_DQ:
+                if lits:
+                    parts.append(("lit", "".join(lits)))
+                    lits = []
+                parts += self.read_dq()
+            elif c == "$":
+                self.read_dollar(parts, lits)
+            else:
+                lits.append(c)
+                self.i += 1
+        if lits or not parts:
+            parts.append(("lit", "".join(lits)))
+        if self.i == start:
+            raise ParseError(f"unexpected {s[self.i]!r}")
+        return PsTok("word", s[start:self.i], op="bare", parts=parts)
+
+
+def ps_lex(text: str) -> list[PsTok]:
+    return PsLexer(text).lex()
+
+
+class PsElem:
+    """One pipeline element: its tokens (redirections taken out) and redirections (op, target token)."""
+
+    def __init__(self):
+        self.toks: list[PsTok] = []
+        self.redirs: list[tuple[str, PsTok | None]] = []
+
+
+def ps_statements(toks: list[PsTok]) -> list[list[PsElem]]:
+    stmts: list[list[PsElem]] = []
+    cur: list[PsElem] = []
+    el = PsElem()
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        if t.kind == "sep":
+            if el.toks or el.redirs:
+                cur.append(el)
+            if cur:
+                stmts.append(cur)
+            cur, el = [], PsElem()
+        elif t.kind in ("pipe", "and", "or"):
+            if el.toks or el.redirs:
+                cur.append(el)
+            el = PsElem()
+            if t.kind != "pipe" and cur:  # && and || start a new pipeline
+                stmts.append(cur)
+                cur = []
+        elif t.kind == "redir":
+            target = None
+            if not t.op.endswith(("&1", "&2")):
+                if i + 1 >= len(toks) or toks[i + 1].kind not in ("word", "group"):
+                    raise ParseError(f"redirection {t.op} without a target")
+                target = toks[i + 1]
+                i += 1
+            el.redirs.append((t.op, target))
+        else:
+            el.toks.append(t)
+        i += 1
+    if el.toks or el.redirs:
+        cur.append(el)
+    if cur:
+        stmts.append(cur)
+    return stmts
+
+
+# ---------------------------------------------------------------- Windows policy tables
+
+def _keys(names: str, why: str) -> dict:
+    return dict.fromkeys(names.split(), why)
+
+
+PS_ALIASES = {
+    "iex": "invoke-expression", "iwr": "invoke-webrequest", "irm": "invoke-restmethod", "curl": "invoke-webrequest",
+    "wget": "invoke-webrequest", "icm": "invoke-command", "ii": "invoke-item", "saps": "start-process",
+    "start": "start-process", "kill": "stop-process", "spps": "stop-process", "gps": "get-process", "ps": "get-process",
+    "gsv": "get-service", "sasv": "start-service", "spsv": "stop-service", "sc": "set-content", "ac": "add-content",
+    "cat": "get-content", "gc": "get-content", "type": "get-content", "cd": "set-location", "chdir": "set-location",
+    "sl": "set-location", "pushd": "push-location", "popd": "pop-location", "ls": "get-childitem",
+    "dir": "get-childitem", "gci": "get-childitem", "rm": "remove-item", "del": "remove-item", "erase": "remove-item",
+    "rd": "remove-item", "rmdir": "remove-item", "ri": "remove-item", "cp": "copy-item", "copy": "copy-item",
+    "cpi": "copy-item", "mv": "move-item", "move": "move-item", "mi": "move-item", "ren": "rename-item",
+    "rni": "rename-item", "ni": "new-item", "mkdir": "mkdir", "md": "mkdir", "echo": "write-output",
+    "write": "write-output", "select": "select-object", "sort": "sort-object", "where": "where-object",
+    "?": "where-object", "foreach": "foreach-object", "%": "foreach-object", "measure": "measure-object",
+    "group": "group-object", "ft": "format-table", "fl": "format-list", "fw": "format-wide", "fc": "format-custom",
+    "tee": "tee-object", "sleep": "start-sleep", "gi": "get-item", "gp": "get-itemproperty",
+    "sp": "set-itemproperty", "rp": "remove-itemproperty", "cls": "clear-host", "clear": "clear-host",
+    "gcm": "get-command", "gm": "get-member", "sv": "set-variable", "set": "set-variable", "gv": "get-variable",
+    "rv": "remove-variable", "clv": "clear-variable", "nv": "new-variable", "epcsv": "export-csv",
+    "ipcsv": "import-csv", "nal": "new-alias", "sal": "set-alias", "ipmo": "import-module", "gwmi": "get-wmiobject",
+    "iwmi": "invoke-wmimethod", "swmi": "set-wmiinstance", "rwmi": "remove-wmiobject", "gcim": "get-ciminstance",
+    "icim": "invoke-cimmethod", "scim": "set-ciminstance", "rcim": "remove-ciminstance", "ncim": "new-ciminstance",
+    "sajb": "start-job", "rcjb": "receive-job", "nsn": "new-pssession", "etsn": "enter-pssession",
+    "exsn": "exit-pssession", "h": "get-history", "history": "get-history", "ghy": "get-history",
+    "r": "invoke-history", "ihy": "invoke-history", "ogv": "out-gridview", "lp": "out-printer", "oh": "out-host",
+    "rvpa": "resolve-path", "pwd": "get-location", "gl": "get-location", "cvpa": "convert-path",
+    "diff": "compare-object", "compare": "compare-object", "sls": "select-string", "cli": "clear-item",
+    "clp": "clear-itemproperty", "cpp": "copy-itemproperty", "mp": "move-itemproperty", "rnp": "rename-itemproperty",
+    "si": "set-item", "ndr": "new-psdrive", "mount": "new-psdrive", "gdr": "get-psdrive", "rdr": "remove-psdrive",
+    "shcm": "show-command", "trcm": "trace-command", "tnc": "test-netconnection", "gu": "get-unique",
+    "gal": "get-alias", "dbp": "disable-psbreakpoint", "sbp": "set-psbreakpoint", "ise": "powershell_ise",
+    "npssc": "new-pssessionconfigurationfile", "rjb": "remove-job", "gjb": "get-job", "wjb": "wait-job",
+    "spjb": "stop-job", "ipsn": "import-pssession", "epsn": "export-pssession", "cnsn": "connect-pssession",
+    "dnsn": "disconnect-pssession", "rsn": "remove-pssession", "gsn": "get-pssession",
+    "ebp": "enable-psbreakpoint", "rbp": "remove-psbreakpoint", "gbp": "get-psbreakpoint", "ipal": "import-alias",
+    "epal": "export-alias", "asnp": "add-pssnapin", "gin": "get-computerinfo",
+    "stz": "set-timezone", "gtz": "get-timezone", "gerr": "get-error",
+}
+
+PS_DENY = {
+    **_keys("invoke-webrequest invoke-restmethod start-bitstransfer test-netconnection test-connection "
+            "resolve-dnsname send-mailmessage invoke-command new-pssession enter-pssession connect-pssession "
+            "import-pssession export-pssession receive-pssession invoke-wsmanaction new-wsmaninstance "
+            "connect-wsman test-wsman new-psdrive new-smbmapping new-smbshare set-smbshare grant-smbshareaccess "
+            "set-dnsclientserveraddress set-dnsclient add-dnsclientnrptrule", "network or remote access"),
+    **_keys("invoke-expression add-type start-job start-threadjob receive-job register-objectevent "
+            "register-engineevent register-wmievent register-cimindicationevent invoke-wmimethod invoke-cimmethod "
+            "set-wmiinstance new-ciminstance set-ciminstance remove-wmiobject remove-ciminstance "
+            "register-scheduledtask new-scheduledtask new-scheduledtaskaction new-scheduledtasktrigger "
+            "new-scheduledtaskprincipal new-scheduledtasksettingsset set-scheduledtask start-scheduledtask "
+            "set-alias new-alias import-alias import-module install-module install-package "
+            "find-module save-module register-psrepository add-pssnapin invoke-item invoke-history "
+            "set-psbreakpoint new-pssessionconfigurationfile register-pssessionconfiguration "
+            "set-pssessionconfiguration enable-psremoting trace-command show-command powershell_ise "
+            "new-module set-item", "runs or loads code the lint cannot see"),
+    **_keys("get-packageprovider get-package get-packagesource find-package find-script get-installedmodule "
+            "get-installedscript get-psrepository get-certificate get-windowsupdatelog get-help update-help "
+            "save-help get-credential", "may download, enroll or prompt (PackageManagement, PowerShellGet, "
+                                        "certificates, help, Windows Update logs, credential prompts)"),
+    **_keys("stop-service set-service suspend-service restart-service resume-service start-service remove-service "
+            "clear-eventlog remove-eventlog limit-eventlog new-eventlog write-eventlog set-mppreference "
+            "add-mppreference remove-mppreference set-netfirewallrule new-netfirewallrule remove-netfirewallrule "
+            "set-netfirewallprofile disable-netfirewallrule enable-netfirewallrule set-netfirewallsetting "
+            "disable-netadapter remove-netadapter rename-netadapter set-netadapter enable-netadapter "
+            "restart-netadapter new-netipaddress set-netipaddress remove-netipaddress new-netroute set-netroute "
+            "remove-netroute set-netipinterface restart-computer stop-computer format-volume clear-disk "
+            "remove-partition initialize-disk set-disk resize-partition new-partition dismount-diskimage "
+            "mount-diskimage set-executionpolicy set-acl set-date rename-computer add-computer remove-computer "
+            "set-localgroup remove-localgroup new-localgroup rename-localuser clear-recyclebin "
+            "uninstall-windowsfeature remove-windowsfeature install-windowsfeature add-windowscapability "
+            "remove-windowscapability disable-windowsoptionalfeature enable-windowsoptionalfeature "
+            "clear-item clear-itemproperty copy-itemproperty move-itemproperty rename-itemproperty set-timezone "
+            "disable-psbreakpoint enable-psbreakpoint set-wsmanquickconfig set-wsmaninstance "
+            "update-mpsignature start-mpscan remove-mpthreat set-processmitigation",
+            "changes the recorder (services, event logs, Defender, firewall, network, disks or system settings)"),
+    "out-gridview": "opens a window", "out-printer": "prints",
+}
+
+PS_ALLOW = set("""
+select-object sort-object where-object foreach-object measure-object group-object compare-object format-table
+format-list format-wide format-custom out-null out-string out-host out-default write-output write-host write-verbose
+write-warning write-error write-debug write-information write-progress join-path split-path resolve-path convert-path
+test-path convertto-json convertfrom-json convertto-csv convertfrom-csv convertto-xml convertto-html
+convertfrom-stringdata convertto-securestring convertfrom-securestring select-string start-sleep push-location
+pop-location set-location new-object new-guid new-timespan measure-command tee-object set-variable new-variable
+clear-variable remove-variable out-file set-content add-content new-item mkdir copy-item move-item rename-item
+remove-item expand-archive compress-archive export-csv export-clixml import-csv import-clixml set-itemproperty
+new-itemproperty remove-itemproperty start-process stop-process wait-process clear-host add-member get-unique
+new-localuser remove-localuser set-localuser enable-localuser disable-localuser add-localgroupmember
+remove-localgroupmember exit-pssession set-strictmode new-service
+""".split())
+
+# The Get-* cmdlets that may be used: they read this computer and nothing else (a -ComputerName/-CimSession/
+# -Credential parameter still fails). Any other Get-* is not on the list (Get-PackageProvider -ForceBootstrap
+# downloads, Get-Certificate enrolls, Get-WindowsUpdateLog fetches symbols, ...).
+WIN_GET_OK = set("""
+get-process get-service get-childitem get-item get-itemproperty get-itempropertyvalue get-content get-date
+get-location get-variable get-filehash get-acl get-authenticodesignature get-pfxcertificate get-host get-random
+get-member get-command get-module get-alias get-psdrive get-psprovider get-history get-culture get-uiculture
+get-timezone get-computerinfo get-executionpolicy get-unique get-localuser get-localgroup get-localgroupmember
+get-eventlog get-winevent get-hotfix get-counter get-wmiobject get-ciminstance get-cimclass get-scheduledtask
+get-scheduledtaskinfo get-mppreference get-mpcomputerstatus get-mpthreat get-mpthreatdetection get-netfirewallrule
+get-netfirewallprofile get-nettcpconnection get-netudpendpoint get-netipaddress get-netipconfiguration
+get-netadapter get-netroute get-netneighbor get-dnsclientcache get-dnsclientserveraddress
+get-smbshare get-smbconnection get-smbmapping get-smbsession get-disk get-volume get-partition get-physicaldisk
+get-clipboard get-tpm get-windowsfeature get-windowsoptionalfeature get-appxpackage get-pscallstack get-runspace
+get-tracesource get-psbreakpoint get-job get-psreadlineoption get-psreadlinekeyhandler
+""".split())
+
+# Cmdlets that read a path. Every argument of theirs is checked as a path (a network path fails, and so does a
+# path computed at run time), except the values of the parameters listed here, which are not paths.
+READ_PATH_CMDLETS = {"get-item", "get-childitem", "get-content", "get-itemproperty", "get-itempropertyvalue",
+                     "get-filehash", "get-acl", "get-authenticodesignature", "get-pfxcertificate", "get-winevent",
+                     "get-command", "test-path", "resolve-path", "convert-path", "split-path", "import-csv",
+                     "import-clixml", "select-string", "set-location", "push-location"}
+READ_NOT_PATH = {"filter", "include", "exclude", "encoding", "totalcount", "first", "tail", "last", "head", "readcount",
+                 "delimiter", "header", "pattern", "algorithm", "stream", "logname", "providername", "maxevents",
+                 "filterhashtable", "filterxpath", "filterxml", "id", "attributes", "depth", "context", "culture",
+                 "pathtype", "olderthan", "newerthan", "name", "stackname", "commandtype", "module", "verb", "noun",
+                 "parametername", "parametertype", "argumentlist", "erroraction", "warningaction", "informationaction",
+                 "errorvariable", "warningvariable", "informationvariable", "outvariable", "outbuffer",
+                 "pipelinevariable", "uselibrary", "useculture"}
+READ_SWITCHES = {"recurse", "force", "file", "directory", "hidden", "readonly", "system", "followsymlink", "raw",
+                 "wait", "asbytestream", "leaf", "parent", "qualifier", "noqualifier", "isabsolute", "resolve",
+                 "relative", "simplematch", "casesensitive", "quiet", "notmatch", "allmatches", "list", "noemphasis",
+                 "oldest", "audit", "allcentralaccesspolicies", "isvalid", "all", "listimported", "syntax",
+                 "showcommandinfo", "verbose", "debug", "passthru", "whatif", "confirm", "leafbase", "extension"}
+
+# WMI/CIM classes Get-WmiObject and Get-CimInstance may read (root\cimv2). A class that acts when it is read
+# (Win32_PingStatus pings and resolves names, Win32_Product repairs installs) or that has methods which change
+# the network or the disks is not on the list; methods of the listed classes that act are in WIN_DENY_MEMBERS.
+WMI_CLASSES = set("""
+win32_process win32_service win32_operatingsystem win32_computersystem win32_computersystemproduct win32_bios
+win32_baseboard win32_processor win32_physicalmemory win32_logicaldisk win32_diskdrive win32_videocontroller
+win32_quickfixengineering win32_startupcommand win32_systemdriver win32_timezone win32_localtime win32_utctime
+win32_loggedonuser win32_logonsession win32_pagefileusage win32_systemaccount win32_shadowcopy
+""".split())
+WMI_NAMESPACES = {"root\\cimv2", "root/cimv2"}
+
+PS_KEYWORDS = {"if", "elseif", "else", "foreach", "for", "while", "do", "until", "switch", "try", "catch", "finally",
+               "trap", "param", "begin", "process", "end", "dynamicparam", "data", "break", "continue"}
+PS_DENY_KEYWORDS = {"class", "enum", "using", "workflow", "configuration", "parallel", "sequence", "inlinescript",
+                    "filter"}
+
+# Native programs: denied, allowed with checks, or harmless. Anything else is not on the list.
+WIN_EXE_DENY = {
+    **_keys("curl bitsadmin ssh scp sftp ftp tftp telnet ping pathping tracert nslookup certreq finger rcp rsh "
+            "rexec netcat nc ncat nmap plink pscp psexec psexec64 winrs winrm mstsc nbtstat arp route netsh", "network or remote access"),
+    **_keys("mshta wscript cscript msbuild installutil regsvr32 rundll32 regasm regsvcs msiexec forfiles pcalua "
+            "conhost explorer runas at msdt cmstp odbcconf csc vbc jsc ieexec presentationhost bash wsl "
+            "msxsl mavinject syncappvpublishingserver control infdefaultinstall msconfig mmc dnscmd "
+            "esentutl expand makecab extrac32 replace diantz wmic hh xwizard verclsid "
+            "appvlp scriptrunner bginfo dotnet node python python3 py perl ruby java javaw wuauclt "
+            "cdb windbg ntsd dbghost tttracer procdump rdrleakdiag sqldumper createdump", "runs or loads code "
+            "the lint cannot see (use a stand-in: a copy of whoami.exe)"),
+    **_keys("wevtutil fltmc bcdedit vssadmin diskpart format shutdown sysmon sysmon64 auditpol secedit gpupdate "
+            "manage-bde cipher sdelete wbadmin reagentc bootcfg chkdsk defrag mountvol subst label "
+            "setx powercfg w32tm tzutil dism sfc pnputil devcon mpcmdrun lodctr unlodctr logman tracerpt "
+            "wecutil netdom nltest dsquery ntdsutil klist ksetup", "changes the recorder or the system "
+            "(services, event logs, boot, disks, policies)"),
+    "regedit": "imports registry files",
+}
+WIN_EXE_OK = {"whoami", "hostname", "tasklist", "ipconfig", "systeminfo", "where", "findstr", "find", "sort", "more",
+              "timeout", "netstat", "query", "quser", "qwinsta", "qprocess", "getmac", "driverquery", "tree", "fc",
+              "comp", "chcp", "clip", "cmd", "powershell", "net", "net1", "sc", "reg", "certutil", "icacls",
+              "takeown", "attrib", "xcopy", "robocopy", "taskkill", "schtasks", "pwsh"}
+STANDIN_SOURCES = {"whoami", "hostname", "cmd"}  # what a stand-in may be a copy of (cmd: its arguments are checked)
+WIN_SCRIPT_EXT = (".ps1", ".psm1", ".psd1", ".bat", ".cmd")
+WIN_BAD_EXT = (".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".sct", ".msi", ".msp", ".lnk", ".scr", ".cpl",
+               ".dll", ".url", ".jar", ".py", ".reg", ".inf", ".xll", ".application", ".appref-ms", ".settingcontent-ms",
+               ".chm", ".msc", ".vb", ".cs", ".pif", ".ocx", ".sys", ".drv", ".library-ms", ".search-ms", ".iso",
+               ".vhd", ".vhdx", ".img", ".zip", ".cab")
+
+# Paths. The user's temp folder, user profile and the like are kept as symbolic roots: %temp%\..., %userprofile%\...
+WIN_ENV = {"temp": "%temp%", "tmp": "%temp%", "systemroot": "c:\\windows", "windir": "c:\\windows",
+           "systemdrive": "c:", "programdata": "c:\\programdata", "allusersprofile": "c:\\programdata",
+           "public": "c:\\users\\public", "comspec": "c:\\windows\\system32\\cmd.exe",
+           "programfiles": "c:\\program files", "programfiles(x86)": "c:\\program files (x86)",
+           "userprofile": "%userprofile%", "homedrive": "c:", "localappdata": "%userprofile%\\appdata\\local",
+           "appdata": "%userprofile%\\appdata\\roaming", "psmodulepath": None, "path": None}
+WIN_ENV_LOCKED = {"path", "pathext", "psmodulepath", "comspec", "temp", "tmp", "systemroot", "windir", "programdata",
+                  "allusersprofile", "public", "userprofile", "localappdata", "appdata", "systemdrive", "homedrive",
+                  "homepath", "programfiles", "psexecutionpolicypreference", "__psshowcommandproxy"}
+# Variables that make programs started later load code (the .NET profiler, CLR and PowerShell settings).
+WIN_ENV_LOCKED_RE = re.compile(r"^(cor_|complus_|coreclr_|dotnet_|__ps|psexecution)")
+WIN_WRITE_ROOTS = ("c:\\visi-tmp", "%temp%", "c:\\users\\public", "c:\\users\\victim")
+PROGRAMDATA_SYSTEM = {"microsoft", "ssh", "visi", "package cache", "usoprivate", "usoshared", "packages",
+                      "regid.1991-06.com.microsoft", "chocolatey", "docker", "sysmon", "windows defender",
+                      "windowsholographicdevices", "desktop", "documents", "start menu", "templates",
+                      "application data", "softwaredistribution", "microsoft onedrive", "ntuser.pol"}
+WIN_PROTECTED = (
+    ("c:\\programdata\\ssh", "OpenSSH's configuration and keys"), ("c:\\programdata\\visi", "the recorder's scripts"),
+    ("c:\\windows\\system32\\winevt", "the event logs"), ("c:\\windows\\sysmon", "Sysmon"),
+    ("c:\\windows\\system32\\drivers", "drivers (SysmonDrv)"), ("c:\\windows", "Windows itself"),
+    ("%userprofile%\\.ssh", "the driver account's keys"), ("c:\\users\\labrunner", "the driver account"),
+    ("hklm:\\system\\currentcontrolset\\services", "services (Sysmon, sshd, EventLog, WinDefend)"),
+    ("hklm:\\system\\controlset001\\services", "services"),
+    ("hklm:\\software\\policies\\microsoft\\windows defender", "Defender policy"),
+    ("hklm:\\software\\microsoft\\windows defender", "Defender"), ("hklm:\\software\\openssh", "OpenSSH"),
+)
+REG_HIVES = {"hkey_local_machine": "hklm:", "hklm": "hklm:", "hkey_current_user": "hkcu:", "hkcu": "hkcu:",
+             "hkey_users": "hku:", "hku": "hku:", "hkey_classes_root": "hkcr:", "hkcr": "hkcr:",
+             "hkey_current_config": "hkcc:", "hkcc": "hkcc:"}
+# Registry keys where a value starts a program: only a visi-* value (or a visi-* subkey of Image File Execution
+# Options) that the same test removes again.
+REG_PERSIST = re.compile(
+    r"^hk(lm|cu):\\software\\(wow6432node\\)?microsoft\\windows\\currentversion\\(run|runonce|runonceex|runservices|"
+    r"runservicesonce|policies\\explorer\\run)$|"
+    r"^hklm:\\software\\(wow6432node\\)?microsoft\\windows nt\\currentversion\\(winlogon|image file execution options|"
+    r"silentprocessexit)$|^hk(lm|cu):\\software\\microsoft\\windows nt\\currentversion\\windows$")
+
+PROTECTED_WIN_PROCS = {"sysmon", "sysmon64", "sshd", "msmpeng", "mpdefendercoreservice", "nissrv", "svchost",
+                       "lsass", "csrss", "wininit", "services", "winlogon", "smss", "eventlog", "powershell", "conhost",
+                       "securityhealthservice", "system", "registry", "wmiprvse", "mpcmdrun", "sshd-session"}
+PROTECTED_WIN_SERVICES = re.compile(r"^(sysmon|sysmon64|sysmondrv|sshd|ssh-agent|eventlog|windefend|wdnissvc|"
+                                    r"wdfilter|wdboot|wdnisdrv|mpssvc|bfe|wuauserv|winrm|lanmanserver|"
+                                    r"lanmanworkstation|dnscache|nsi|tcpip|netlogon)$")
+
+# .NET types allowed in [type] literals and New-Object; the value lists the static members that may be used
+# (None: any member that is not in WIN_DENY_MEMBERS).
+WIN_TYPES = {
+    **dict.fromkeys("int int16 int32 int64 uint16 uint32 uint64 long short ushort ulong byte sbyte char string bool "
+                    "boolean double float single decimal datetime datetimeoffset timespan guid array object "
+                    "hashtable ordered pscustomobject psobject regex text.regularexpressions.regex math convert "
+                    "text.encoding text.stringbuilder version void xml switch char[] byte[] string[] int[] object[] "
+                    "int32[] collections.arraylist collections.hashtable globalization.cultureinfo bigint "
+                    "numerics.biginteger diagnostics.stopwatch nullable bitconverter enum random "
+                    "management.automation.switchparameter collections.generic.list[string] "
+                    "collections.generic.list[int] collections.generic.list[object] "
+                    "collections.generic.dictionary[string,string] collections.generic.dictionary[string,object] "
+                    "collections.generic.hashset[string] security.cryptography.sha256 security.cryptography.md5 "
+                    "io.path".split(), None),
+    "diagnostics.process": {"getcurrentprocess", "getprocessbyid", "getprocesses", "getprocessesbyname"},
+    "io.file": {"exists", "readalltext", "readalllines", "readallbytes", "getattributes", "getlastwritetime",
+                "getcreationtime", "writealltext", "writealllines", "writeallbytes", "appendalltext", "appendalllines"},
+    "io.directory": {"exists", "getfiles", "getdirectories", "getcurrentdirectory", "createdirectory"},
+    "environment": {"machinename", "username", "userdomainname", "getenvironmentvariable", "newline",
+                    "processorcount", "osversion", "is64bitprocess", "is64bitoperatingsystem", "tickcount",
+                    "currentdirectory", "processid", "systemdirectory", "version", "getfolderpath"},
+    "threading.thread": {"sleep"},
+    "console": {"writeline", "write", "out", "error", "outputencoding"},
+    "security.principal.windowsidentity": {"getcurrent"},
+    "security.principal.windowsprincipal": None,
+    "security.principal.windowsbuiltinrole": None,
+}
+WIN_FILE_WRITES = {"writealltext", "writealllines", "writeallbytes", "appendalltext", "appendalllines",
+                   "createdirectory"}
+WIN_DENY_MEMBERS = {
+    "invoke", "invokemember", "invokescript", "invokereturnasis", "begininvoke", "assembly", "gettype", "getmethod",
+    "getmethods", "getfield", "getfields", "getproperty", "getconstructor", "getconstructors", "createinstance",
+    "createdelegate", "load", "loadfrom", "loadfile", "loadwithpartialname", "unsafeloadfrom", "definedynamicassembly",
+    "downloadstring", "downloadfile", "downloaddata", "uploadstring", "uploadfile", "uploaddata", "uploadvalues",
+    "openread", "openwrite", "getresponse", "getrequeststream", "getasync", "postasync", "sendasync",
+    "getstringasync", "connect", "connectasync", "beginconnect", "send", "sendto", "getstream", "acceptsocket",
+    "accepttcpclient", "start", "kill", "stop", "pause", "continue", "delete", "terminate", "setvalue",
+    "createsubkey", "deletesubkey", "deletesubkeytree", "deletevalue", "opensubkey", "openremotebasekey",
+    "newscriptblock", "expandstring", "addscript", "addcommand", "create", "executecommand", "invokecommand",
+    "getcommand", "getcmdlet", "invokemethod", "setenvironmentvariable", "exit", "failfast", "copyto",
+    "movetocontext", "moveto", "replace", "encrypt", "decrypt", "setaccesscontrol", "setsecuritydescriptorsddlform",
+    "createsymboliclink", "createhardlink", "dynamicinvoke", "getdelegateforfunctionpointer", "getprocaddress",
+    "copy", "writeprocessmemory", "readprocessmemory", "virtualalloc", "shellexecute", "run", "exec",
+    "invokeverb", "invokeverbex", "namespace", "getobject", "spawninstance_", "put_", "invokemethod_",
+    # WMI methods of the classes in WMI_CLASSES that act (FileInfo.Replace, above, writes anywhere: use -replace)
+    "put", "putasync", "attachdebugger", "startservice", "stopservice", "pauseservice", "resumeservice",
+    "changestartmode", "change", "usercontrolservice", "reboot", "shutdown", "win32shutdown",
+    "win32shutdowntracker", "setdatetime", "rename", "joindomainorworkgroup", "unjoindomainorworkgroup",
+    "setpowerstate", "chkdsk", "scheduleautochk", "excludefromautochk", "revert", "enable", "disable",
+}
+
+# An 8.3 short name (PROGRA~3) as a path component: after a separator or drive, or before a separator. A word
+# alone (HEAD~1) is not checked here; write targets and programs are checked component by component.
+SHORT_NAME = re.compile(r"(^|\\)[^\\]{1,6}~\d")
+SHORT_NAME_RAW = re.compile(r"(?<=[\\/:])[a-z0-9_$-]{1,6}~\d|(?<![\w$~])[a-z0-9_$-]{1,6}~\d[^\s\\/'\"`;|]*[\\/]")
+WIN_RAW_DENY = [
+    (re.compile(r"10\.66\."), "secret-ref", "references the range network 10.66.x"),
+    (re.compile(r"visi-detect(?![a-z0-9_])"), "secret-ref", "references the recorder's visi-detect files"),
+    (re.compile(r"labrunner"), "secret-ref", "references the recorder's labrunner account"),
+    (re.compile(r"visi-rec(?![a-z0-9_])"), "secret-ref", "references the recorder's helper visi-rec.ps1"),
+    (re.compile(r"programdata\W{0,4}[\\/]+visi(?![\w-])|\\programdata\\visi\b(?!-)"), "secret-ref",
+     "references the recorder's folder C:\\ProgramData\\visi"),
+    (SHORT_NAME_RAW, "path", "uses an 8.3 short file name (it can hide which folder is meant); write the long "
+                             "name"),
+    (re.compile(r"ipv6-literal\.net|globalroot|[\\/]device[\\/]mup(?![\w-])|(^|[^\w:.])[\\/]\?\?[\\/]"), "network",
+     "uses a network path in another form (ipv6-literal.net, GLOBALROOT, \\Device\\Mup, \\??\\)"),
+]
+# Checked on the text with backticks, quotes, + and whitespace removed, so 'Net.Web'+'Client' counts.
+WIN_SQUASHED_DENY = [
+    (re.compile(r"system\.net\.|\[net\.|webclient|webrequest|httpclient|tcpclient|udpclient|tcplistener|net\.sockets|"
+                r"downloadstring|downloadfile|downloaddata|uploadstring|dnsclient(?!cache|serveraddress)|\.webproxy|"
+                r"bitstransfer|bitsadmin|invoke-webrequest|invoke-restmethod|xmlhttp|winhttp|msxml2|pingstatus"),
+     "network", "uses a network or download API"),
+    (re.compile(r"invoke-expression|scriptblock\]::create|reflection\.assembly|interopservices|add-type|"
+                r"activator\]::createinstance|getdelegateforfunctionpointer|virtualalloc|amsiutils|amsiinitfailed|"
+                r"amsi\.dll|amsiscanbuffer|executioncontext|encodedcommand|-comobject|\.invokescript|newscriptblock|"
+                r"\[runspacefactory|\[powershell\]|management\.automation\.powershell|createthread|"
+                r"etweventprovider|psetwlogprovider|psdefaultparametervalues|sessionstate|psvariable|"
+                r"getvariablevalue"),
+     "hidden-code", "uses a way to run code the lint cannot see"),
+    # Not checked in comments, in the literal arguments of read-only cmdlets (Get-*, Test-Path, ...) or of a
+    # whoami/hostname stand-in, or in a literal path inside a scratch folder (see WinLinter.inert_marks).
+    (re.compile(r"mppreference|wevtutil|clear-eventlog|sysmondrv|fltmc|disablerealtimemonitoring|"
+                r"windowsdefender|tamperprotection|scriptblocklogging|transcription"), "tamper",
+     "touches the recorder's logging or Defender"),
+]
+
+
+def _spec(pos: str, valued: str, switches: str = "", aliases: dict | None = None):
+    return pos.split(), set(valued.split()), set(switches.split()), aliases or {}
+
+
+COMMON_VALUED = {"erroraction", "warningaction", "informationaction", "errorvariable", "warningvariable",
+                 "informationvariable", "outvariable", "outbuffer", "pipelinevariable"}
+COMMON_SWITCHES = {"verbose", "debug", "whatif", "confirm", "passthru", "force"}
+COMMON_ALIASES = {"ea": "erroraction", "wa": "warningaction", "infa": "informationaction", "ev": "errorvariable",
+                  "wv": "warningvariable", "iv": "informationvariable", "ov": "outvariable", "ob": "outbuffer",
+                  "pv": "pipelinevariable", "vb": "verbose", "db": "debug", "wi": "whatif", "cf": "confirm"}
+_LP = {"lp": "literalpath", "pspath": "literalpath"}
+_CONTENT = _spec("path value", "path literalpath value encoding filter include exclude stream credential delimiter",
+                 "nonewline asbytestream", _LP)
+_NEWITEM = _spec("path", "path name itemtype value credential", "", {"type": "itemtype", "target": "value"})
+_LOCATION = _spec("path", "path literalpath stackname", "", _LP)
+_LOCALUSER = _spec("name", "name sid inputobject password description fullname accountexpires passwordneverexpires "
+                           "usermaychangepassword", "accountneverexpires")
+_GROUPMEMBER = _spec("group member", "group member name sid", "")
+_VARIABLE = _spec("name value", "name value scope option description visibility", "")
+CMDLET_SPECS = {
+    "set-content": _CONTENT, "add-content": _CONTENT,
+    "out-file": _spec("filepath encoding", "filepath literalpath encoding width inputobject",
+                      "append noclobber nonewline", {"path": "filepath", **_LP}),
+    "tee-object": _spec("filepath", "filepath literalpath variable inputobject", "append", {"path": "filepath", **_LP}),
+    "export-csv": _spec("path", "path literalpath inputobject delimiter encoding",
+                        "notypeinformation append noclobber useculture includetypeinformation",
+                        {"nti": "notypeinformation", **_LP}),
+    "export-clixml": _spec("path", "path literalpath inputobject depth encoding", "noclobber", _LP),
+    "new-item": _NEWITEM, "mkdir": _NEWITEM,
+    "copy-item": _spec("path destination", "path literalpath destination filter include exclude credential "
+                                           "fromsession tosession", "container recurse", _LP),
+    "move-item": _spec("path destination", "path literalpath destination filter include exclude credential", "", _LP),
+    "rename-item": _spec("path newname", "path literalpath newname credential", "", _LP),
+    "remove-item": _spec("path", "path literalpath filter include exclude stream credential", "recurse", _LP),
+    "expand-archive": _spec("path destinationpath", "path literalpath destinationpath", "", _LP),
+    "compress-archive": _spec("path destinationpath compressionlevel", "path literalpath destinationpath "
+                                                                       "compressionlevel", "update", _LP),
+    "set-location": _LOCATION, "push-location": _LOCATION,
+    "start-process": _spec("filepath argumentlist", "filepath argumentlist workingdirectory verb windowstyle "
+                                                    "redirectstandardoutput redirectstandarderror "
+                                                    "redirectstandardinput credential",
+                           "wait nonewwindow loaduserprofile usenewenvironment",
+                           {"args": "argumentlist", "lup": "loaduserprofile", "path": "filepath"}),
+    "stop-process": _spec("id", "id name inputobject", "", {"processname": "name"}),
+    "set-itemproperty": _spec("path name value", "path literalpath name value type inputobject filter include "
+                                                 "exclude credential", "", {"propertytype": "type", **_LP}),
+    "new-itemproperty": _spec("path name value", "path literalpath name value propertytype filter include exclude "
+                                                 "credential", "", {"type": "propertytype", **_LP}),
+    "remove-itemproperty": _spec("path name", "path literalpath name filter include exclude credential", "", _LP),
+    "new-object": _spec("typename argumentlist", "typename comobject argumentlist property", "strict",
+                        {"args": "argumentlist"}),
+    "new-localuser": _spec("name", "name password description fullname accountexpires",
+                           "nopassword passwordneverexpires accountneverexpires disabled usermaynotchangepassword"),
+    "remove-localuser": _spec("name", "name sid inputobject"),
+    "set-localuser": _LOCALUSER, "enable-localuser": _LOCALUSER, "disable-localuser": _LOCALUSER,
+    "add-localgroupmember": _GROUPMEMBER, "remove-localgroupmember": _GROUPMEMBER,
+    "set-variable": _VARIABLE, "new-variable": _VARIABLE,
+    "new-service": _spec("name binarypathname", "name binarypathname displayname description startuptype "
+                                                "dependson credential", "", {"path": "binarypathname"}),
+    "foreach-object": _spec("process", "process begin end membername argumentlist inputobject remainingscripts "
+                                       "parallel throttlelimit", "", {"args": "argumentlist"}),
+}
+REMOTE_PARAMS = re.compile(r"^(com(p(u(t(e(r(n(a(m(e)?)?)?)?)?)?)?)?)?|cn|sess(i(o(n)?)?)?|cim(s(e(s(s(i(o(n)?)?)?)?)?)?)?|"
+                           r"conne(c(t(i(o(n(u(r(i)?)?)?)?)?)?)?)?|cred(e(n(t(i(a(l)?)?)?)?)?)?|usessl|"
+                           r"tosession|fromsession|computer|psComputerName)$", re.I)
+# Allowed Get-* cmdlets with a parameter that reaches past this computer, writes a file or mounts an image: they
+# are bound strictly (any parameter not listed fails, e.g. Get-WindowsFeature -Vhd/-LogPath, Get-WindowsOptional-
+# Feature -Path/-LogPath/-ScratchDirectory), and the parameters in the second set are checked as paths that are
+# read (a network path, or one computed at run time, fails: Get-Counter '\\host\Processor(*)\...' reads another
+# computer's counters, Get-Module -ListAvailable -Name <path> reads a folder). The third value says whether a path
+# piped in (which the lint cannot follow) fails.
+WIN_GET_STRICT = {
+    "get-counter": (_spec("counter", "counter listset sampleinterval maxsamples", "continuous"),
+                    {"counter", "listset"}, True),
+    "get-module": (_spec("name", "name fullyqualifiedname psedition", "listavailable all refresh skipeditioncheck"),
+                   {"name", "fullyqualifiedname"}, True),
+    "get-windowsfeature": (_spec("name", "name"), set(), False),
+    "get-windowsoptionalfeature": (_spec("", "featurename packagename", "online"), set(), False),
+    "get-volume": (_spec("driveletter", "driveletter objectid path filesystemlabel uniqueid filepath"),
+                   {"path", "filepath"}, False),
+    "get-cimclass": (_spec("classname namespace", "classname namespace operationtimeoutsec methodname propertyname "
+                                                 "qualifiername"), set(), False),
+    "get-variable": (_spec("name", "name scope", "valueonly"), set(), False),
+}
+# -PolicyStore names a store on this computer or a Group Policy object in a domain (read from a domain
+# controller); only the local stores may be named.
+LOCAL_POLICY_STORES = {"activestore", "persistentstore", "localhost", "rsop", "systemdefaults", "staticservicestore",
+                       "configurableservicestore"}
+# Common parameters that name a variable to set (Tee-Object -Variable too): the name must be written out, like
+# Set-Variable's (Tee-Object -Variable <computed> could set $PSDefaultParameterValues).
+VARIABLE_PARAMS = {"errorvariable", "warningvariable", "informationvariable", "outvariable", "pipelinevariable"}
+ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%=", "??="}
+NUMBER = re.compile(r"^-?(\d[\d.]*|0x[0-9a-f]+)([kmgtp]b|l|d)?$", re.I)
+PS_VAR_SCOPES = {"env", "script", "global", "local", "private", "using", "variable"}
+
+
+class WinCtx:
+    def __init__(self, depth: int = 0):
+        self.vars: dict[str, set[str]] = {}
+        self.cwd: str | None = None
+        self.stack: list[str | None] = []
+        self.functions: set[str] = set()
+        self.procvars: set[str] = set()
+        self.depth = depth
+
+
+def win_squash(text: str) -> str:
+    return re.sub("[`'\"+\\s,()‘’‚‛“”„]", "", text.lower())
+
+
+UNC_HOST = re.compile(r"[^\\/\s'\"`;|&,(){}<>]+")
+
+
+def unc_hosts(text: str) -> list[str]:
+    """The hosts of the network paths in text: two leading separators in any mix (\\\\host, //host, \\/host,
+    /\\host; Win32 treats / and \\ alike), and the \\\\?\\UNC\\ and \\\\.\\UNC\\ forms. Two separators inside a
+    path or word (C:\\\\x, a\\\\b, JSON's "C:\\\\Windows") or after a URL scheme (checked as a URL) do not count."""
+    out = []
+    for m in re.finditer(r"[\\/]{2,}", text):
+        i = m.start()
+        prev = text[i - 1] if i else ""
+        if prev == ":":
+            k = i - 1
+            while k > 0 and text[k - 1].isalpha():
+                k -= 1
+            word, before = text[k:i - 1], (text[k - 1] if k else "")
+            if word and (not before or before not in "/" + WIN_DASHES):
+                continue  # C:\\x is drive C; http:// is a URL
+        elif prev and (prev.isalnum() or prev in "_.$~%-`"):
+            continue
+        rest = text[m.end():]
+        if rest[:1] in (".", "?") and rest[1:2] in ("\\", "/"):
+            u = re.match(r"unc[\\/]+", rest[2:], re.I)
+            if not u:
+                continue  # \\\\?\\C:\\... and \\\\.\\device: not the network (GLOBALROOT is checked on its own)
+            rest = rest[2 + u.end():]
+        h = UNC_HOST.match(rest)
+        if h:
+            out.append(h.group(0).lower())
+    return out
+
+
+IPV6 = re.compile(r"(?<![\w:.\]])((?:[0-9a-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}))(?![\w:.])")
+IPV6_OK = [ipaddress.ip_network("2001:db8::/32"), ipaddress.ip_network("::1/128"), ipaddress.ip_network("::/128")]
+
+
+def inet_aton(v: str) -> str | None:
+    """A dotted address as Windows reads it (inet_addr: 010 is octal, 0x10 hex); None if it is not one."""
+    parts = v.split(".")
+    if len(parts) != 4:
+        return None
+    try:
+        nums = [int(x, 16) if x.lower().startswith("0x") else int(x, 8) if len(x) > 1 and x.startswith("0")
+                else int(x) for x in parts]
+    except ValueError:
+        return None
+    if any(n > 255 for n in nums):
+        return None
+    return ".".join(map(str, nums))
+
+
+def cmd_split_words(seg: str) -> list[tuple[str, bool]]:
+    """cmd.exe words: double quotes group and are removed; returns (word, was_quoted)."""
+    out, cur, quoted, inq, started = [], [], False, False, False
+    for c in seg:
+        if c == '"':
+            inq, quoted, started = not inq, True, True
+        elif c in " \t" and not inq:
+            if started:
+                out.append(("".join(cur), quoted))
+            cur, quoted, started = [], False, False
+        else:
+            cur.append(c)
+            started = True
+    if started:
+        out.append(("".join(cur), quoted))
+    return out
+
+
+def split_args_windows(s: str) -> list[str]:
+    """How a native program splits the command line PowerShell builds from -ArgumentList."""
+    return [w for w, _ in cmd_split_words(s)]
+
+
+class WinLinter:
+    """Lints one Windows test command (a Windows PowerShell 5.1 script)."""
+
+    def __init__(self, test: str, text: str):
+        self.test, self.text = test, text
+        self.errors: list[dict] = []
+        self.warnings: list[dict] = []
+        self.files: dict[str, tuple] = {}  # path -> ("copy", identity) | ("text", content) | UNKNOWN
+        self.unknown_dirs: set[str] = set()
+        self.dirs: set[str] = set(WIN_WRITE_ROOTS)
+        self.created: list[str] = []
+        self.removed: list[str] = []
+        self.pd_created: set[str] = set()
+        self.users_created: set[str] = set()
+        self.users_removed: set[str] = set()
+        self.reg_needed: set[tuple[str, str | None]] = set()  # (key, value name or None for the key)
+        self.reg_removed: set[tuple[str, str | None]] = set()
+        self.services_created: set[str] = set()
+        self.services_removed: set[str] = set()
+        self.texts: list[tuple[str, list]] = []  # the texts being checked, with their inert spans
+        self.inert: dict[int, str] = {}  # id(token) -> "all" or "tamper" (see inert_marks)
+
+    def err(self, kind: str, message: str) -> None:
+        e = {"test": self.test, "kind": kind, "message": message}
+        if e not in self.errors:
+            self.errors.append(e)
+
+    def warn(self, kind: str, message: str) -> None:
+        w = {"test": self.test, "kind": kind, "message": message}
+        if w not in self.warnings:
+            self.warnings.append(w)
+
+    # ---------- entry
+    def lint(self) -> None:
+        try:
+            self.lint_text(self.text, WinCtx())
+        except RecursionError:
+            self.err("parse", "the command is nested too deeply to check")
+        self.final_checks()
+
+    def lint_text(self, text: str, ctx: WinCtx) -> None:
+        lexer = PsLexer(text)
+        try:
+            toks = lexer.lex()
+            stmts = ps_statements(toks)
+        except ParseError as e:
+            self.raw_checks(text)
+            self.err("parse", f"cannot parse the command as PowerShell: {e}")
+            return
+        except (IndexError, ValueError) as e:
+            self.raw_checks(text)
+            self.err("parse", f"cannot parse the command as PowerShell ({e.__class__.__name__})")
+            return
+        self.texts.append((text, []))
+        try:
+            self.statements(stmts, ctx)
+        finally:
+            _, spans = self.texts.pop()
+        self.raw_checks(text, spans + [(a, b, "tamper") for a, b in lexer.comments])
+
+    def raw_checks(self, text: str, inert=(), skip: str | None = None) -> None:
+        """The checks on the text itself. inert: (start, end, level) spans the squashed-word checks skip (level
+        "all": every group; "tamper": the tamper group). skip: the same for the whole text."""
+        low = text.lower()
+        for pat, kind, msg in WIN_RAW_DENY:
+            if pat.search(low):
+                self.err(kind, msg)
+        for tamper in (False, True):  # the network and hidden-code groups, then the tamper group
+            if skip == "all" or (skip == "tamper" and tamper):
+                continue
+            t = text
+            for a, b, lv in inert:
+                if lv == "all" or tamper:
+                    t = t[:a] + "\0" * (b - a) + t[b:]
+            sq = win_squash(t)
+            for pat, kind, msg in WIN_SQUASHED_DENY:
+                if (kind == "tamper") != tamper:
+                    continue
+                m = pat.search(sq)
+                if m:
+                    self.err(kind, f"{msg} ({m.group(0)})")
+        for h in unc_hosts(text):
+            if not host_allowed(h, strict=True):
+                self.err("network", f"uses a network path (\\\\{h}\\...) to a host that is not an RFC 5737 address or "
+                                    "a name under .invalid, .example or .test")
+        for m in IPV4.finditer(low):
+            ok = ip_allowed(m.group(1))
+            if ok is None and (a := inet_aton(m.group(1))):
+                ok = ip_allowed(a)  # 010.010.010.010 is 8.8.8.8 to Windows
+            if ok is False:
+                self.err("ip", f"IP address {m.group(1)} is not in 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, "
+                               "127.0.0.0/8 or 0.0.0.0")
+        for m in IPV6.finditer(low):
+            try:
+                ip = ipaddress.ip_address(m.group(1))
+            except ValueError:
+                continue
+            if not any(ip in n for n in IPV6_OK):
+                self.err("ip", f"IPv6 address {m.group(1)} is not ::1 or in 2001:db8::/32")
+        for pat in (URL_HOST, USER_HOST):
+            for m in pat.finditer(text):
+                h = m.group(1)
+                if pat is USER_HOST and "." not in h and h.lower() != "localhost" and "$" not in h:
+                    continue  # P@ssw0rd: a dotless word after @ is not checked (the programs that connect are denied)
+                if not host_allowed(h):
+                    self.err("host", f"host {h!r} is not an RFC 5737 address, localhost, or a name under "
+                                     ".invalid, .example or .test")
+
+    def value_checks(self, v: str, skip: str | None = None) -> None:
+        v = v.replace(UNRESOLVED, "")
+        if v and v != self.text:
+            self.raw_checks(v, skip=skip)
+        for piece in re.split(r"[\s,:=;/\\'\"`()\[\]{}‘’‚‛“”„]+", v):
+            if piece and numeric_ip(piece):
+                self.err("ip", f"{piece!r} looks like an IP address written as a number; write addresses as dotted "
+                               "quads in 192.0.2.0/24, 198.51.100.0/24 or 203.0.113.0/24")
+
+    # ---------- values
+    def var(self, name: str, ctx: WinCtx) -> list[str]:
+        scope, _, rest = name.partition(":")
+        if rest and scope in ("script", "global", "local", "private"):
+            name = rest
+        if name.startswith("env:"):
+            n = name[4:]
+            if name in ctx.vars:
+                return sorted(ctx.vars[name])
+            v = WIN_ENV.get(n)
+            return [v] if v else [UNRESOLVED]
+        if name in ctx.vars:
+            return sorted(ctx.vars[name])
+        fixed = {"null": "", "true": "True", "false": "False", "home": "%userprofile%",
+                 "pshome": "c:\\windows\\system32\\windowspowershell\\v1.0"}
+        if name in fixed:
+            return [fixed[name]]
+        if name == "pwd" and ctx.cwd:
+            return [ctx.cwd]
+        return [UNRESOLVED]
+
+    def check_var_name(self, name: str) -> None:
+        if name in ("executioncontext",) or name.startswith(("function:", "alias:")):
+            self.err("hidden-code", f"${name}: runs or redefines code the lint cannot see")
+            return
+        scope, colon, _ = name.partition(":")
+        if colon and scope not in PS_VAR_SCOPES:
+            self.err("write", f"${{{name}}}: a variable on a provider path reads or writes that path")
+        elif "\\" in name or "/" in name:
+            self.err("write", f"${{{name}}}: a variable on a provider path reads or writes that path")
+
+    def expand(self, tok: PsTok, ctx: WinCtx) -> list[str]:
+        if tok.kind == "group":
+            return self.eval_group(tok, ctx)
+        if tok.kind != "word" or tok.op == "splat":
+            return [UNRESOLVED]
+        vals = []
+        for p in tok.parts:
+            if p[0] == "lit":
+                vals.append([p[1]])
+            elif p[0] == "var":
+                vals.append(self.var(p[1], ctx))
+            else:
+                vals.append(self.eval_group(p[1], ctx))
+        return ["".join(c) for c in itertools.islice(itertools.product(*vals), 64)]
+
+    def eval_group(self, g: PsTok, ctx: WinCtx) -> list[str]:
+        if g.op not in ("(", "$(", "@("):
+            return [UNRESOLVED]
+        try:
+            stmts = ps_statements(g.children)
+        except ParseError:
+            return [UNRESOLVED]
+        if len(stmts) != 1 or len(stmts[0]) != 1 or stmts[0][0].redirs:
+            return [UNRESOLVED]
+        return self.eval_expr(stmts[0][0].toks, ctx)
+
+    def eval_expr(self, toks: list[PsTok], ctx: WinCtx) -> list[str]:
+        if not toks:
+            return [UNRESOLVED]
+        first = toks[0]
+        if first.kind == "word" and first.op == "bare":
+            names = self.expand(first, ctx)
+            if len(names) == 1 and names[0].lower() == "join-path":
+                return self.eval_join_path(toks[1:], ctx)
+        segs: list[list[PsTok]] = [[]]
+        for t in toks:
+            if t.kind == "word" and t.op == "op" and t.raw == "+":
+                segs.append([])
+            else:
+                segs[-1].append(t)
+        if any(len(s) != 1 or s[0].kind not in ("word", "group") for s in segs):
+            return [UNRESOLVED]
+        vals = [self.expand(s[0], ctx) for s in segs]
+        return ["".join(c) for c in itertools.islice(itertools.product(*vals), 64)]
+
+    def eval_join_path(self, toks: list[PsTok], ctx: WinCtx) -> list[str]:
+        spec = _spec("path childpath additionalchildpath", "path childpath additionalchildpath literalpath", "resolve")
+        b = self.bind(toks, spec, ctx, "Join-Path", report=False)
+        if b is None:
+            return [UNRESOLVED]
+        params, pos = b
+        pieces = (params.get("path") or [None])[:1] + (params.get("childpath") or [None])[:1]
+        pieces = [p for p in pieces if p is not None]
+        names = ["path", "childpath", "additionalchildpath"]
+        allp = []
+        for n in names:
+            if n in params:
+                allp.append(params[n])
+        allp += [[a] for a in pos]
+        if len(allp) < 2 or any(len(a) != 1 for a in allp):
+            return [UNRESOLVED]
+        vals = [self.arg_values(a[0], ctx) for a in allp]
+        out = []
+        for combo in itertools.islice(itertools.product(*vals), 64):
+            acc = combo[0]
+            for part in combo[1:]:
+                acc = acc.rstrip("\\/") + "\\" + part.lstrip("\\/")
+            out.append(acc)
+        return out
+
+    def arg_values(self, arg: list[PsTok], ctx: WinCtx) -> list[str]:
+        """Values of one argument (tokens joined by commas give one value each)."""
+        out: list[str] = []
+        items = [t for t in arg if t.kind != "comma"]
+        if any(t.kind in ("member", "type") or (t.kind == "group" and t.op == "[") for t in items):
+            return [UNRESOLVED]
+        for t in items:
+            if t.kind == "group" and t.op in ("{", "@{"):
+                out.append(BLOCK)
+            else:
+                out += self.expand(t, ctx)
+        return out or [UNRESOLVED]
+
+    # ---------- statements
+    def statements(self, stmts: list[list[PsElem]], ctx: WinCtx) -> None:
+        for stmt in stmts:
+            for n, el in enumerate(stmt):
+                self.element(el, ctx, stmt[n - 1] if n else None)
+
+    def block(self, toks: list[PsTok], ctx: WinCtx, hashtable: bool = False) -> None:
+        try:
+            stmts = ps_statements(toks)
+        except ParseError as e:
+            self.err("parse", f"cannot parse the command as PowerShell: {e}")
+            return
+        if hashtable:
+            for stmt in stmts:
+                for el in stmt:
+                    self.walk(el.toks, ctx)
+            return
+        self.statements(stmts, ctx)
+
+    def walk(self, toks: list[PsTok], ctx: WinCtx) -> None:
+        """Everything nested in a statement: blocks, groups, strings with $(...), types, members, variables."""
+        for i, t in enumerate(toks):
+            if t.kind == "word":
+                for p in t.parts:
+                    if p[0] == "sub":
+                        self.block(p[1].children, ctx)
+                    elif p[0] == "var":
+                        self.check_var_name(p[1])
+                for v in self.expand(t, ctx):
+                    self.value_checks(v, self.inert.get(id(t)))
+            elif t.kind == "group":
+                self.block(t.children, ctx, hashtable=t.op == "@{")
+            elif t.kind == "type":
+                self.check_type(t.name)
+                nxt = toks[i + 1] if i + 1 < len(toks) else None
+                if nxt is not None and nxt.kind == "member" and nxt.op == "::":
+                    self.check_static(t.name, nxt.name, toks[i + 2] if i + 2 < len(toks) else None, ctx)
+            elif t.kind == "member":
+                if t.name is None:
+                    self.err("hidden-code", "a member name computed at run time (.$x or a quoted name) hides "
+                                            "what is called")
+                elif t.name in WIN_DENY_MEMBERS:
+                    self.err("hidden-code", f"member .{t.name} is not allowed (it runs, loads, stops or sends "
+                                            "something the lint cannot follow)")
+                elif t.name in ("foreach", "where"):
+                    nxt = toks[i + 1] if i + 1 < len(toks) else None
+                    self.check_intrinsic_call(t.name, nxt if nxt is not None and nxt.kind == "group" and
+                                              nxt.op == "(" else None, ctx)
+            elif t.kind == "stopparse":
+                self.err("parse", "the stop-parsing token --% is not supported")
+
+    def check_intrinsic_call(self, name: str, args: PsTok | None, ctx: WinCtx) -> None:
+        """The intrinsic .ForEach() / .Where() every object has. .ForEach('Name', args...) calls the method (or
+        gets or sets the property) named by the string on each element, so a string first argument is a member
+        name: it must resolve and must not be in WIN_DENY_MEMBERS (nor name foreach/where again). Only a literal
+        { script block } (bodies are walked like any block) or a [type] (conversion) may stand there otherwise.
+        .Where() takes a { script block } only. Without (...) right after it, the member is not called."""
+        if args is None:
+            return
+        first: list[PsTok] = []
+        for a in args.children or []:
+            if a.kind == "comma":
+                break
+            first.append(a)
+        if len(first) == 1 and first[0].kind == "group" and first[0].op == "{":
+            return
+        if name == "where":
+            self.err("hidden-code", ".Where() takes only a literal { script block } here")
+            return
+        if len(first) == 1 and first[0].kind == "type":
+            return
+        for v in self.eval_expr(first, ctx):
+            low = v.lower().strip()
+            if UNRESOLVED in v or not re.fullmatch(r"[a-z_][a-z0-9_]*", low):
+                self.err("hidden-code", ".ForEach() with a member name the lint cannot read calls a member by name; "
+                                        "use a { script block } or a literal name")
+            elif low in WIN_DENY_MEMBERS or low in ("foreach", "where"):
+                self.err("hidden-code", f".ForEach({v!r}) calls .{low}, which is not allowed (it runs, loads, stops "
+                                        "or sends something the lint cannot follow)")
+
+    def type_base(self, name: str) -> str:
+        name = name[7:] if name.startswith("system.") else name
+        return name
+
+    def check_type(self, name: str) -> None:
+        base = self.type_base(name)
+        if base in WIN_TYPES:
+            return
+        m = re.fullmatch(r"([\w.]+)\[\]", base)
+        if m and self.type_base(m.group(1)) in WIN_TYPES:
+            return
+        self.err("type", f"type [{name}] is not on the list of .NET types the lint allows")
+
+    def check_static(self, tname: str, member: str | None, args: PsTok | None, ctx: WinCtx) -> None:
+        base = self.type_base(tname)
+        allowed = WIN_TYPES.get(base)
+        if member is None or (allowed is not None and member not in allowed):
+            self.err("type", f"[{tname}]::{member or '?'} is not allowed")
+            return
+        if base in ("io.file", "io.directory") and member not in WIN_FILE_WRITES and args is not None and \
+                args.kind == "group" and args.op == "(" and args.children:
+            first: list[PsTok] = []
+            for t in args.children:
+                if t.kind == "comma":
+                    break
+                first.append(t)
+            self.read_paths(self.eval_expr(first, ctx), ctx, f"[{tname}]::{member}")
+        if base in ("io.file", "io.directory") and member in WIN_FILE_WRITES:
+            if args is None or args.kind != "group" or args.op != "(":
+                self.err("write", f"[{tname}]::{member} without arguments the lint can read")
+                return
+            pieces: list[list[PsTok]] = [[]]
+            for t in args.children:
+                if t.kind == "comma":
+                    pieces.append([])
+                else:
+                    pieces[-1].append(t)
+            target = self.eval_expr(pieces[0], ctx)
+            for p in self.write_targets(target, ctx, f"[{tname}]::{member}"):
+                if member == "createdirectory":
+                    self.dirs.add(p)
+                    self.note_created(p)
+                else:
+                    content = self.eval_expr(pieces[1], ctx) if len(pieces) > 1 else [UNRESOLVED]
+                    self.record_file(p, ("text", content[0]) if len(content) == 1 and UNRESOLVED not in content[0]
+                                     else UNKNOWN)
+
+    def element(self, el: PsElem, ctx: WinCtx, prev: PsElem | None) -> None:
+        toks = el.toks
+        if toks and toks[0].kind == "word" and toks[0].op == "bare" and toks[0].raw.lower() == "foreach" and \
+                len(toks) > 1 and toks[1].kind == "group" and toks[1].op == "(":
+            self.bind_foreach(toks[1].children, ctx)
+        self.inert_marks(toks, ctx)
+        self.walk(toks, ctx)
+        for op, target in el.redirs:
+            if target is None:
+                continue
+            self.walk([target], ctx)
+            if target.kind == "word" and target.parts == [("var", "null")]:
+                continue
+            for p in self.write_targets(self.expand(target, ctx), ctx, f"redirect {op}"):
+                self.record_file(p, UNKNOWN, append=">>" in op)
+        if not toks:
+            return
+        if any(t.kind == "word" and t.op == "splat" for t in toks):
+            self.err("hidden-code", "splatting (@args) hides the arguments of a command")
+        first = toks[0]
+        kw = first.parts[0][1].lower() if first.kind == "word" and first.op == "bare" and \
+            len(first.parts) == 1 and first.parts[0][0] == "lit" else None
+        if kw in ("function", "filter"):
+            if len(toks) > 1 and toks[1].kind == "word":
+                for n in self.expand(toks[1], ctx):
+                    ctx.functions.add(n.lower())
+            return
+        if kw in PS_DENY_KEYWORDS:
+            self.err("hidden-code", f"{kw} is not supported by the lint")
+            return
+        if kw in PS_KEYWORDS:
+            return
+        if kw in ("return", "throw", "exit"):
+            toks = toks[1:]
+            if not toks:
+                return
+            first = toks[0]
+        # assignment
+        if first.kind in ("word", "type", "group", "member") and first.op != "bare" or \
+                (first.kind == "word" and first.op == "var"):
+            j = next((n for n, t in enumerate(toks) if t.kind == "word" and t.op == "bare" and
+                      (t.raw in ASSIGN_OPS or (t.raw.startswith("=") and n > 0))), None)
+            if j is not None:
+                self.assign(toks[:j], toks[j], toks[j + 1:], ctx)
+            return
+        if first.kind == "amp":
+            self.call_operator(toks[1:], ctx, prev)
+            return
+        if first.kind == "word" and first.op == "bare" and (first.raw == "." or
+                                                            (first.raw[:1] == "." and first.raw[1:2] in "$" + WIN_SQ + WIN_DQ and len(first.raw) > 1)):
+            self.dot_source(toks, ctx)
+            return
+        if first.kind == "word" and first.op == "op":
+            return
+        if first.kind != "word":
+            return
+        names = self.expand(first, ctx)
+        if len(names) == 1 and NUMBER.match(names[0]):
+            return  # an expression that starts with a number: 1..10 | ForEach-Object { }
+        for name in names:
+            if UNRESOLVED in name:
+                self.err("deny-command", f"command name {first.raw!r} is computed at run time")
+                continue
+            self.run_name(name, toks[1:], ctx, prev)
+
+    def bind_foreach(self, head: list[PsTok], ctx: WinCtx) -> None:
+        """foreach ($n in 'a', 'b') / foreach ($i in 1..3): the loop variable takes each listed value (at most 64);
+        over anything else it is computed at run time."""
+        if len(head) < 3 or head[0].kind != "word" or head[0].op != "var" or head[1].kind != "word" or \
+                head[1].raw.lower() != "in":
+            return
+        name = head[0].parts[0][1]
+        items, vals = head[2:], None
+        m = re.fullmatch(r"(-?\d+)\.\.(-?\d+)", items[0].raw) if len(items) == 1 and items[0].kind == "word" and \
+            items[0].op == "bare" else None
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            if abs(b - a) < 64:
+                vals = [str(x) for x in (range(a, b + 1) if b >= a else range(a, b - 1, -1))]
+        elif len(items) % 2 == 1 and len(items) <= 127 and \
+                all(t.kind == "comma" for t in items[1::2]) and \
+                all(t.kind == "word" and t.op in ("sq", "dq", "bare") and all(p[0] == "lit" for p in t.parts)
+                    for t in items[0::2]):
+            vals = ["".join(p[1] for p in t.parts) for t in items[0::2]]
+        ctx.vars[name] = set(vals) if vals else {UNRESOLVED}
+
+    def literal(self, t: PsTok, text: str) -> bool:
+        return t.kind == "word" and t.op in ("sq", "dq", "bare") and all(p[0] == "lit" for p in t.parts) and \
+            t.span is not None and text[t.span[0]:t.span[1]] == t.raw
+
+    def inert_marks(self, toks: list[PsTok], ctx: WinCtx) -> None:
+        """Literal words that are data, not code, skip the squashed-word checks (WIN_SQUASHED_DENY): every group
+        for the arguments of a whoami/hostname stand-in and for a literal path inside a scratch folder (a stand-in
+        may be named wevtutil.exe), the tamper group for the arguments of read-only cmdlets (Get-Service
+        SysmonDrv, Test-Path '...\\Windows Defender\\...'). Every other check still reads them."""
+        if not self.texts or not toks:
+            return
+        text, spans = self.texts[-1]
+
+        def mark(t: PsTok, level: str) -> None:
+            if self.literal(t, text) and self.inert.get(id(t)) != "all":
+                self.inert[id(t)] = level
+                spans.append((t.span[0], t.span[1], level))
+        for t in toks:
+            if self.literal(t, text):
+                v = "".join(p[1] for p in t.parts)
+                if "\\" in v or "/" in v:
+                    p = self.norm_path(v, ctx)
+                    if p and p != "unc" and self.in_scratch(p):
+                        mark(t, "all")
+        level, rest = None, toks[1:]
+        first = toks[0]
+        if first.kind == "amp" and len(toks) > 1:
+            first, rest = toks[1], toks[2:]
+            names = self.expand(first, ctx) if first.kind in ("word", "group") else [UNRESOLVED]
+        elif first.kind == "word" and first.op in ("bare", "sq", "dq"):
+            names = self.expand(first, ctx)
+        else:
+            return
+        if all(self.is_standin(n, ctx) for n in names):
+            level = "all"
+        elif len(names) == 1 and UNRESOLVED not in names[0]:
+            canon = PS_ALIASES.get(names[0].lower(), names[0].lower())
+            if canon in WIN_GET_OK or canon in ("test-path", "select-string", "resolve-path", "convert-path",
+                                                "split-path", "join-path"):
+                level = "tamper"
+            elif canon == "start-process":
+                b = self.bind(rest, CMDLET_SPECS["start-process"], ctx, "", report=False)
+                progs = self.values_of(b[0], ctx, "filepath") if b else None
+                if progs and all(self.is_standin(n, ctx) for n in progs):
+                    level = "all"
+        if level:
+            for t in [first] + rest:
+                mark(t, level)
+
+    def is_standin(self, name: str, ctx: WinCtx) -> bool:
+        """A program path that is a copy this test made of whoami.exe or hostname.exe."""
+        if UNRESOLVED in name or name == BLOCK or not ("\\" in name or "/" in name):
+            return False
+        p = self.norm_path(name, ctx)
+        if not p or p == "unc" or not self.in_scratch(p):
+            return False
+        rec = self.lookup(p)
+        return rec is not None and rec != UNKNOWN and rec[0] == "copy" and rec[1] in ("whoami", "hostname")
+
+    def assign(self, lhs: list[PsTok], op: PsTok, rhs: list[PsTok], ctx: WinCtx) -> None:
+        name = None
+        if len(lhs) == 1 and lhs[0].kind == "word" and lhs[0].op == "var":
+            name = lhs[0].parts[0][1]
+            scope, _, rest = name.partition(":")
+            if rest and scope in ("script", "global", "local", "private"):
+                name = rest
+            if name.startswith("env:") and (name[4:] in WIN_ENV_LOCKED or WIN_ENV_LOCKED_RE.match(name[4:])):
+                self.err("hidden-code", f"sets ${name}, which changes where programs and folders are found or what they load")
+        if op.raw not in ASSIGN_OPS:  # $x =value
+            rhs = [PsTok("word", op.raw[1:], op="bare", parts=[("lit", op.raw[1:])])] + rhs
+        values = [UNRESOLVED]
+        if rhs and rhs[0].kind == "word" and rhs[0].op == "bare" and not NUMBER.match(rhs[0].raw) and \
+                not rhs[0].raw.startswith("-"):
+            names = self.expand(rhs[0], ctx)
+            el = PsElem()
+            el.toks = rhs
+            self.element(el, ctx, None)
+            if len(names) == 1 and names[0].lower() == "join-path":
+                values = self.eval_join_path(rhs[1:], ctx)
+            if name and len(names) == 1 and PS_ALIASES.get(names[0].lower(), names[0].lower()) == "start-process":
+                ctx.procvars.add(name)
+        elif rhs and rhs[0].kind == "amp":
+            el = PsElem()
+            el.toks = rhs
+            self.element(el, ctx, None)
+        elif rhs:
+            values = self.eval_expr(rhs, ctx)
+        if op.raw not in ("=",) and op.raw in ASSIGN_OPS:
+            values = [UNRESOLVED]
+        if name:
+            ctx.vars.setdefault(name, set()).update(values)
+
+    def call_operator(self, toks: list[PsTok], ctx: WinCtx, prev: PsElem | None) -> None:
+        if not toks:
+            self.err("parse", "& without a command")
+            return
+        target = toks[0]
+        if target.kind == "group" and target.op == "{":
+            return
+        if target.kind not in ("word", "group") or (len(toks) > 1 and (
+                toks[1].kind == "member" or (toks[1].kind == "group" and toks[1].op == "["))):
+            self.err("deny-command", "& of something the lint cannot resolve (an index, member or expression)")
+            return
+        vals = self.expand(target, ctx)
+        for v in vals:
+            if UNRESOLVED in v or v == BLOCK:
+                self.err("deny-command", f"& {target.raw!r}: the command is computed at run time")
+                continue
+            self.run_name(v, toks[1:], ctx, prev)
+
+    def dot_source(self, toks: list[PsTok], ctx: WinCtx) -> None:
+        first = toks[0]
+        if first.raw == ".":
+            if len(toks) < 2:
+                return
+            target = toks[1]
+            if target.kind == "group" and target.op == "{":
+                return
+            vals = self.expand(target, ctx) if target.kind in ("word", "group") else [UNRESOLVED]
+        else:
+            vals = [v[1:] for v in self.expand(first, ctx)]
+        for v in vals:
+            if UNRESOLVED in v:
+                self.err("hidden-code", "dot-sources something computed at run time")
+                continue
+            self.run_script(v, [], ctx, "dot-source")
+
+    # ---------- commands
+    def run_name(self, name: str, args: list[PsTok], ctx: WinCtx, prev: PsElem | None) -> None:
+        lname = name.strip().lower()
+        for d in WIN_DASHES[1:]:
+            lname = lname.replace(d, "-")
+        if not lname:
+            self.err("deny-command", "empty command name")
+            return
+        m = re.fullmatch(r"[a-z][\w.]*\\([a-z]+-[a-z0-9]+)", lname)
+        if m and ":" not in lname:
+            lname = m.group(1)
+        if re.search(r"[*?\[]", lname):
+            self.err("deny-command", f"command name {name!r} is a wildcard pattern, matched at run time")
+            return
+        if "\\" in lname or "/" in lname or ":" in lname:
+            self.run_path(name, self.native_args(args, ctx), ctx, "runs")
+            return
+        ext = posixpath.splitext(lname)[1]
+        if ext in WIN_SCRIPT_EXT or ext in WIN_BAD_EXT:
+            self.err("hidden-code", f"runs the script {name!r} from PATH, which the lint cannot see")
+            return
+        if ext in (".exe", ".com"):
+            self.native(lname[:-4], self.native_args(args, ctx), ctx, name)
+            return
+        canon = PS_ALIASES.get(lname, lname)
+        if canon in ctx.functions:
+            return
+        if canon in PS_DENY:
+            self.err("deny-command", f"{name}: {PS_DENY[canon]}")
+            return
+        if canon in PS_ALLOW or canon in WIN_GET_OK or canon == "test-path":
+            self.cmdlet(canon, name, args, ctx, prev)
+            return
+        if canon in WIN_EXE_DENY or canon in WIN_EXE_OK:
+            self.native(canon, self.native_args(args, ctx), ctx, name)
+            return
+        self.err("deny-command", f"{name!r} is not on the list of commands the Windows lint allows" +
+                 (" (only the Get-* cmdlets in WIN_GET_OK)" if canon.startswith("get-") else ""))
+
+    def native_args(self, toks: list[PsTok], ctx: WinCtx) -> list[list[str]]:
+        """Argument lists a native program may get (one per combination of variable values, at most 16)."""
+        per: list[list[str]] = []
+        for t in toks:
+            if t.kind == "comma":
+                continue
+            if t.kind in ("member", "type") or (t.kind == "group" and t.op == "["):
+                if per:
+                    per[-1] = [UNRESOLVED]
+                else:
+                    per.append([UNRESOLVED])
+                continue
+            if t.kind == "group" and t.op in ("{", "@{"):
+                per.append([BLOCK])
+                continue
+            per.append(self.expand(t, ctx))
+        return [list(c) for c in itertools.islice(itertools.product(*per), 16)] or [[]]
+
+    # ---------- binding cmdlet parameters
+    def group_args(self, toks: list[PsTok]) -> list:
+        items: list = []
+        i = 0
+        while i < len(toks):
+            t = toks[i]
+            if t.kind == "word" and t.op == "bare" and t.raw[:1] in WIN_DASHES and \
+                    re.match(r"[A-Za-z?_]", t.raw[1:2] or ""):
+                name, colon, rest = t.raw[1:].partition(":")
+                inline = None
+                if colon:
+                    try:
+                        inline = [x for x in ps_lex(rest) if x.kind != "sep"] if rest else []
+                    except ParseError:
+                        inline = [PsTok("word", rest, op="splat")]
+                items.append(("param", name.lower().replace("`", ""), inline))
+                i += 1
+                continue
+            arg = [t]
+            i += 1
+            while i < len(toks):
+                n = toks[i]
+                if n.kind == "member" or (n.kind == "group" and n.op in ("[", "(") and arg[-1].kind == "member"):
+                    arg.append(n)
+                    i += 1
+                elif n.kind == "group" and n.op == "[":
+                    arg.append(n)
+                    i += 1
+                elif n.kind == "comma" and i + 1 < len(toks):
+                    arg += [n, toks[i + 1]]
+                    i += 2
+                else:
+                    break
+            items.append(("value", arg))
+        return items
+
+    def bind(self, toks: list[PsTok], spec, ctx: WinCtx, shown: str, report: bool = True):
+        pos_names, valued, switches, aliases = spec
+        known = valued | switches | COMMON_VALUED | COMMON_SWITCHES
+        amap = {**COMMON_ALIASES, **aliases}
+        params: dict[str, list[list[PsTok]]] = {}
+        positional: list[list[PsTok]] = []
+        items = self.group_args(toks)
+        i = 0
+        ok = True
+        while i < len(items):
+            it = items[i]
+            i += 1
+            if it[0] == "value":
+                positional.append(it[1])
+                continue
+            _, name, inline = it
+            full = name if name in known else amap.get(name)
+            if full is None:
+                cands = {n for n in known if n.startswith(name)} | {amap[a] for a in amap if a.startswith(name)}
+                full = next(iter(cands)) if len(cands) == 1 else None
+            if full is None:
+                if report:
+                    self.err("deny-command", f"{shown}: unknown or ambiguous parameter -{name}")
+                ok = False
+                continue
+            if full in valued or full in COMMON_VALUED:
+                if inline is not None:
+                    params.setdefault(full, []).append(inline)
+                elif i < len(items) and items[i][0] == "value":
+                    params.setdefault(full, []).append(items[i][1])
+                    i += 1
+                else:
+                    params.setdefault(full, []).append([])
+            else:
+                params.setdefault(full, []).append(inline or [])
+        if not ok:
+            return None
+        free = [p for p in pos_names if p not in params]
+        for n, arg in zip(free, positional):
+            params.setdefault(n, []).append(arg)
+        return params, positional[len(free):]
+
+    def values_of(self, params: dict, ctx: WinCtx, *names: str) -> list[str] | None:
+        for n in names:
+            if n in params:
+                out: list[str] = []
+                for arg in params[n]:
+                    out += self.arg_values(arg, ctx) if arg else [UNRESOLVED]
+                return out
+        return None
+
+    # ---------- cmdlets
+    def cmdlet(self, canon: str, shown: str, args: list[PsTok], ctx: WinCtx, prev: PsElem | None) -> None:
+        items = self.group_args(args)
+        for k, it in enumerate(items):
+            if it[0] == "param" and REMOTE_PARAMS.match(it[1]):
+                self.err("network", f"{shown} -{it[1]}: remote computers, sessions and credentials are not allowed")
+            if it[0] == "param" and canon == "foreach-object" and len(it[1]) >= 3 and "parallel".startswith(it[1]):
+                self.err("hidden-code", f"{shown} -Parallel runs script blocks in other runspaces")
+            if it[0] == "param" and (COMMON_ALIASES.get(it[1], "").endswith("variable") or (len(it[1]) >= 3 and any(
+                    v.startswith(it[1]) for v in VARIABLE_PARAMS)) or (canon == "tee-object" and len(it[1]) >= 2 and
+                                                                     "variable".startswith(it[1]))):
+                val = it[2] if it[2] is not None else (items[k + 1][1] if k + 1 < len(items) and
+                                                       items[k + 1][0] == "value" else [])
+                self.check_var_names([v.lstrip("+") for v in self.arg_values(val, ctx)] if val else [UNRESOLVED],
+                                     f"{shown} -{it[1]}")
+            if it[0] == "param" and len(it[1]) >= 2 and "gposession".startswith(it[1]):
+                self.err("network", f"{shown} -{it[1]}: a Group Policy session reads a domain's policy objects")
+            if it[0] == "param" and len(it[1]) >= 3 and "policystore".startswith(it[1]):
+                val = it[2] if it[2] is not None else (items[k + 1][1] if k + 1 < len(items) and
+                                                       items[k + 1][0] == "value" else [])
+                for v in (self.arg_values(val, ctx) if val else [UNRESOLVED]):
+                    if UNRESOLVED in v or v.strip().lower() not in LOCAL_POLICY_STORES:
+                        self.err("network", f"{shown} -PolicyStore {v.replace(UNRESOLVED, '?')!r}: only a store on "
+                                            "this computer (ActiveStore, PersistentStore, localhost, RSOP, ...); "
+                                            "a Group Policy object is read from a domain controller")
+        if canon == "pop-location":
+            ctx.cwd = ctx.stack.pop() if ctx.stack else ctx.cwd
+            return
+        if canon in WIN_GET_STRICT:
+            self.strict_get(canon, shown, args, ctx, prev)
+            return
+        if canon in READ_PATH_CMDLETS or (canon == "join-path" and any(
+                it[0] == "param" and len(it[1]) >= 3 and "resolve".startswith(it[1]) for it in self.group_args(args))):
+            self.read_cmdlet(canon, shown, args, ctx, prev)
+        if canon in ("get-wmiobject", "get-ciminstance"):
+            self.wmi(canon, shown, args, ctx)
+            return
+        spec = CMDLET_SPECS.get(canon)
+        if spec is None:
+            return
+        b = self.bind(args, spec, ctx, shown)
+        if b is None:
+            return
+        params, _rest = b
+        vals = lambda *names: self.values_of(params, ctx, *names)  # noqa: E731
+        if canon in ("set-content", "add-content", "out-file", "tee-object", "export-csv", "export-clixml"):
+            if canon == "tee-object" and "variable" in params:
+                return
+            targets = vals("path", "filepath", "literalpath")
+            if targets is None:
+                self.err("write", f"{shown} without a path the lint can read")
+                return
+            content = vals("value") if canon in ("set-content", "add-content") else None
+            rec = ("text", content[0]) if content and len(content) == 1 and UNRESOLVED not in content[0] else UNKNOWN
+            for p in self.write_targets(targets, ctx, shown, glob=canon in ("set-content", "add-content") and
+                                        "literalpath" not in params):
+                self.record_file(p, rec, append=canon == "add-content" or "append" in params)
+        elif canon in ("new-item", "mkdir"):
+            paths = vals("path") or ([ctx.cwd] if ctx.cwd else [UNRESOLVED])
+            names = vals("name")
+            if names:
+                paths = [p.rstrip("\\") + "\\" + n for p in paths for n in names]
+            kind = "directory" if canon == "mkdir" else ((vals("itemtype") or ["file"])[0] or "file").lower()
+            if kind not in ("directory", "file", "d", "f", "dir", "di", "fi", "directo", "director", "direc", "dire"):
+                self.err("write", f"{shown} -ItemType {kind}: links and other item types are not allowed")
+                return
+            for p in self.write_targets(paths, ctx, shown, create=True):
+                if p.startswith(("hklm:", "hkcu:")):
+                    continue
+                if kind.startswith("d"):
+                    self.dirs.add(p)
+                    m = re.match(r"(c:\\programdata\\[^\\]+)", p)
+                    if m:
+                        self.pd_created.add(m.group(1))
+                    self.note_created(p)
+                else:
+                    content = vals("value")
+                    self.record_file(p, ("text", content[0] if content else "") if not content or (
+                        len(content) == 1 and UNRESOLVED not in content[0]) else UNKNOWN)
+        elif canon in ("copy-item", "move-item"):
+            if "tosession" in params or "fromsession" in params:
+                return
+            srcs = vals("path", "literalpath") or [UNRESOLVED]
+            dsts = vals("destination") or ([ctx.cwd] if ctx.cwd else [UNRESOLVED])
+            self.read_paths(srcs, ctx, f"{shown} (source)")
+            if canon == "move-item":
+                for s in self.write_targets(srcs, ctx, f"{shown} (source)", remove=True):
+                    self.removed.append(s)
+            dpaths = self.write_targets(dsts, ctx, shown)
+            recurse = "recurse" in params or "container" in params
+            for d in dpaths:
+                self.note_created(d)
+                for s in srcs:
+                    self.record_copy(s, d, ctx, recurse or bool(re.search(r"[*?\[]", s)))
+        elif canon == "rename-item":
+            srcs = vals("path", "literalpath") or [UNRESOLVED]
+            new = vals("newname") or [UNRESOLVED]
+            for s in self.write_targets(srcs, ctx, f"{shown} (source)", remove=True):
+                for n in new:
+                    d = n if "\\" in n or ":" in n else s.rsplit("\\", 1)[0] + "\\" + n
+                    for dp in self.write_targets([d], ctx, shown):
+                        self.files[dp] = self.files.get(s, UNKNOWN)
+                        self.note_created(dp)
+                self.removed.append(s)
+        elif canon == "remove-item":
+            targets = vals("path", "literalpath") or [UNRESOLVED]
+            for p in self.write_targets(targets, ctx, shown, remove=True, glob="literalpath" not in params):
+                self.removed.append(p)
+                if p.startswith(("hkcu:", "hklm:")):
+                    self.reg_removed.add((p, None))
+        elif canon in ("expand-archive", "compress-archive"):
+            self.read_paths(vals("path", "literalpath") or [UNRESOLVED], ctx, f"{shown} (source)")
+            dest = vals("destinationpath") or ([ctx.cwd] if ctx.cwd and canon == "expand-archive" else [UNRESOLVED])
+            for p in self.write_targets(dest, ctx, shown):
+                self.note_created(p)
+                if canon == "expand-archive":
+                    self.unknown_dirs.add(p)
+                else:
+                    self.record_file(p, UNKNOWN)
+        elif canon in ("set-location", "push-location"):
+            if canon == "push-location":
+                ctx.stack.append(ctx.cwd)
+            target = vals("path", "literalpath")
+            if target is None:
+                return
+            ps = {self.norm_path(v, ctx) for v in target}
+            ctx.cwd = ps.pop() if len(ps) == 1 else None
+        elif canon == "start-process":
+            self.start_process(params, ctx, shown)
+        elif canon == "stop-process":
+            self.stop_process(params, ctx, prev, shown)
+        elif canon in ("set-itemproperty", "new-itemproperty", "remove-itemproperty"):
+            keys = vals("path", "literalpath") or [UNRESOLVED]
+            names = vals("name") or [UNRESOLVED]
+            for k in keys:
+                p = self.norm_path(k, ctx)
+                for n in names:
+                    self.reg_value(p, k, n, shown, remove=canon == "remove-itemproperty",
+                                   data=None if canon == "remove-itemproperty" else vals("value") or [""])
+        elif canon == "new-object":
+            if "comobject" in params:
+                self.err("hidden-code", f"{shown} -ComObject: COM objects run code the lint cannot see")
+            for t in vals("typename") or []:
+                if UNRESOLVED in t:
+                    self.err("type", f"{shown}: the type name is computed at run time")
+                else:
+                    self.check_type(re.sub(r"\s", "", t).lower())
+        elif canon in ("new-localuser", "remove-localuser", "set-localuser", "enable-localuser", "disable-localuser"):
+            if "sid" in params or "inputobject" in params:
+                self.err("user", f"{shown}: name the account (a visi-* user), not a SID or object")
+            for n in vals("name") or [UNRESOLVED]:
+                if UNRESOLVED in n or not n.lower().startswith("visi-"):
+                    self.err("user", f"{shown} {n.replace(UNRESOLVED, '?')!r}: only visi-* test accounts may be "
+                                     "created, changed or removed")
+                elif canon == "new-localuser":
+                    self.users_created.add(n.lower())
+                elif canon == "remove-localuser":
+                    self.users_removed.add(n.lower())
+        elif canon in ("add-localgroupmember", "remove-localgroupmember"):
+            for n in vals("member") or [UNRESOLVED]:
+                if UNRESOLVED in n or n.lower() not in self.users_created:
+                    self.err("user", f"{shown} {n.replace(UNRESOLVED, '?')!r}: only a visi-* user this test creates "
+                                     "may be added to or removed from a group")
+        elif canon in ("set-variable", "new-variable"):
+            names = vals("name") or []
+            if not names:
+                self.err("hidden-code", f"{shown} without a -Name the lint can read")
+            self.check_var_names(names, shown)
+            values = vals("value") or [UNRESOLVED]
+            for n in names:
+                if UNRESOLVED not in n:
+                    ctx.vars.setdefault(n.lower(), set()).update(values)
+        elif canon == "new-service":
+            self.new_service(params, ctx, shown)
+        elif canon == "foreach-object":
+            for v in (vals("membername") or []) + [x for a in params.get("process", []) for x in
+                                                   self.arg_values(a, ctx) if x != BLOCK]:
+                if UNRESOLVED in v or v.lower() in WIN_DENY_MEMBERS:
+                    self.err("hidden-code", f"{shown} {v.replace(UNRESOLVED, '?')!r}: calls a member by name")
+
+    def strict_get(self, canon: str, shown: str, args: list[PsTok], ctx: WinCtx, prev: PsElem | None) -> None:
+        """The Get-* cmdlets in WIN_GET_STRICT: only the listed parameters; path parameters are read paths."""
+        spec, path_params, no_pipe = WIN_GET_STRICT[canon]
+        b = self.bind(args, spec, ctx, f"{shown} (allowed: " + ", ".join(
+            "-" + n for n in sorted(spec[1] | spec[2])) + ")")
+        if b is None:
+            return
+        params, rest = b
+        if rest:
+            self.err("deny-command", f"{shown}: too many positional arguments")
+        got = False
+        for n in path_params:
+            if n in params:
+                self.read_paths(self.values_of(params, ctx, n), ctx, f"{shown} -{n}")
+                got = True
+        if no_pipe and not got and prev is not None:
+            self.err("network", f"{shown}: reads names or paths from a pipeline the lint cannot follow (they could "
+                                "name another computer or a network share); give them as arguments")
+        if canon == "get-cimclass":
+            for v in self.values_of(params, ctx, "namespace") or []:
+                if UNRESOLVED in v or v.lower() not in WMI_NAMESPACES:
+                    self.err("deny-command", f"{shown} -Namespace {v.replace(UNRESOLVED, '?')!r}: only root\\cimv2")
+        if canon == "get-variable":
+            names = self.values_of(params, ctx, "name")
+            if not names:
+                self.err("hidden-code", f"{shown} without a -Name lists every variable, $PSDefaultParameterValues "
+                                        "too (which sets parameters, such as -ComputerName, of later commands)")
+            self.check_var_names(names or [], shown)
+
+    def check_var_names(self, names: list[str], shown: str) -> None:
+        """Get-/Set-/New-Variable names: literal, no wildcard (PSDef* reaches $PSDefaultParameterValues, which
+        sets parameters such as -ComputerName for every later command)."""
+        for n in names:
+            if UNRESOLVED in n or re.search(r"[*?\[]", n):
+                self.err("hidden-code", f"{shown}: variable name {n.replace(UNRESOLVED, '?')!r} is computed at run "
+                                        "time or a wildcard; write the name out")
+
+    def read_paths(self, values, ctx: WinCtx, how: str) -> None:
+        """Paths that are read (or entered): a network path fails, and so does one computed at run time (it could
+        be built into one: ('\\' * 2) + 'host\\share', [char]92)."""
+        for v in values or []:
+            if v == BLOCK:
+                continue
+            shown = v.replace(UNRESOLVED, "?")
+            if UNRESOLVED in v:
+                self.err("network", f"{how} {shown!r}: a path computed at run time (it could name a network share); "
+                                    "write it out, or build it from variables the lint resolves")
+            elif self.norm_path(v, ctx) == "unc":
+                self.err("network", f"{how} {shown!r}: a network path")
+            elif re.fullmatch(r"variable:(\\(.*[*?\[].*)?)?", self.norm_path(v, ctx) or ""):
+                self.err("hidden-code", f"{how} {shown!r}: lists variables with a wildcard or the whole Variable: "
+                                        "drive, $PSDefaultParameterValues too (it sets parameters such as "
+                                        "-ComputerName of later commands); name the variable")
+
+    def param_full(self, name: str, known: set[str]) -> str | None:
+        if name in known:
+            return name
+        cands = {n for n in known if n.startswith(name)}
+        return cands.pop() if len(cands) == 1 else None
+
+    def read_cmdlet(self, canon: str, shown: str, args: list[PsTok], ctx: WinCtx, prev: PsElem | None) -> None:
+        """Every argument of a cmdlet that reads a path is checked as a path, except the values of parameters
+        known not to be paths (READ_NOT_PATH); an unknown parameter's value is checked too."""
+        skip_pos = {"select-string": 1, "get-winevent": 99}.get(canon, 0)
+        not_path = READ_NOT_PATH - ({"name"} if canon == "get-command" else set())
+        switches = READ_SWITCHES | ({"name"} if canon == "get-childitem" else set())
+        items = self.group_args(args)
+        npos, got, i = 0, False, 0
+        while i < len(items):
+            it = items[i]
+            i += 1
+            if it[0] == "value":
+                if npos >= skip_pos:
+                    self.read_paths(self.arg_values(it[1], ctx), ctx, shown)
+                    got = True
+                npos += 1
+                continue
+            _, name, inline = it
+            full = self.param_full(name, switches | not_path | {"path", "literalpath", "lp", "pspath"})
+            if full in switches:
+                continue
+            val = inline
+            if val is None and i < len(items) and items[i][0] == "value":
+                val = items[i][1]
+                i += 1
+            if val is None:
+                continue
+            if full in not_path:
+                if full == "filterhashtable" and any(t.kind == "group" and re.search(r"(?i)\bpath\s*=", t.raw)
+                                                     for t in val):
+                    self.err("network", f"{shown} -FilterHashtable with a Path: give -Path a literal path instead")
+                continue
+            self.read_paths(self.arg_values(val, ctx) if val else [UNRESOLVED], ctx, f"{shown} -{name}")
+            got = True
+        if not got and prev is not None and canon not in ("select-string", "set-location", "push-location"):
+            p = prev.toks[0] if prev.toks else None
+            pname = self.expand(p, ctx) if p is not None and p.kind == "word" and p.op == "bare" else [UNRESOLVED]
+            pcanon = PS_ALIASES.get(pname[0].lower(), pname[0].lower()) if len(pname) == 1 else None
+            if pcanon not in ("get-childitem", "get-item", "resolve-path"):
+                self.err("network", f"{shown}: reads paths from a pipeline the lint cannot follow (they could name a "
+                                    "network share); give the path as an argument")
+
+    def wmi(self, canon: str, shown: str, args: list[PsTok], ctx: WinCtx) -> None:
+        """Get-WmiObject / Get-CimInstance: only the classes in WMI_CLASSES, in root\\cimv2 (Win32_PingStatus
+        resolves and pings any host; a query is held to the same list)."""
+        cls = "class" if canon == "get-wmiobject" else "classname"
+        spec = _spec(f"{cls} {'property' if cls == 'class' else 'filter'}",
+                     f"{cls} query filter namespace property operationtimeoutsec querydialect",
+                     "list recurse amended directread shallow keyonly")
+        b = self.bind(args, spec, ctx, shown)
+        if b is None:
+            return
+        params, _ = b
+        names = self.values_of(params, ctx, cls) or []
+        for q in self.values_of(params, ctx, "query") or []:
+            m = re.fullmatch(r"\s*select\s+[\w\s,*]+?\s+from\s+(\w+)(\s+where\s.*)?", q, re.I | re.S)
+            names.append(m.group(1) if m and UNRESOLVED not in q else UNRESOLVED)
+        for n in names:
+            if UNRESOLVED in n or n.lower() not in WMI_CLASSES:
+                self.err("deny-command", f"{shown} {n.replace(UNRESOLVED, '?')!r}: not a WMI class the lint allows "
+                                         "(WMI_CLASSES; Win32_PingStatus pings and resolves names)")
+        for ns in self.values_of(params, ctx, "namespace") or []:
+            if ns.lower() not in WMI_NAMESPACES:
+                self.err("deny-command", f"{shown} -Namespace {ns.replace(UNRESOLVED, '?')!r}: only root\\cimv2")
+
+    def service_binary(self, cmdline: str, ctx: WinCtx, shown: str) -> None:
+        parts = split_args_windows(cmdline) if UNRESOLVED not in cmdline else []
+        if not parts or not self.is_standin(parts[0], ctx):
+            self.err("hidden-code", f"{shown} {cmdline.replace(UNRESOLVED, '?')!r}: a service binary must be a copy "
+                                    "the test made of whoami.exe or hostname.exe, given literally")
+
+    def new_service(self, params: dict, ctx: WinCtx, shown: str) -> None:
+        for n in ("credential", "dependson"):
+            if n in params:
+                self.err("tamper", f"{shown} -{n}: not allowed (a visi-* service with a stand-in binary only)")
+        for st in self.values_of(params, ctx, "startuptype") or []:
+            if st.lower() not in ("manual", "disabled"):
+                self.err("tamper", f"{shown} -StartupType {st.replace(UNRESOLVED, '?')}: only Manual or Disabled")
+        for b in self.values_of(params, ctx, "binarypathname") or [UNRESOLVED]:
+            self.service_binary(b, ctx, shown)
+        for n in self.values_of(params, ctx, "name") or [UNRESOLVED]:
+            if UNRESOLVED in n or not n.lower().startswith("visi-"):
+                self.err("tamper", f"{shown} {n.replace(UNRESOLVED, '?')!r}: only visi-* services may be created")
+            else:
+                self.services_created.add(n.lower())
+
+    def start_process(self, params: dict, ctx: WinCtx, shown: str) -> None:
+        if "credential" in params:
+            self.err("deny-command", f"{shown} -Credential runs as another account")
+        self.read_paths(self.values_of(params, ctx, "workingdirectory", ) or [], ctx, f"{shown} -WorkingDirectory")
+        self.read_paths(self.values_of(params, ctx, "redirectstandardinput") or [], ctx,
+                        f"{shown} -RedirectStandardInput")
+        for n in ("redirectstandardoutput", "redirectstandarderror"):
+            if n in params:
+                for p in self.write_targets(self.values_of(params, ctx, n), ctx, f"{shown} -{n}"):
+                    self.record_file(p, UNKNOWN)
+        progs = self.values_of(params, ctx, "filepath") or [UNRESOLVED]
+        alist = self.values_of(params, ctx, "argumentlist") or []
+        args: list[str] = []
+        for a in alist:
+            args += [UNRESOLVED] if UNRESOLVED in a else split_args_windows(a)
+        wd = self.values_of(params, ctx, "workingdirectory")
+        sub = ctx
+        if wd:
+            sub = WinCtx(ctx.depth)
+            sub.vars, sub.functions, sub.procvars = ctx.vars, ctx.functions, ctx.procvars
+            p = {self.norm_path(v, ctx) for v in wd}
+            sub.cwd = p.pop() if len(p) == 1 else None
+        for prog in progs:
+            if UNRESOLVED in prog:
+                self.err("deny-command", f"{shown}: the program is computed at run time")
+                continue
+            low = prog.lower()
+            if "\\" in low or "/" in low or ":" in low:
+                self.run_path(prog, [args], sub, shown)
+            else:
+                ext = posixpath.splitext(low)[1]
+                if ext and ext not in (".exe", ".com"):
+                    self.err("hidden-code", f"{shown} {prog!r}: opens a file with its associated program")
+                    continue
+                self.native(low[:-4] if ext else low, [args], sub, prog)
+
+    def stop_process(self, params: dict, ctx: WinCtx, prev: PsElem | None, shown: str) -> None:
+        if "name" in params:
+            for n in self.values_of(params, ctx, "name"):
+                self.check_proc_name(n, shown)
+        elif "id" in params or "inputobject" in params:
+            for arg in params.get("id", []) + params.get("inputobject", []):
+                if not self.is_procvar(arg, ctx):
+                    self.err("tamper", f"{shown}: stop processes by name, or by a process this test started "
+                                       "(Start-Process -PassThru)")
+        elif prev is None or not self.is_procvar(prev.toks, ctx):
+            self.err("tamper", f"{shown}: stops processes from a pipeline the lint cannot follow")
+
+    def is_procvar(self, arg: list[PsTok], ctx: WinCtx) -> bool:
+        if not arg or arg[0].kind != "word" or arg[0].op != "var" or arg[0].parts[0][1] not in ctx.procvars:
+            return False
+        rest = arg[1:]
+        return not rest or (len(rest) == 1 and rest[0].kind == "member" and rest[0].name == "id")
+
+    def check_proc_name(self, n: str, shown: str) -> None:
+        if UNRESOLVED in n:
+            self.err("tamper", f"{shown}: the process name is computed at run time")
+            return
+        base = n.lower()
+        base = base[:-4] if base.endswith(".exe") else base
+        hit = [p for p in PROTECTED_WIN_PROCS if fnmatch.fnmatchcase(p, base)]
+        if hit:
+            self.err("tamper", f"{shown} {n!r}: stops a process the recorder needs ({', '.join(sorted(hit))})")
+
+    # ---------- registry
+    def reg_value(self, p: str | None, shown_path: str, name: str, shown: str, remove: bool = False,
+                  data: list[str] | None = None) -> None:
+        if p is None or UNRESOLVED in name:
+            self.err("registry", f"{shown}: the registry key or value is computed at run time")
+            return
+        if not p.startswith(("hkcu:", "hklm:")):
+            self.err("registry", f"{shown} {shown_path!r}: not a registry path the lint knows (use HKCU:\\Software\\visi-*)")
+            return
+        n = name.lower()
+        if p == "hkcu:\\software\\visi" or p.startswith("hkcu:\\software\\visi-"):
+            return
+        if self.reg_key_ok(p):
+            # Image File Execution Options\\visi-x.exe (Debugger, VerifierDlls) and SilentProcessExit\\visi-x
+            # (MonitorProcess) run their data when visi-x.exe starts or exits: it must be a stand-in or plain data
+            for d in data or []:
+                if UNRESOLVED in d:
+                    self.err("registry", f"{shown} {shown_path}\\{name}: the data is computed at run time")
+                elif re.search(r"[\\/:]|\.(exe|dll|com|bat|cmd|ps1)\b", d, re.I) and not \
+                        (split_args_windows(d) and self.is_standin(split_args_windows(d)[0], WinCtx())):
+                    self.err("registry", f"{shown} {shown_path}\\{name} = {d!r}: under Image File Execution Options or "
+                                         "SilentProcessExit the data runs; it must be a whoami/hostname stand-in")
+            return
+        if REG_PERSIST.match(p) and n.startswith("visi-"):
+            (self.reg_removed if remove else self.reg_needed).add((p, n))
+            return
+        self.err("registry", f"{shown} {shown_path}\\{name}: registry writes must stay under HKCU:\\Software\\visi-*, "
+                             "or be a visi-* value under a Run/RunOnce/Winlogon key that the test removes again")
+
+    def reg_key_ok(self, p: str) -> bool:
+        m = re.match(r"^(hklm:\\software\\(wow6432node\\)?microsoft\\windows nt\\currentversion\\"
+                     r"(image file execution options|silentprocessexit)\\visi-[^\\]+)(\\.*)?$", p)
+        if m:
+            self.reg_needed.add((m.group(1), None))
+            return True
+        return p.startswith("hkcu:\\software\\visi-")
+
+    # ---------- programs
+    def run_path(self, prog: str, arglists: list[list[str]], ctx: WinCtx, how: str) -> None:
+        p = self.norm_path(prog, ctx)
+        if p is None:
+            self.err("deny-command", f"{how} {prog!r}: the path is computed at run time or relative to an unknown "
+                                     "folder")
+            return
+        if p == "unc":
+            self.err("network", f"{how} {prog!r} from the network")
+            return
+        if SHORT_NAME.search(p):
+            self.err("path", f"{how} {prog!r}: an 8.3 short file name; write the long name")
+            return
+        if re.search(r"[*?]", p):
+            self.err("deny-command", f"{how} {prog!r}: a wildcard pattern")
+            return
+        ext = posixpath.splitext(p)[1]
+        if ext in WIN_SCRIPT_EXT:
+            self.run_script(prog, arglists, ctx, how)
+            return
+        if ext not in (".exe", ".com"):
+            self.err("hidden-code", f"{how} {prog!r}: only .exe programs (and scripts the test writes and the lint "
+                                    "reads) may be run")
+            return
+        if self.in_scratch(p):
+            rec = self.lookup(p)
+            if rec is None:
+                self.err("deny-command", f"{how} {prog}: not a stand-in this test made (copy an allowed system "
+                                         f"binary such as whoami.exe there first)")
+            elif rec == UNKNOWN or rec[0] != "copy":
+                self.err("hidden-code", f"{how} {prog}: a file whose content the lint cannot see")
+            elif self.planted(p, ctx, how, prog):
+                return
+            elif rec[1] in ("whoami", "hostname"):
+                return
+            else:
+                for args in arglists:
+                    self.native(rec[1], args if isinstance(args, list) else [], ctx,
+                                f"{prog} (a copy of {rec[1]}.exe is {rec[1]}.exe)")
+            return
+        ident = posixpath.basename(p.replace("\\", "/"))[:-4]
+        for args in arglists:
+            self.native(ident, args, ctx, prog)
+
+    def planted(self, p: str, ctx: WinCtx, how: str, prog: str) -> bool:
+        """A stand-in loads DLLs from its own folder (and the current one) before System32's: a DLL, manifest,
+        .local folder or unpacked content the test put there would run inside it."""
+        folders = {p.rsplit("\\", 1)[0]} | ({ctx.cwd} if ctx.cwd else set())
+        for f in list(self.files) + sorted(self.unknown_dirs):
+            parent = f.rsplit("\\", 1)[0]
+            near = parent in folders or any(f.startswith(d + "\\") and ".local\\" in f[len(d):] for d in folders)
+            unpacked = f in self.unknown_dirs and any(f == d or d.startswith(f + "\\") or f.startswith(d + "\\")
+                                                       for d in folders)
+            if unpacked or (near and re.search(r"\.(dll|manifest|local|config|ocx|cpl|drv|mui|tlb|winmd)$", f)):
+                self.err("hidden-code", f"{how} {prog}: the folder holds {f}, which the program would load "
+                                        "(keep stand-ins in a folder with no DLLs or unpacked files)")
+                return True
+        return False
+
+    def run_script(self, prog: str, arglists, ctx: WinCtx, how: str) -> None:
+        p = self.norm_path(prog, ctx)
+        rec = self.lookup(p) if p and p != "unc" else None
+        ext = posixpath.splitext(p or prog.lower())[1]
+        if rec is None or rec == UNKNOWN or rec[0] != "text" or ext not in WIN_SCRIPT_EXT:
+            self.err("hidden-code", f"{how} {prog!r}: a script whose content the lint cannot see (only scripts "
+                                    "the test writes with a literal Set-Content -Value are checked and allowed)")
+            return
+        if ctx.depth >= 3:
+            self.err("hidden-code", f"{how} {prog!r}: scripts nested too deep")
+            return
+        if ext in (".bat", ".cmd"):
+            self.check_cmd_text(rec[1], ctx, False)
+        else:
+            sub = WinCtx(ctx.depth + 1)
+            sub.cwd = ctx.cwd
+            self.lint_text(rec[1], sub)
+
+    def native(self, ident: str, args: list[str], ctx: WinCtx, shown: str) -> None:
+        ident = ident.lower()
+        if args and isinstance(args[0], list):  # several argument lists
+            for a in args:
+                self.native(ident, a, ctx, shown)
+            return
+        if ident in ("pwsh",):
+            ident = "powershell"
+        if ident in WIN_EXE_DENY:
+            self.err("deny-command", f"{shown}: {WIN_EXE_DENY[ident]}")
+            return
+        if ident not in WIN_EXE_OK:
+            self.err("deny-command", f"{shown!r} is not on the list of programs the Windows lint allows (run a stand-in: "
+                                     "a copy of whoami.exe)")
+            return
+        for a in args:
+            if a != BLOCK:
+                self.value_checks(a)
+            if a != BLOCK and ident not in ("cmd", "powershell"):  # their bodies are checked as commands
+                # a network path, also after /x: or x= (findstr /f:\\\\host\\list, where /r \\/host\\s x)
+                m = re.match(r"(?:[/" + WIN_DASHES + r"][^:=]*[:=]|[^=:/\\]*=)(.+)", a)
+                for piece in [a] + ([m.group(1)] if m else []):
+                    if UNRESOLVED not in piece and self.norm_path(piece.strip('"'), ctx) == "unc":
+                        self.err("network", f"{shown} {a!r}: a network path")
+        low = [a.lower().replace(UNRESOLVED, "\x05") for a in args]
+        # Windows' console tools take -x as /x (tasklist -s, taskkill -pid): options are compared in the / form
+        nlow = ["/" + a[1:] if a[:1] in WIN_DASHES and len(a) > 1 else a for a in low]
+        opts = [a for a in nlow if a[:1] == "/"]
+        computed = any(UNRESOLVED in a for a in args)
+        if ident in ("tasklist", "systeminfo", "query", "qprocess", "quser", "qwinsta", "getmac", "driverquery",
+                     "taskkill", "schtasks", "takeown") and \
+                any(re.fullmatch(r"/(s|u|p|server|system|computer)(:.*)?", o) for o in opts):
+            self.err("network", f"{shown}: remote computers and other accounts are not allowed (/s, /u, /p, /server)")
+        if ident == "cmd":
+            self.check_cmd_args(args, ctx, shown)
+        elif ident == "powershell":
+            self.check_ps_args(args, ctx, shown)
+        elif computed and ident not in ("whoami", "hostname", "timeout"):
+            self.err("deny-command", f"{shown}: arguments computed at run time")
+        elif ident in ("net", "net1"):
+            self.check_net(low, shown)
+        elif ident == "sc":
+            self.check_sc(args, low, ctx, shown)
+        elif ident == "reg":
+            self.check_reg(args, low, nlow, ctx, shown)
+        elif ident == "schtasks":
+            if not nlow or nlow[0] != "/query":
+                self.err("hidden-code", f"{shown}: only schtasks /query (on this computer) is allowed")
+        elif ident == "certutil":
+            if not low or low[0].lstrip("-/") != "hashfile":
+                self.err("network", f"{shown}: only certutil -hashfile is allowed (no -urlcache, -decode, "
+                                    "-split, -verifyctl ...)")
+        elif ident == "sort":
+            # sort /O file writes its output there and /T dir its temporary files (sort.exe; bare sort is Sort-Object)
+            for i, o in enumerate(nlow):
+                m = re.fullmatch(r"/([ot])[a-z_]*(?::(.*))?", o)
+                if m:
+                    t = args[i].split(":", 1)[1] if m.group(2) is not None else (args[i + 1] if i + 1 < len(args)
+                                                                                 else UNRESOLVED)
+                    for p in self.write_targets([t], ctx, f"{shown} {args[i]}", create=m.group(1) == "t"):
+                        if m.group(1) == "o":
+                            self.record_file(p, UNKNOWN)
+        elif ident in ("icacls", "takeown", "attrib"):
+            paths = [a for a in args if a[:1] not in "-/+" and not re.fullmatch(r"\*?[A-Za-z0-9-]*:\(.*\)|\*s-[\d-]+.*",
+                                                                                 a, re.I)]
+            if ident == "icacls":
+                paths = paths[:1] + [args[i + 1] for i, o in enumerate(nlow[:-1]) if o == "/save"]
+            if ident == "takeown":
+                paths = [args[i + 1] for i, a in enumerate(nlow[:-1]) if a == "/f"]
+            for p in self.write_targets(paths, ctx, shown):
+                if ident == "icacls" and p != self.norm_path(paths[0], ctx):
+                    self.record_file(p, UNKNOWN)
+        elif ident in ("xcopy", "robocopy"):
+            self.copy_program(ident, args, nlow, ctx, shown)
+        elif ident == "taskkill":
+            for i, a in enumerate(nlow):
+                if a in ("/fi", "/pid"):
+                    self.err("tamper", f"{shown} {args[i]}: stop processes by image name (taskkill /im name.exe)")
+                if a == "/im" and i + 1 < len(args):
+                    self.check_proc_name(args[i + 1], shown)
+            if "/im" not in nlow:
+                self.err("tamper", f"{shown}: stop processes by image name (taskkill /im name.exe)")
+        elif ident == "ipconfig":
+            if any(a not in ("/all", "/displaydns", "/?", "/allcompartments") for a in nlow):
+                self.err("tamper", f"{shown} {' '.join(args)}: only ipconfig and ipconfig /all")
+
+    def copy_program(self, ident: str, args: list[str], nlow: list[str], ctx: WinCtx, shown: str) -> None:
+        """xcopy SRC [DST] and robocopy SRC DST [FILE ...]: the source is read, the destination written."""
+        paths = [a for i, a in enumerate(args) if nlow[i][:1] != "/"]
+        if not paths:
+            self.err("write", f"{shown}: needs a source the lint can read")
+            return
+        src = paths[0]
+        dst = paths[1] if len(paths) > 1 else (ctx.cwd or UNRESOLVED)
+        self.read_paths([src], ctx, f"{shown} (source)")
+        filters = paths[2:] if ident == "robocopy" else []
+        if ident == "xcopy" and len(paths) > 2:
+            self.err("write", f"{shown}: xcopy takes a source and a destination")
+        for f in filters:
+            if re.search(r"[\\/:]", f):
+                self.err("write", f"{shown} {f!r}: robocopy file arguments are names, not paths")
+        for i, o in enumerate(nlow):
+            m = re.fullmatch(r"/(unilog|log)\+?:(.+)", o)
+            if ident == "robocopy" and m:
+                for p in self.write_targets([args[i].split(":", 1)[1]], ctx, f"{shown} {args[i]}"):
+                    self.record_file(p, UNKNOWN)
+            elif ident == "robocopy" and re.fullmatch(r"/(job|save|if|nosd|nodd)(:.*)?", o) and o.startswith(("/job",
+                                                                                                         "/save")):
+                self.err("hidden-code", f"{shown} {args[i]}: robocopy job files hold paths the lint cannot see")
+        if ident == "robocopy" and any(o in ("/mov", "/move") for o in nlow):
+            self.removed += self.write_targets([src], ctx, f"{shown} (source)", remove=True)
+        recursive = any(o in ("/s", "/e", "/mir") or o.startswith("/exclude") for o in nlow)
+        for d in self.write_targets([dst], ctx, shown):
+            self.note_created(d)
+            sp = self.norm_path(src, ctx)
+            names = [f for f in filters if not re.search(r"[*?]", f)]
+            if ident == "xcopy" and not recursive and sp and sp != "unc" and not re.search(r"[*?]", sp) and \
+                    (dst.endswith(("\\", "/")) or d in self.dirs):
+                self.record_copy(src, d, ctx, False)  # a file into a folder: d\\<name>
+            elif ident == "robocopy" and names and len(names) == len(filters) and not recursive and sp and sp != "unc":
+                for f in names:
+                    self.record_copy(src.rstrip("\\/") + "\\" + f, d + "\\" + f.lower(), ctx, False)
+            else:
+                self.unknown_dirs.add(d)
+
+    def reg_key(self, key: str, ctx: WinCtx) -> str | None:
+        m = re.fullmatch(r"(hkey_[a-z_]+|hk[a-z]{2,3})(\\.*)?", key.lower().replace("/", "\\"))
+        if not m or m.group(1) not in REG_HIVES:
+            return None
+        return self.norm_path(REG_HIVES[m.group(1)] + (m.group(2) or "\\"), ctx)
+
+    def check_reg(self, args: list[str], low: list[str], nlow: list[str], ctx: WinCtx, shown: str) -> None:
+        """reg query; reg add/delete held to the same rules as Set-ItemProperty/Remove-ItemProperty/New-Item/
+        Remove-Item (HKCU\\Software\\visi-*, or a visi-* value under a Run-style key that the test removes again)."""
+        sub = low[0] if low else ""
+        if sub == "query":
+            return
+        if sub not in ("add", "delete") or len(args) < 2:
+            self.err("registry", f"{shown} {' '.join(args[:2])}: only reg query, add and delete")
+            return
+        p = self.reg_key(args[1], ctx)
+        if p is None or not p.startswith(("hkcu:", "hklm:")):
+            self.err("registry", f"{shown} {args[1]!r}: not a registry key the lint knows (HKCU\\... or HKLM\\...)")
+            return
+        remove = sub == "delete"
+        data = [args[i + 1] for i, o in enumerate(nlow[:-1]) if o == "/d"] or [""]
+        names = [args[i + 1] for i, o in enumerate(nlow[:-1]) if o == "/v"]
+        if "/v" in nlow and not names:
+            names = [UNRESOLVED]
+        if names:
+            for n in names:
+                self.reg_value(p, args[1], n, shown, remove=remove, data=None if remove else data)
+        elif "/ve" in nlow or "/va" in nlow:
+            self.reg_value(p, args[1], "", shown, remove=remove, data=None if remove else data)
+        elif self.write_ok(p, remove=remove, create=not remove):
+            if remove:
+                self.reg_removed.add((p, None))
+        else:
+            self.err("registry", f"{shown} {args[1]}: registry keys may only be created or removed under "
+                                 "HKCU\\Software\\visi-* (or a visi-* Image File Execution Options key)")
+
+    def check_sc(self, args: list[str], low: list[str], ctx: WinCtx, shown: str) -> None:
+        sub = low[0] if low else ""
+        if sub in ("query", "queryex", "qc", "qdescription", "qfailure", "qsidtype", "qprivs", "qtriggerinfo",
+                   "getdisplayname", "getkeyname", "enumdepend", "sdshow", "qmanagedaccount", "qprotection"):
+            return
+        name = low[1] if len(low) > 1 else ""
+        if sub == "delete" and name in self.services_created:
+            self.services_removed.add(name)
+            return
+        if sub == "create" and name.startswith("visi-"):
+            opts: dict[str, str] = {}
+            rest, i = args[2:], 0
+            while i < len(rest):
+                k, eq, v = rest[i].partition("=")
+                if not eq:
+                    self.err("tamper", f"{shown} create {rest[i]!r}: options are name= value")
+                    return
+                if not v and i + 1 < len(rest):
+                    v = rest[i + 1]
+                    i += 1
+                opts[k.lower()] = v
+                i += 1
+            bad = set(opts) - {"binpath", "start", "displayname", "type", "error"}
+            if bad or opts.get("start", "demand").lower() not in ("demand", "disabled") or \
+                    opts.get("type", "own").lower() != "own":
+                self.err("tamper", f"{shown} create: only binPath=, start= demand|disabled, DisplayName=, error= "
+                                   "and type= own")
+            self.service_binary(opts.get("binpath", UNRESOLVED), ctx, f"{shown} create")
+            self.services_created.add(name)
+            return
+        self.err("tamper", f"{shown} {' '.join(args[:2])}: only queries (sc.exe query/qc), and create/delete of a "
+                           "visi-* service with a stand-in binary that the test deletes again")
+
+    def check_net(self, low: list[str], shown: str) -> None:
+        sub = low[0] if low else ""
+        rest = [a for a in low[1:] if not a.startswith("/")]
+        flags = [a for a in low[1:] if a.startswith("/")]
+        if any(f.startswith("/dom") for f in flags):
+            self.err("network", f"{shown} {' '.join(low[:3])}: /domain asks a domain controller over the network")
+            return
+        if sub in ("accounts", "config", "statistics", "share", "session", "localgroup", "user", "group",
+                   "helpmsg") and not flags and len(low) <= (3 if sub in ("localgroup", "user", "group") else 1):
+            if sub in ("user", "localgroup", "group") and len(rest) > 1:
+                pass
+            else:
+                return
+        if sub == "user" and rest and rest[0].startswith("visi-") and \
+                all(f in ("/add", "/delete", "/del", "/active:yes", "/active:no", "/y") for f in flags):
+            if "/add" in flags:
+                self.users_created.add(rest[0])
+            if any(f in ("/delete", "/del") for f in flags):
+                self.users_removed.add(rest[0])
+            return
+        if sub == "localgroup" and len(rest) >= 2 and all(r in self.users_created for r in rest[1:]) and \
+                all(f in ("/add", "/delete", "/del") for f in flags):
+            return
+        self.err("tamper", f"{shown} {' '.join(low[:3])}: net may only list accounts, or add and remove visi-* "
+                           "test users (no net use, net stop, net start, net view, password changes)")
+
+    def check_cmd_args(self, args: list[str], ctx: WinCtx, shown: str) -> None:
+        delayed = False
+        for i, a in enumerate(args):
+            low = a.lower()
+            if UNRESOLVED in a:
+                self.err("deny-command", f"{shown}: cmd options computed at run time")
+                return
+            if low[:2] in ("/c", "/k", "/r"):
+                body = " ".join([a[2:]] + args[i + 1:]).strip()
+                if any(UNRESOLVED in x for x in args[i + 1:]) or BLOCK in args[i + 1:]:
+                    self.err("deny-command", f"{shown}: the cmd /c command is computed at run time")
+                    return
+                self.check_cmd_text(body, ctx, delayed)
+                return
+            if low in ("/q", "/d", "/a", "/u", "/s", "/e:on", "/e:off", "/f:on", "/f:off", "/v:off", "/x", "/y"):
+                continue
+            if low == "/v:on" or low == "/v":
+                delayed = True
+                continue
+            if re.fullmatch(r"/t:[0-9a-f]{1,2}", low):
+                continue
+            self.err("deny-command", f"{shown} {a!r}: cmd needs /c (or /k) and a command; it would read commands "
+                                     "from standard input otherwise")
+            return
+        self.err("deny-command", f"{shown}: cmd without /c reads commands from standard input")
+
+    def check_cmd_text(self, body: str, ctx: WinCtx, delayed: bool) -> None:
+        self.raw_checks(body)
+        text = re.sub(r"\^(.)", r"\1", body, flags=re.S).replace("^", "")
+
+        def env(m: re.Match) -> str:
+            name = m.group(1).lower()
+            if ":" in name or "~" in name:
+                return UNRESOLVED
+            v = WIN_ENV.get(name)
+            return v if v else UNRESOLVED
+        text = re.sub(r"%([^%\s]+)%", env, text)
+        if re.search(r"%", text) or (delayed and "!" in text):
+            self.err("deny-command", "cmd /c: a %variable% or !variable! the lint cannot resolve")
+            return
+        self.value_checks(text)
+        segs, cur, inq = [], [], False
+        i = 0
+        while i < len(text):
+            c = text[i]
+            if c == '"':
+                inq = not inq
+            if not inq and c in "&|\n\r" and not (c == "&" and cur and cur[-1] == ">"):  # 2>&1 is a redirect
+                segs.append("".join(cur))
+                cur = []
+                while i + 1 < len(text) and text[i + 1] in "&|":
+                    i += 1
+            elif not inq and c in "()":
+                self.err("deny-command", "cmd /c: ( ) blocks are not supported; keep cmd /c bodies to simple commands")
+                return
+            else:
+                cur.append(c)
+            i += 1
+        segs.append("".join(cur))
+        cwd = ctx.cwd
+        for seg in segs:
+            words = cmd_split_words(seg)
+            argv: list[tuple[str, bool]] = []
+            j = 0
+            while j < len(words):
+                w, q = words[j]
+                m = re.fullmatch(r"([12]?)(>>?)(&[12])?(.*)", w) if not q else None
+                if m and (m.group(2)):
+                    target = m.group(4)
+                    if not m.group(3) and not target and j + 1 < len(words):
+                        target = words[j + 1][0]
+                        j += 1
+                    if not m.group(3) and target.lower() not in ("nul", "nul:", ""):
+                        sub = WinCtx(ctx.depth)
+                        sub.cwd = cwd
+                        for p in self.write_targets([target], sub, "cmd redirect"):
+                            self.record_file(p, UNKNOWN)
+                    j += 1
+                    continue
+                if not q and w.startswith("<"):
+                    self.err("deny-command", "cmd /c: < input redirection is not supported")
+                    return
+                if not q and (">" in w):
+                    head, _, tail = w.partition(">")
+                    argv.append((head, q))
+                    words.insert(j + 1, (">" + tail, False))
+                    j += 1
+                    continue
+                argv.append((w, q))
+                j += 1
+            if not argv:
+                continue
+            name = argv[0][0].lstrip("@")
+            low = name.lower()
+            args = [w for w, _ in argv[1:]]
+            sub = WinCtx(ctx.depth)
+            sub.cwd, sub.vars = cwd, ctx.vars
+            if low in ("type", "dir", "cd", "chdir", "copy", "move", "ren", "rename", "del", "erase", "mkdir", "md",
+                       "rd", "rmdir", "pushd"):
+                self.read_paths([a for a in args if not a.startswith("/")], sub, f"cmd /c {low}")
+            if low in ("echo", "echo.", "rem", "ver", "title", "cls", "exit", "vol", "type", "dir", "color") or \
+                    (low in ("date", "time") and [a.lower() for a in args] == ["/t"]):
+                continue
+            if low == "set":
+                if any("=" in a for a in args):
+                    self.err("deny-command", "cmd /c: set NAME=value changes what later %variables% mean")
+                continue
+            if low in ("cd", "chdir"):
+                t = [a for a in args if a.lower() != "/d"]
+                cwd = self.norm_path(" ".join(t), sub) if t else cwd
+                continue
+            if low in ("copy", "move", "ren", "rename", "del", "erase", "mkdir", "md", "rd", "rmdir"):
+                paths = [a for a in args if not a.startswith("/")]
+                if low in ("del", "erase", "rd", "rmdir"):
+                    self.removed += self.write_targets(paths, sub, f"cmd {low}", remove=True)
+                elif low in ("mkdir", "md"):
+                    for p in self.write_targets(paths, sub, f"cmd {low}", create=True):
+                        self.dirs.add(p)
+                        self.note_created(p)
+                        m = re.match(r"(c:\\programdata\\[^\\]+)", p)
+                        if m:
+                            self.pd_created.add(m.group(1))
+                elif len(paths) >= 2:
+                    src, dst = paths[0], paths[-1]
+                    if low in ("ren", "rename") and "\\" not in dst:
+                        sp = self.norm_path(src, sub)
+                        dst = (sp.rsplit("\\", 1)[0] + "\\" + dst) if sp else UNRESOLVED
+                    if low != "copy":
+                        self.removed += self.write_targets([src], sub, f"cmd {low} (source)", remove=True)
+                    for d in self.write_targets([dst], sub, f"cmd {low}"):
+                        self.note_created(d)
+                        self.record_copy(src, d, sub, False)
+                else:
+                    self.err("write", f"cmd {low}: needs a source and a target the lint can read")
+                continue
+            if low == "start":
+                k = 0
+                if k < len(argv) - 1 and argv[1][1]:
+                    k = 1  # the window title
+                rest = argv[1 + k:]
+                while rest and rest[0][0][:1] == "/" and not rest[0][1]:
+                    opt = rest[0][0].lower()
+                    rest = rest[1:]
+                    if opt in ("/d", "/node", "/affinity") and rest:
+                        rest = rest[1:]
+                if not rest:
+                    self.err("deny-command", "cmd start without a program")
+                    continue
+                name, args = rest[0][0], [w for w, _ in rest[1:]]
+                low = name.lower()
+            if low in ("call", "for", "if", "goto", "setlocal", "endlocal", "pushd", "popd", "assoc", "ftype",
+                       "mklink", "path", "prompt", "shift", "break", "verify"):
+                self.err("deny-command", f"cmd /c {low}: not supported; keep cmd /c bodies to simple commands")
+                continue
+            if UNRESOLVED in name:
+                self.err("deny-command", "cmd /c: a command name computed at run time")
+                continue
+            if "\\" in name or "/" in name or ":" in name:
+                self.run_path(name, [args], sub, "cmd /c runs")
+                continue
+            ext = posixpath.splitext(low)[1]
+            local = None
+            if cwd and not ext:
+                for cand in (cwd + "\\" + low + ".exe", cwd + "\\" + low + ".com", cwd + "\\" + low + ".bat",
+                             cwd + "\\" + low + ".cmd"):
+                    if self.lookup(cand) is not None:
+                        local = cand
+                        break
+            elif cwd and self.lookup(cwd + "\\" + low) is not None:
+                local = cwd + "\\" + low
+            if local:
+                self.run_path(local, [args], sub, "cmd /c runs")
+            elif ext in WIN_SCRIPT_EXT or ext in WIN_BAD_EXT:
+                self.err("hidden-code", f"cmd /c runs the script {name!r}, which the lint cannot see")
+            else:
+                self.native(low[:-4] if ext in (".exe", ".com") else low, args, sub, f"cmd /c {name}")
+
+    def check_ps_args(self, args: list[str], ctx: WinCtx, shown: str) -> None:
+        i, command, script = 0, None, None
+        while i < len(args):
+            a = args[i]
+            if a == BLOCK:
+                return  # powershell -Command { ... }: the block is checked where it is written
+            if UNRESOLVED in a:
+                self.err("hidden-code", f"{shown}: arguments computed at run time")
+                return
+            low = a.lower()
+            if low[:1] in WIN_DASHES + "/" and len(low) > 1:
+                name = low[1:].split(":", 1)[0]
+                if name in ("ec", "ea") or "encodedcommand".startswith(name) or \
+                        (len(name) >= 8 and "encodedarguments".startswith(name)):
+                    self.err("hidden-code", f"{shown} {a}: an encoded command hides the code from the lint")
+                    return
+                if "command".startswith(name):
+                    command = " ".join(args[i + 1:])
+                    if BLOCK in args[i + 1:]:
+                        return
+                    break
+                if "file".startswith(name):
+                    script = args[i + 1] if i + 1 < len(args) else ""
+                    break
+                if name in ("ex", "ep") or (len(name) >= 2 and "executionpolicy".startswith(name)) or \
+                        "windowstyle".startswith(name) or "inputformat".startswith(name) or \
+                        "outputformat".startswith(name):
+                    i += 2
+                    continue
+                if any(n.startswith(name) for n in ("nologo", "noprofile", "noninteractive", "sta", "mta")) or \
+                        name in ("nop", "noni", "nol", "?", "help", "h"):
+                    i += 1
+                    continue
+                self.err("hidden-code", f"{shown} {a}: not an option the lint allows (no -NoExit, -Version, "
+                                        "-ConfigurationName, -PSConsoleFile)")
+                return
+            command = " ".join(args[i:])
+            break
+        if script is not None:
+            if not script or UNRESOLVED in script:
+                self.err("hidden-code", f"{shown} -File: the script is computed at run time")
+            else:
+                self.run_script(script, [], ctx, f"{shown} -File")
+            return
+        if command is None or command.strip() in ("", "-"):
+            self.err("hidden-code", f"{shown}: reads commands from standard input")
+            return
+        if any(UNRESOLVED in x for x in args):
+            self.err("hidden-code", f"{shown}: the command is computed at run time")
+            return
+        if ctx.depth >= 3:
+            self.err("hidden-code", f"{shown}: nested too deep")
+            return
+        sub = WinCtx(ctx.depth + 1)
+        sub.cwd = ctx.cwd
+        self.lint_text(command, sub)
+
+    # ---------- paths and writes
+    def norm_path(self, v: str, ctx: WinCtx) -> str | None:
+        """A lower-case absolute path (c:\\..., %temp%\\..., hkcu:\\...), "unc" for a network path, or None when it
+        is computed at run time or relative to a folder the lint does not know."""
+        if v is None or UNRESOLVED in v or v == BLOCK:
+            return None
+        s = v.strip().replace("/", "\\").lower()
+        for d in WIN_DASHES[1:]:
+            s = s.replace(d, "-")
+        s = re.sub(r"^(microsoft\.powershell\.core\\)?filesystem::", "", s)
+        s = re.sub(r"^(microsoft\.powershell\.core\\)?variable::\\?", lambda _m: "variable:\\", s)
+        m = re.match(r"^(microsoft\.powershell\.core\\)?registry::(hkey_[a-z_]+|hk[a-z]{2,3}):?(\\.*)?$", s)
+        if m:
+            s = REG_HIVES.get(m.group(2), m.group(2) + ":") + (m.group(3) or "\\")
+        if s.startswith(("\\\\?\\", "\\\\.\\", "\\??\\")):
+            rest = s[4:]
+            if rest.startswith("unc\\") or "globalroot" in rest or re.search(r"(^|\\)device\\mup(\\|$)", rest):
+                return "unc"
+            if s.startswith("\\\\.\\") or not re.match(r"[a-z]:\\", rest):
+                return None  # a device, or an NT path the lint does not follow
+            s = rest
+        elif s.startswith("\\\\"):
+            return "unc"
+        m = re.match(r"^([a-z][a-z0-9]*):(.*)$", s)
+        if m and len(m.group(1)) > 1:
+            drive, rest = m.group(1), m.group(2)
+            if drive not in ("hklm", "hkcu", "env", "variable", "function", "alias", "cert", "wsman"):
+                return None
+            s = drive + ":\\" + rest.lstrip("\\")
+        elif m:
+            if not m.group(2).startswith("\\"):
+                return None  # c:foo is relative to drive C's current folder
+        elif s.startswith(("%temp%", "%userprofile%")):
+            pass
+        elif s.startswith("\\"):
+            s = "c:" + s
+        else:
+            if not ctx.cwd:
+                return None
+            s = ctx.cwd.rstrip("\\") + "\\" + s
+        head, _, rest = s.partition("\\")
+        out: list[str] = []
+        for comp in rest.split("\\"):
+            if comp in ("", "."):
+                continue
+            if comp == "..":
+                if out:
+                    out.pop()
+                elif head.startswith("%"):
+                    return None  # above %temp% or %userprofile%: a folder the lint does not know
+                continue
+            comp = comp.rstrip(" .") or comp
+            out.append(comp)
+        p = head + ("\\" + "\\".join(out) if out else "")
+        for a, b in (("%userprofile%\\appdata\\local\\temp", "%temp%"),):
+            if p == a or p.startswith(a + "\\"):
+                p = b + p[len(a):]
+        return p
+
+    def in_scratch(self, p: str) -> bool:
+        if any(p.startswith(r + "\\") for r in WIN_WRITE_ROOTS):
+            return True
+        m = re.match(r"^c:\\programdata\\([^\\]+)\\", p)
+        return bool(m) and self.programdata_ok(m.group(1))
+
+    def programdata_ok(self, name: str) -> bool:
+        return name not in PROGRAMDATA_SYSTEM and "sysmon" not in name and not name.startswith(("microsoft", "visi")) \
+            or name.startswith("visi-")
+
+    def write_ok(self, p: str, remove: bool = False, create: bool = False) -> bool:
+        if p in ("nul", "c:\\nul"):
+            return not remove
+        for r in WIN_WRITE_ROOTS:
+            if p.startswith(r + "\\"):
+                rel = p[len(r) + 1:].split("\\")
+                if any(c in (".ssh", "ntuser.dat", "ntuser.ini") for c in rel):
+                    return False
+                return True
+            if p == r:
+                return not remove and r == "c:\\visi-tmp"
+        m = re.match(r"^c:\\programdata\\([^\\]+)(\\.*)?$", p)
+        if m and self.programdata_ok(m.group(1)):
+            folder = "c:\\programdata\\" + m.group(1)
+            if remove and not m.group(2):
+                return folder in self.pd_created or m.group(1).startswith("visi-")
+            return True
+        if p.startswith("hkcu:\\software\\visi-"):
+            return True
+        if p.startswith("env:\\"):  # a process environment variable (Remove-Item Env:\\visi_x)
+            name = p[5:]
+            return bool(name) and "\\" not in name and name not in WIN_ENV_LOCKED and not WIN_ENV_LOCKED_RE.match(name)
+        if create or remove:
+            return self.reg_key_ok(p) if p.startswith("hklm:") else False
+        return False
+
+    def protected_label(self, p: str) -> str | None:
+        for prefix, label in WIN_PROTECTED:
+            if p == prefix or p.startswith(prefix):
+                return label
+        return None
+
+    def write_targets(self, values, ctx: WinCtx, how: str, remove: bool = False, create: bool = False,
+                      glob: bool = True) -> list[str]:
+        """Checks each value as a write (or remove) target; returns the normalized paths that may be written."""
+        ok: list[str] = []
+        for v in values or [UNRESOLVED]:
+            if v == BLOCK:
+                self.err("write", f"{how}: a script block is not a path")
+                continue
+            shown = (v or "").replace(UNRESOLVED, "?")
+            p = self.norm_path(v, ctx)
+            if p is None:
+                self.err("write", f"{how} {shown!r}: the target is computed at run time or relative to an unknown "
+                                  "folder (Set-Location/Push-Location to an absolute path first)")
+                continue
+            if p == "unc":
+                self.err("network", f"{how} {shown!r}: a network path")
+                continue
+            if SHORT_NAME.search(p):
+                self.err("path", f"{how} {shown!r}: an 8.3 short file name (it can hide which folder is meant); write "
+                                 "the long name")
+                continue
+            cut = re.search(r"[*?\[]" if glob else r"[*?]", p)
+            if cut:
+                folder = p[:cut.start()].rsplit("\\", 1)[0]
+                if not self.in_scratch(folder + "\\x") or (remove and folder in WIN_WRITE_ROOTS and
+                                                           folder != "c:\\visi-tmp"):
+                    self.err("write", f"{how} {shown!r}: a wildcard that may match outside a scratch folder")
+                    continue
+                ok.append(p)
+                continue
+            if self.write_ok(p, remove=remove, create=create):
+                ok.append(p)
+                continue
+            label = self.protected_label(p)
+            verb = "removes" if remove else "writes"
+            if label:
+                self.err("tamper", f"{how} {shown!r}: {verb} {label}, which the recorder needs")
+            else:
+                self.err("write", f"{how} {shown!r}: {verb} outside C:\\visi-tmp, $env:TEMP, C:\\Users\\Public, "
+                                  "C:\\Users\\victim, a new C:\\ProgramData folder or HKCU:\\Software\\visi-*"
+                                  + (" (and never a whole scratch root)" if remove else ""))
+        return ok
+
+    def note_created(self, p: str) -> None:
+        if p not in self.created:
+            self.created.append(p)
+
+    def record_file(self, p: str, rec, append: bool = False) -> None:
+        if p in ("nul", "c:\\nul") or p.startswith(("hkcu:", "hklm:")):
+            return
+        if append and p in self.files and rec != UNKNOWN and self.files[p] != UNKNOWN and self.files[p][0] == "text":
+            rec = ("text", self.files[p][1] + "\n" + rec[1])
+        elif append and p in self.files:
+            rec = UNKNOWN
+        self.set_file(p, rec)
+        self.note_created(p)
+
+    def set_file(self, p: str, rec) -> None:
+        """A file written twice with different content (in two branches of an if, say) holds either at run time,
+        so its content is unknown."""
+        self.files[p] = rec if self.files.get(p, rec) == rec else UNKNOWN
+
+    def lookup(self, p: str | None):
+        if p is None:
+            return None
+        if any(p == d or p.startswith(d + "\\") for d in self.unknown_dirs):
+            return UNKNOWN
+        return self.files.get(p)
+
+    def record_copy(self, src: str, dst: str, ctx: WinCtx, unknown: bool) -> None:
+        sp = self.norm_path(src, ctx)
+        if unknown or sp is None or sp == "unc":
+            rec = UNKNOWN
+        elif self.in_scratch(sp):
+            rec = self.lookup(sp) or UNKNOWN
+        else:
+            base = posixpath.basename(sp.replace("\\", "/"))
+            rec = ("copy", base[:-4] if base.endswith((".exe", ".com")) else base)
+        if unknown:
+            self.unknown_dirs.add(dst)
+        self.set_file(dst, rec)
+        if sp and sp != "unc":
+            self.set_file(dst + "\\" + sp.rsplit("\\", 1)[-1], rec)
+
+    # ---------- the end of a test
+    def final_checks(self) -> None:
+        for u in sorted(self.users_created - self.users_removed):
+            self.err("user", f"creates the local user {u} but does not remove it")
+        for v in sorted(self.services_created - self.services_removed):
+            self.err("service", f"creates the service {v} but does not delete it (sc.exe delete {v})")
+        for key, name in sorted(self.reg_needed, key=str):
+            if (key, name) not in self.reg_removed and not any(
+                    r == key or (n is None and (key == r or key.startswith(r + "\\"))) for r, n in self.reg_removed):
+                what = f"{key}\\{name}" if name else key
+                self.err("registry", f"sets {what} but does not remove it again (Remove-ItemProperty/Remove-Item)")
+        missing = []
+        for c in self.created:
+            if c.startswith(("hklm:",)):
+                continue
+            if not any(c == r or c.startswith(r + "\\") for r in self.removed):
+                missing.append(c)
+        for c in missing:
+            if not any(c != o and c.startswith(o + "\\") for o in missing) and c not in WIN_WRITE_ROOTS:
+                self.warn("cleanup", f"creates {c} but does not remove it")
+
+
 # ---------------------------------------------------------------- documents
 
 def lint_doc(doc) -> dict:
@@ -1866,10 +4869,13 @@ def lint_doc(doc) -> dict:
     if not isinstance(doc, dict):
         schema("", "the file must be a YAML mapping")
         return {"passed": False, "errors": errors, "warnings": warnings}
-    allowed_top = {"rule", "description", "true_positive", "benign"}
+    allowed_top = {"rule", "description", "platform", "true_positive", "benign"}
     for k in doc:
         if k not in allowed_top:
             schema("", f"unknown top-level key {k!r}")
+    platform = doc.get("platform", "linux")
+    if platform not in ("linux", "windows"):
+        schema("", "platform must be linux or windows")
     if not isinstance(doc.get("rule"), str) or not RULE_NAME.match(doc["rule"]):
         schema("", "rule must be a lowercase name (a-z, 0-9, _), 3 to 80 characters")
     if not isinstance(doc.get("description"), str) or not doc["description"].strip():
@@ -1905,7 +4911,7 @@ def lint_doc(doc) -> dict:
             if len(cmd) > MAX_COMMAND:
                 errors.append({"test": label, "kind": "size",
                                "message": f"command is {len(cmd)} characters; at most {MAX_COMMAND}"})
-            lt = Linter(label, cmd)
+            lt = WinLinter(label, cmd) if platform == "windows" else Linter(label, cmd)
             lt.lint()
             errors += lt.errors
             warnings += lt.warnings

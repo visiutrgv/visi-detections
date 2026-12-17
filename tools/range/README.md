@@ -81,3 +81,132 @@ top of the script.
 The shared benign baseline hosts, how their logs become day chunks and how the
 chunks are published (scrub check, `baseline-linux` release, manifest pull
 request, systemd timers) are in [baseline/README.md](baseline/README.md).
+## The Windows recorder
+
+Rules for Windows are recorded the same way on a disposable Windows Server 2025
+VM (Standard Evaluation, Server Core: the evaluation needs no activation, so the
+VM never needs the internet). Everything in [windows/](windows/) sets it up:
+
+- [autounattend.xml](windows/autounattend.xml): the unattended install. It
+  loads the virtio disk and network drivers from the virtio-win CD and runs
+  `recorder-setup.ps1` at first logon. The committed file holds a placeholder
+  for the Administrator password; the real one is generated on the Proxmox
+  host and only written into the answer CD.
+- [recorder-setup.ps1](windows/recorder-setup.ps1): a static address on the
+  range network, the OpenSSH Server that ships with Windows Server 2025 (key
+  logins only, PowerShell as its shell, TCP 22 open to the lab container only),
+  a local administrator `labrunner` with the range key, an ordinary user
+  `victim`, **Sysmon** with [visi-sysmon.xml](windows/visi-sysmon.xml) (process
+  create and terminate, network connect, file create, file delete detected; a
+  few paths Windows writes to all the time are left out), the test folder
+  `C:\visi-tmp`, and Windows Update off. Defender real-time protection stays on.
+- [visi-rec.ps1](windows/visi-rec.ps1), installed as
+  `C:\ProgramData\visi\visi-rec.ps1`: `sizes` prints the highest
+  EventRecordID in `Microsoft-Windows-Sysmon/Operational`, and
+  `slice sysmon <id>` prints every later event as one XML event per line
+  (`Event.ToXml()`, newlines removed), the same contract as `visi-rec` on Linux.
+
+VISI runs it with [windows/pve-wrecorder.sh](windows/pve-wrecorder.sh): VM 178
+on the range network, reached only from the Detection Lab container. The
+Windows ISO, the virtio-win ISO and Sysmon.zip (checked against a pinned
+SHA-256) must already be on the host; nothing is downloaded.
+
+```sh
+pve-wrecorder.sh build-iso   # the answer CD (create runs it too)
+pve-wrecorder.sh create      # once: install unattended, check, snapshot `clean`
+pve-wrecorder.sh start       # before recording: roll back and boot
+pve-wrecorder.sh stop        # after: power off and roll back
+```
+
+An emulation for Windows says so at the top:
+
+```yaml
+rule: win_<name>
+platform: windows
+```
+
+`record.py` then runs each test's commands as one Windows PowerShell script: it
+sends the script on standard input to `powershell -NoProfile -NonInteractive
+-Command -` (base64 on a single line, so it is never on a command line and
+never in the recorded process events), reads the Sysmon log by EventRecordID
+through `visi-rec.ps1`, and writes `tp-sysmon_windows.log` and
+`benign-sysmon_windows.log`. A test's exit code is 0 when it ends normally and
+non-zero when it stops on an error or calls `exit` with a non-zero code; tests
+that run stand-ins which reject their arguments send their output to `$null`
+rather than fail.
+
+Before writing, the computer name becomes `lab-win-01`, `labrunner` becomes
+`labadmin`, `10.66.0.x` becomes `198.51.100.x`, and the local SIDs become fixed
+stand-ins (`S-1-5-21-1000000000-2000000000-3000000000-1001` for labrunner,
+`-1002` for victim, the same machine part for every other local account).
+
+A Windows dataset.yml lists the files like this:
+
+```yaml
+true_positive:
+- path: tp-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args: [--xml-input]
+  min_matches: 9
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+```
+
+Windows tests stay as harmless as the Linux ones: stand-ins are copies of a
+system binary that exits at once (`whoami.exe`), pools are RFC 5737 addresses
+or `.invalid` names, nothing is downloaded, and every test removes what it
+made. Steps that run as `victim` are not supported yet on Windows (there is no
+`runuser`); tests run as `labrunner`, an administrator.
+
+### The Windows lint
+
+`tools/emulation_lint.py` checks a `platform: windows` emulation as Windows
+PowerShell 5.1 instead of bash (the full policy is the "Windows" section at the
+top of the script). In short:
+
+- Commands are allowlisted: the read-only `Get-*` cmdlets in `WIN_GET_OK`
+  (`Get-WmiObject`/`Get-CimInstance` only for the classes in `WMI_CLASSES`), the
+  pipeline and formatting cmdlets, the file cmdlets, `Start-Process`/`Stop-Process`
+  with checks, and a short list of programs (`whoami`, `hostname`, `tasklist`,
+  `cmd`, `powershell`, ...). Anything else fails, and so does anything computed at
+  run time where it matters (a command name, `& $x`, `& ('i'+'ex')`, a write
+  target, a path that is read, a member name). `foreach` over a literal list or a
+  small `a..b` range is followed.
+- No network (`Invoke-WebRequest`/`iwr`/`curl`, `Invoke-RestMethod`, BITS,
+  `certutil -urlcache`, .NET `Net.*` types, `Test-NetConnection`, `ping`,
+  `Win32_PingStatus`, `nslookup`, `ssh`, remoting, `-ComputerName`, `tasklist -s`,
+  `net ... /domain`, `-PolicyStore` naming a domain GPO, `Get-Counter \\host\...`,
+  and `$PSDefaultParameterValues`, which would add `-ComputerName` to every later
+  command: the name, a wildcard or computed variable name in `Get-/Set-Variable`,
+  `Tee-Object -Variable` or `-OutVariable`, and listing the `Variable:` drive all fail).
+  A few `Get-*` cmdlets (`WIN_GET_STRICT`: `Get-Counter`, `Get-Module`,
+  `Get-WindowsFeature`, `Get-WindowsOptionalFeature`, `Get-Volume`, `Get-CimClass`,
+  `Get-Variable`) take only the parameters listed there. Network paths fail in every spelling (`\\host`, `//host`,
+  `\/host`, `\\?\UNC\`, ...) wherever a path is read, entered, written or run;
+  in text a UNC host may be RFC 5737 or `.invalid` (a PsExec-style argument to a
+  stand-in). Addresses only in RFC 5737 or `.invalid`, `.example`, `.test` (IPv6:
+  `2001:db8::/32`).
+- No code the lint cannot see: `Invoke-Expression`, `-EncodedCommand` in any
+  spelling, `[scriptblock]::Create`, `Add-Type`, jobs, WMI/CIM methods, scheduled
+  tasks, `mshta`, `rundll32`, `regsvr32`, `wscript`/`cscript`,
+  `msbuild`, reflection, COM, members that run, stop or delete (`.Stop()`,
+  `.Kill()`, `.Delete()`, ...), also when named in a string
+  (`ForEach-Object -MemberName`, `.ForEach('Stop')`). Scripts (`.ps1`, `.bat`, `.cmd`) run only when the
+  test wrote them with literal content, which is then checked; nested
+  `powershell -Command` and `cmd /c` bodies are checked too.
+- Leave the recorder alone: Sysmon, sshd, the event logs, Defender, the firewall,
+  the network, the disks, power, `labrunner` and `Administrator`, and
+  `C:\ProgramData\visi` (never mentioned at all), `C:\ProgramData\ssh`,
+  `C:\Windows`.
+- Write only under `C:\visi-tmp`, `$env:TEMP`, `C:\Users\Public`,
+  `C:\Users\victim`, a new folder under `C:\ProgramData`, or
+  `HKCU:\Software\visi-*`; a Run-key style value must be named `visi-*` and be
+  removed again by the same test (`Set-ItemProperty` or `reg add /v`). A `visi-*`
+  service whose binary is a stand-in may be created if the test deletes it again
+  (`sc.exe delete`). Clean up what you create (a warning otherwise).
+- Stand-ins are copies the test makes of `whoami.exe` or `hostname.exe` (or
+  `cmd.exe`, whose `/c` body is checked) under one of those folders. A copy of a
+  real program is still that program: `Copy-Item curl.exe C:\visi-tmp\x.exe` and
+  running it fails. Keep stand-ins in a folder with no DLLs or unpacked files.
+  Their literal arguments may carry the attacker's words (`-EncodedCommand`,
+  `Net.WebClient`); the IP and host rules still apply to them.

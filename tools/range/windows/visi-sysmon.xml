@@ -1,0 +1,62 @@
+<!--
+  VISI Windows recorder Sysmon config. Like the Linux recorder's: log every
+  process create and terminate, network connection, file create and file
+  delete, because recordings are short and rules must see everything a test
+  does. A few paths that Windows itself writes to all the time are left out of
+  the file events. Deletes are logged as FileDeleteDetected (event 26), which
+  does not keep a copy of the deleted file. Every other event type is off.
+-->
+<Sysmon schemaversion="4.90">
+  <HashAlgorithms>SHA256</HashAlgorithms>
+  <CheckRevocation>False</CheckRevocation>
+  <EventFiltering>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessCreate onmatch="exclude"/>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <ProcessTerminate onmatch="exclude"/>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <NetworkConnect onmatch="exclude"/>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileCreate onmatch="exclude">
+        <TargetFilename condition="begin with">C:\Windows\Prefetch\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\ServiceProfiles\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\System32\LogFiles\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\System32\wbem\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Diagnosis\</TargetFilename>
+        <TargetFilename condition="contains">\AppData\Local\Microsoft\Windows\PowerShell\</TargetFilename>
+      </FileCreate>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <FileDeleteDetected onmatch="exclude">
+        <TargetFilename condition="begin with">C:\Windows\Prefetch\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\ServiceProfiles\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\SoftwareDistribution\</TargetFilename>
+        <TargetFilename condition="begin with">C:\Windows\System32\LogFiles\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Windows Defender\</TargetFilename>
+        <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Diagnosis\</TargetFilename>
+      </FileDeleteDetected>
+    </RuleGroup>
+    <RuleGroup name="" groupRelation="or"><FileDelete onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><FileCreateTime onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><DriverLoad onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><ImageLoad onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><CreateRemoteThread onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><RawAccessRead onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><ProcessAccess onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><RegistryEvent onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><FileCreateStreamHash onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><PipeEvent onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><WmiEvent onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><DnsQuery onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><ClipboardChange onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><ProcessTampering onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><FileBlockExecutable onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><FileBlockShredding onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><FileExecutableDetected onmatch="include"/></RuleGroup>
+  </EventFiltering>
+</Sysmon>
