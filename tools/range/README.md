@@ -157,3 +157,56 @@ system binary that exits at once (`whoami.exe`), pools are RFC 5737 addresses
 or `.invalid` names, nothing is downloaded, and every test removes what it
 made. Steps that run as `victim` are not supported yet on Windows (there is no
 `runuser`); tests run as `labrunner`, an administrator.
+
+### The Windows lint
+
+`tools/emulation_lint.py` checks a `platform: windows` emulation as Windows
+PowerShell 5.1 instead of bash (the full policy is the "Windows" section at the
+top of the script). In short:
+
+- Commands are allowlisted: the read-only `Get-*` cmdlets in `WIN_GET_OK`
+  (`Get-WmiObject`/`Get-CimInstance` only for the classes in `WMI_CLASSES`), the
+  pipeline and formatting cmdlets, the file cmdlets, `Start-Process`/`Stop-Process`
+  with checks, and a short list of programs (`whoami`, `hostname`, `tasklist`,
+  `cmd`, `powershell`, ...). Anything else fails, and so does anything computed at
+  run time where it matters (a command name, `& $x`, `& ('i'+'ex')`, a write
+  target, a path that is read, a member name). `foreach` over a literal list or a
+  small `a..b` range is followed.
+- No network (`Invoke-WebRequest`/`iwr`/`curl`, `Invoke-RestMethod`, BITS,
+  `certutil -urlcache`, .NET `Net.*` types, `Test-NetConnection`, `ping`,
+  `Win32_PingStatus`, `nslookup`, `ssh`, remoting, `-ComputerName`, `tasklist -s`,
+  `net ... /domain`, `-PolicyStore` naming a domain GPO, `Get-Counter \\host\...`,
+  and `$PSDefaultParameterValues`, which would add `-ComputerName` to every later
+  command: the name, a wildcard or computed variable name in `Get-/Set-Variable`,
+  `Tee-Object -Variable` or `-OutVariable`, and listing the `Variable:` drive all fail).
+  A few `Get-*` cmdlets (`WIN_GET_STRICT`: `Get-Counter`, `Get-Module`,
+  `Get-WindowsFeature`, `Get-WindowsOptionalFeature`, `Get-Volume`, `Get-CimClass`,
+  `Get-Variable`) take only the parameters listed there. Network paths fail in every spelling (`\\host`, `//host`,
+  `\/host`, `\\?\UNC\`, ...) wherever a path is read, entered, written or run;
+  in text a UNC host may be RFC 5737 or `.invalid` (a PsExec-style argument to a
+  stand-in). Addresses only in RFC 5737 or `.invalid`, `.example`, `.test` (IPv6:
+  `2001:db8::/32`).
+- No code the lint cannot see: `Invoke-Expression`, `-EncodedCommand` in any
+  spelling, `[scriptblock]::Create`, `Add-Type`, jobs, WMI/CIM methods, scheduled
+  tasks, `mshta`, `rundll32`, `regsvr32`, `wscript`/`cscript`,
+  `msbuild`, reflection, COM, members that run, stop or delete (`.Stop()`,
+  `.Kill()`, `.Delete()`, ...), also when named in a string
+  (`ForEach-Object -MemberName`, `.ForEach('Stop')`). Scripts (`.ps1`, `.bat`, `.cmd`) run only when the
+  test wrote them with literal content, which is then checked; nested
+  `powershell -Command` and `cmd /c` bodies are checked too.
+- Leave the recorder alone: Sysmon, sshd, the event logs, Defender, the firewall,
+  the network, the disks, power, `labrunner` and `Administrator`, and
+  `C:\ProgramData\visi` (never mentioned at all), `C:\ProgramData\ssh`,
+  `C:\Windows`.
+- Write only under `C:\visi-tmp`, `$env:TEMP`, `C:\Users\Public`,
+  `C:\Users\victim`, a new folder under `C:\ProgramData`, or
+  `HKCU:\Software\visi-*`; a Run-key style value must be named `visi-*` and be
+  removed again by the same test (`Set-ItemProperty` or `reg add /v`). A `visi-*`
+  service whose binary is a stand-in may be created if the test deletes it again
+  (`sc.exe delete`). Clean up what you create (a warning otherwise).
+- Stand-ins are copies the test makes of `whoami.exe` or `hostname.exe` (or
+  `cmd.exe`, whose `/c` body is checked) under one of those folders. A copy of a
+  real program is still that program: `Copy-Item curl.exe C:\visi-tmp\x.exe` and
+  running it fails. Keep stand-ins in a folder with no DLLs or unpacked files.
+  Their literal arguments may carry the attacker's words (`-EncodedCommand`,
+  `Net.WebClient`); the IP and host rules still apply to them.
