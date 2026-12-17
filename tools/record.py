@@ -3,25 +3,35 @@
 
     python tools/record.py emulation/<rule>.yaml --remote "<command that runs a command on the VM>"
 
-The VM must be provisioned with tools/range/recorder-setup.sh and freshly
-rolled back. For each test in the emulation file, in order, this notes the log
-sizes, sends the test's commands to `sudo -n bash -s` on stdin, waits, and
-keeps only the log lines written meanwhile. It writes, in datasets/<rule>/:
+The VM must be provisioned for the emulation's platform (top-level `platform:`
+in the emulation file, `linux` when absent) and freshly rolled back:
 
-    tp-sysmon_linux.log      benign-sysmon_linux.log     Sysmon for Linux events, one XML event per line
-    tp-auditd.log            benign-auditd.log           auditd records
-    recording.json           when, on what, and which test wrote which lines
+  linux     tools/range/recorder-setup.sh. For each test, in order, this notes
+            the log sizes, sends the test's commands to `sudo -n bash -s` on
+            stdin, waits, and keeps only the log lines written meanwhile.
+  windows   tools/range/windows/recorder-setup.ps1. The same, with the test's
+            commands run by Windows PowerShell (`powershell -Command -`, the
+            script itself sent on stdin) and the Sysmon event log read by
+            EventRecordID through C:\\ProgramData\\visi\\visi-rec.ps1.
 
-Lab names and addresses are scrubbed (see SCRUB). VISI's own setup:
+It writes, in datasets/<rule>/:
+
+    linux:   tp-sysmon_linux.log    benign-sysmon_linux.log     Sysmon for Linux events, one XML event per line
+             tp-auditd.log          benign-auditd.log           auditd records
+    windows: tp-sysmon_windows.log  benign-sysmon_windows.log   Sysmon for Windows events, one XML event per line
+    both:    recording.json         when, on what, and which test wrote which lines
+
+Lab names, users and addresses are scrubbed (see SCRUB and WINDOWS_SCRUB). VISI's own setup:
 
     --remote "ssh pve pct exec 170 -- ssh -i /opt/visi-detect/secrets/driver/range_key \
               -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-              -o LogLevel=ERROR labrunner@10.66.0.179"
+              -o LogLevel=ERROR labrunner@10.66.0.179"       (Linux, VM 179; Windows: VM 178, 10.66.0.178)
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import re
@@ -39,16 +49,33 @@ SCRUB = [
     (re.compile(r"\b10\.66\.0\.(\d{1,3})\b"), r"198.51.100.\1"),
     (re.compile(r"\blabrunner\b"), "labadmin"),
 ]
+WINDOWS_SCRUB = [
+    (re.compile(r"visi-wrecorder", re.I), "lab-win-01"),
+    (re.compile(r"\b10\.66\.0\.(\d{1,3})\b"), r"198.51.100.\1"),
+    (re.compile(r"\blabrunner\b", re.I), "labadmin"),
+]
+# Fixed stand-ins for the recorder's local SIDs: the machine part, and the two accounts tests use.
+WINDOWS_MACHINE_SID = "S-1-5-21-1000000000-2000000000-3000000000"
+WINDOWS_USER_SIDS = {"labrunner": WINDOWS_MACHINE_SID + "-1001", "victim": WINDOWS_MACHINE_SID + "-1002"}
 SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event>)")
+MACHINE_SID = re.compile(r"^S-1-5-21-\d+-\d+-\d+$")
+VISI_REC_PS1 = "C:/ProgramData/visi/visi-rec.ps1"  # forward slashes: the path crosses POSIX shells on the way
+POWERSHELL = "powershell -NoLogo -NoProfile -NonInteractive"
 
 
-def scrub(text: str) -> str:
-    for pat, rep in SCRUB:
+def scrub(text: str, rules=None) -> str:
+    for pat, rep in SCRUB if rules is None else rules:
         text = pat.sub(rep, text)
     return text
 
 
 class Remote:
+    """The Linux recorder (tools/range/recorder-setup.sh): bash, sudo, visi-rec."""
+
+    platform = "linux"
+    vm = "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)"
+    logs = (("sysmon", "sysmon_linux"), ("audit", "auditd"))
+
     def __init__(self, prefix: str):
         self.prefix = shlex.split(prefix)
 
@@ -58,53 +85,165 @@ class Remote:
             raise RuntimeError(f"{command}: {r.stderr.decode(errors='replace')[-500:]}")
         return r.stdout.decode("utf-8", errors="replace")
 
-    def sizes(self) -> tuple[int, int]:
+    def about(self) -> str:
+        return self.run("uname -r; sysmon -h 2>&1 | grep -m1 -i 'version' || dpkg-query -W -f='${Version}' sysmonforlinux")
+
+    def prepare(self) -> None:
+        self.run("sync")
+
+    def sizes(self) -> tuple[int, ...]:
         s, a = self.run("sudo -n /usr/local/sbin/visi-rec sizes").split()
         return int(s), int(a)
 
-    def since(self, offsets: tuple[int, int]) -> tuple[str, str]:
+    def since(self, offsets: tuple[int, ...]) -> tuple[str, ...]:
         return (self.run(f"sudo -n /usr/local/sbin/visi-rec slice sysmon {offsets[0]}"),
                 self.run(f"sudo -n /usr/local/sbin/visi-rec slice audit {offsets[1]}"))
 
+    def execute(self, command: str, timeout: int = 300) -> subprocess.CompletedProcess:
+        return subprocess.run(self.prefix + ["sudo -n bash -s"], input=command.encode(), capture_output=True, timeout=timeout)
 
-def main() -> int:
+    def scrubber(self):
+        return lambda text: scrub(text, SCRUB)
+
+    def events(self, raw: tuple[str, ...]) -> dict[str, list[str]]:
+        sysmon, audit = raw
+        scrub_ = self.scrubber()
+        return {"sysmon": [scrub_(SYSLOG_HEAD.sub("", l)) for l in sysmon.splitlines() if "<Event>" in l],
+                "audit": [scrub_(l) for l in audit.splitlines() if l.strip()]}
+
+
+def ps_stdin(script: str) -> str:
+    """What `powershell -Command -` reads to run `script` as one script.
+
+    Given a script on stdin, -Command - runs it line by line as if typed, and a
+    multi-line block needs a blank line after it. So the script travels base64
+    encoded on one line and runs as a single script block. It is not on any
+    command line, so it is not in the recorded process events either. The exit
+    code is 0 when the script ends normally, non-zero when it stops on an error
+    or calls `exit` with a non-zero code.
+    """
+    b64 = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    return ("$s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + b64 + "')); "
+            "try { & ([ScriptBlock]::Create($s)); exit 0 } catch { [Console]::Error.WriteLine($_); exit 1 }\n")
+
+
+class WindowsRemote(Remote):
+    """The Windows recorder (tools/range/windows/recorder-setup.ps1): OpenSSH with PowerShell, visi-rec.ps1."""
+
+    platform = "windows"
+    vm = "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)"
+    logs = (("sysmon", "sysmon_windows"),)
+
+    def __init__(self, prefix: str):
+        super().__init__(prefix)
+        self.sids: dict[str, str] = {}
+        self.machine_sid = ""
+
+    def rec(self, *args: str) -> str:
+        command = f"{POWERSHELL} -ExecutionPolicy Bypass -File {VISI_REC_PS1} " + " ".join(args)
+        r = subprocess.run(self.prefix + [command], input=b"", capture_output=True, timeout=180)
+        if r.returncode != 0:
+            raise RuntimeError(f"visi-rec.ps1 {' '.join(args)}: {r.stderr.decode(errors='replace')[-500:]}")
+        return r.stdout.decode("utf-8", errors="replace")
+
+    def ps(self, script: str, timeout: int = 180) -> subprocess.CompletedProcess:
+        return subprocess.run(self.prefix + [f"{POWERSHELL} -Command -"], input=ps_stdin(script).encode("utf-8"),
+                              capture_output=True, timeout=timeout)
+
+    def about(self) -> str:
+        r = self.ps("$o = Get-CimInstance Win32_OperatingSystem; "
+                    "$s = (Get-Item $env:SystemRoot\\Sysmon64.exe -ErrorAction SilentlyContinue).VersionInfo.FileVersion; "
+                    "Write-Output \"$($o.Caption) $($o.Version) Sysmon $s\"")
+        return r.stdout.decode("utf-8", errors="replace")
+
+    def learn_sids(self) -> None:
+        """The SIDs to scrub: labrunner's and victim's, and the machine part they share."""
+        r = self.ps("foreach ($u in 'labrunner', 'victim') { $x = Get-LocalUser -Name $u -ErrorAction SilentlyContinue; "
+                    "if ($x) { Write-Output \"$u $($x.SID.Value)\" } }")
+        for line in r.stdout.decode("utf-8", errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] in WINDOWS_USER_SIDS and parts[1].startswith("S-1-5-21-"):
+                self.sids[parts[1]] = WINDOWS_USER_SIDS[parts[0]]
+                machine = parts[1].rsplit("-", 1)[0]
+                if MACHINE_SID.match(machine):
+                    self.machine_sid = machine
+
+    def prepare(self) -> None:
+        pass
+
+    def sizes(self) -> tuple[int, ...]:
+        return (int(self.rec("sizes").split()[0]),)
+
+    def since(self, offsets: tuple[int, ...]) -> tuple[str, ...]:
+        return (self.rec("slice", "sysmon", str(int(offsets[0]))),)
+
+    def execute(self, command: str, timeout: int = 300) -> subprocess.CompletedProcess:
+        return self.ps(command, timeout=timeout)
+
+    def scrubber(self):
+        rules = [(re.compile(re.escape(sid) + r"(?!\d)", re.I), stand_in) for sid, stand_in in self.sids.items()]
+        if self.machine_sid:
+            rules.append((re.compile(re.escape(self.machine_sid) + r"(?=-\d)", re.I), WINDOWS_MACHINE_SID))
+        rules += WINDOWS_SCRUB
+        return lambda text: scrub(text, rules)
+
+    def events(self, raw: tuple[str, ...]) -> dict[str, list[str]]:
+        scrub_ = self.scrubber()
+        return {"sysmon": [scrub_(l.strip()) for l in raw[0].splitlines() if l.lstrip().startswith("<Event")]}
+
+
+REMOTES = {"linux": Remote, "windows": WindowsRemote}
+
+
+def record(emu: dict, vm: Remote, out: Path, settle: float = 3.0, sleep=time.sleep) -> dict:
+    """Run every test of the emulation on the VM; write the log files and recording.json into out."""
+    if isinstance(vm, WindowsRemote):
+        vm.learn_sids()
+    manifest = {"rule": emu["rule"], "platform": vm.platform,
+                "recorded": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "vm": vm.vm, "about": " ".join(vm.scrubber()(vm.about()).split()), "tests": []}
+    for kind, prefix in (("true_positive", "tp"), ("benign", "benign")):
+        collected: dict[str, list[str]] = {key: [] for key, _ in vm.logs}
+        for i, test in enumerate(emu.get(kind) or [], 1):
+            vm.prepare()
+            before = vm.sizes()
+            t0 = time.time()
+            res = vm.execute(test["command"])
+            sleep(settle)
+            got = vm.events(vm.since(before))
+            for key in collected:
+                collected[key] += got[key]
+            entry = {"kind": kind, "n": i, "name": test["name"], "exit": res.returncode,
+                     "seconds": round(time.time() - t0, 1), "sysmon_events": len(got["sysmon"])}
+            counts = f"{len(got['sysmon'])} sysmon events"
+            if "audit" in got:
+                entry["audit_records"] = len(got["audit"])
+                counts += f", {len(got['audit'])} audit records"
+            manifest["tests"].append(entry)
+            print(f"{prefix} {i} {test['name']}: exit {res.returncode}, {counts}")
+            if res.returncode != 0:
+                print("   stderr:", res.stderr.decode(errors="replace").strip()[-400:])
+        for key, fmt in vm.logs:
+            (out / f"{prefix}-{fmt}.log").write_text("\n".join(collected[key]) + "\n", encoding="utf-8", newline="\n")
+    (out / "recording.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("emulation", type=Path)
     ap.add_argument("--remote", required=True)
     ap.add_argument("--settle", type=float, default=3.0, help="seconds to wait for logs after each test")
     ap.add_argument("--out", type=Path, help="default datasets/<rule>")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     emu = yaml.safe_load(a.emulation.read_text(encoding="utf-8"))
-    rule = emu["rule"]
-    out = a.out or ROOT / "datasets" / rule
+    platform = emu.get("platform", "linux")
+    if platform not in REMOTES:
+        print(f"{a.emulation}: platform {platform!r}, want one of {', '.join(REMOTES)}", file=sys.stderr)
+        return 2
+    out = a.out or ROOT / "datasets" / emu["rule"]
     out.mkdir(parents=True, exist_ok=True)
-    vm = Remote(a.remote)
-    about = vm.run("uname -r; sysmon -h 2>&1 | grep -m1 -i 'version' || dpkg-query -W -f='${Version}' sysmonforlinux")
-    manifest = {"rule": rule, "recorded": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                "vm": "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)",
-                "about": " ".join(about.split()), "tests": []}
-
-    for kind, prefix in (("true_positive", "tp"), ("benign", "benign")):
-        sysmon_all, audit_all = [], []
-        for i, test in enumerate(emu.get(kind, []), 1):
-            vm.run("sync")
-            before = vm.sizes()
-            t0 = time.time()
-            res = subprocess.run(vm.prefix + ["sudo -n bash -s"], input=test["command"].encode(), capture_output=True, timeout=300)
-            time.sleep(a.settle)
-            sysmon, audit = vm.since(before)
-            ev = [scrub(SYSLOG_HEAD.sub("", l)) for l in sysmon.splitlines() if "<Event>" in l]
-            au = [scrub(l) for l in audit.splitlines() if l.strip()]
-            sysmon_all += ev
-            audit_all += au
-            manifest["tests"].append({"kind": kind, "n": i, "name": test["name"], "exit": res.returncode,
-                                      "seconds": round(time.time() - t0, 1), "sysmon_events": len(ev), "audit_records": len(au)})
-            print(f"{prefix} {i} {test['name']}: exit {res.returncode}, {len(ev)} sysmon events, {len(au)} audit records")
-            if res.returncode != 0:
-                print("   stderr:", res.stderr.decode(errors="replace").strip()[-400:])
-        (out / f"{prefix}-sysmon_linux.log").write_text("\n".join(sysmon_all) + "\n", encoding="utf-8", newline="\n")
-        (out / f"{prefix}-auditd.log").write_text("\n".join(audit_all) + "\n", encoding="utf-8", newline="\n")
-    (out / "recording.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
+    record(emu, REMOTES[platform](a.remote), out, a.settle)
     print(f"wrote {out}")
     return 0
 

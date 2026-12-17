@@ -1,0 +1,137 @@
+{
+ "rule": "win_xmrig_style_miner_execution",
+ "platform": "windows",
+ "recorded": "2026-12-17T00:11:41Z",
+ "vm": "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)",
+ "about": "Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31.0.0",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "renamed miner with an IP:port pool and wallet user",
+   "exit": 0,
+   "seconds": 15.5,
+   "sysmon_events": 55
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "miner flags on a masquerading svchost.exe",
+   "exit": 0,
+   "seconds": 19.8,
+   "sysmon_events": 66
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "stratum over TLS pool",
+   "exit": 0,
+   "seconds": 15.3,
+   "sysmon_events": 56
+  },
+  {
+   "kind": "true_positive",
+   "n": 4,
+   "name": "xmrig.exe run from a JSON config",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 57
+  },
+  {
+   "kind": "true_positive",
+   "n": 5,
+   "name": "renamed miner in C:\\Users\\Public on an ordinary port",
+   "exit": 0,
+   "seconds": 15.7,
+   "sysmon_events": 57
+  },
+  {
+   "kind": "true_positive",
+   "n": 6,
+   "name": "renamed miner in the user's TEMP folder with --url and --user",
+   "exit": 0,
+   "seconds": 15.3,
+   "sysmon_events": 55
+  },
+  {
+   "kind": "true_positive",
+   "n": 7,
+   "name": "miner in C:\\ProgramData through cmd /c",
+   "exit": 0,
+   "seconds": 15.7,
+   "sysmon_events": 65
+  },
+  {
+   "kind": "true_positive",
+   "n": 8,
+   "name": "hidden Start-Process launch on 7777",
+   "exit": 0,
+   "seconds": 17.0,
+   "sysmon_events": 58
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "download tool with -o, -u and a mining port in the URL",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 55
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "agent in C:\\ProgramData with -o log file and --user",
+   "exit": 0,
+   "seconds": 15.6,
+   "sysmon_events": 58
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "installer helper in TEMP with an https --url and --user",
+   "exit": 0,
+   "seconds": 15.5,
+   "sysmon_events": 56
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "database client with -S host,port, -U and -o",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 57
+  },
+  {
+   "kind": "benign",
+   "n": 5,
+   "name": "remote-shell client with an -o jump host on port 4444",
+   "exit": 0,
+   "seconds": 15.7,
+   "sysmon_events": 64
+  },
+  {
+   "kind": "benign",
+   "n": 6,
+   "name": "binary named xmrig.exe without a config, and a renamed tool with -c config.json",
+   "exit": 0,
+   "seconds": 15.7,
+   "sysmon_events": 63
+  },
+  {
+   "kind": "benign",
+   "n": 7,
+   "name": "admin looks at busy processes",
+   "exit": 0,
+   "seconds": 15.9,
+   "sysmon_events": 55
+  },
+  {
+   "kind": "benign",
+   "n": 8,
+   "name": "CPU-heavy PowerShell loop at low priority",
+   "exit": 0,
+   "seconds": 15.2,
+   "sysmon_events": 50
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+# Test data for sigma/win_xmrig_style_miner_execution.yml, recorded with tools/record.py from emulation/win_xmrig_style_miner_execution.yaml.
+rule: win_xmrig_style_miner_execution
+recorded: '2026-12-17T00:11:41Z'
+recorded_on: Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31 (tools/range/windows/recorder-setup.ps1)
+emulation: emulation/win_xmrig_style_miner_execution.yaml
+true_positive:
+- path: tp-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 9
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+benign:
+- path: benign-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog

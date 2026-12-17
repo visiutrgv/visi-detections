@@ -81,3 +81,79 @@ top of the script.
 The shared benign baseline hosts, how their logs become day chunks and how the
 chunks are published (scrub check, `baseline-linux` release, manifest pull
 request, systemd timers) are in [baseline/README.md](baseline/README.md).
+## The Windows recorder
+
+Rules for Windows are recorded the same way on a disposable Windows Server 2025
+VM (Standard Evaluation, Server Core: the evaluation needs no activation, so the
+VM never needs the internet). Everything in [windows/](windows/) sets it up:
+
+- [autounattend.xml](windows/autounattend.xml): the unattended install. It
+  loads the virtio disk and network drivers from the virtio-win CD and runs
+  `recorder-setup.ps1` at first logon. The committed file holds a placeholder
+  for the Administrator password; the real one is generated on the Proxmox
+  host and only written into the answer CD.
+- [recorder-setup.ps1](windows/recorder-setup.ps1): a static address on the
+  range network, the OpenSSH Server that ships with Windows Server 2025 (key
+  logins only, PowerShell as its shell, TCP 22 open to the lab container only),
+  a local administrator `labrunner` with the range key, an ordinary user
+  `victim`, **Sysmon** with [visi-sysmon.xml](windows/visi-sysmon.xml) (process
+  create and terminate, network connect, file create, file delete detected; a
+  few paths Windows writes to all the time are left out), the test folder
+  `C:\visi-tmp`, and Windows Update off. Defender real-time protection stays on.
+- [visi-rec.ps1](windows/visi-rec.ps1), installed as
+  `C:\ProgramData\visi\visi-rec.ps1`: `sizes` prints the highest
+  EventRecordID in `Microsoft-Windows-Sysmon/Operational`, and
+  `slice sysmon <id>` prints every later event as one XML event per line
+  (`Event.ToXml()`, newlines removed), the same contract as `visi-rec` on Linux.
+
+VISI runs it with [windows/pve-wrecorder.sh](windows/pve-wrecorder.sh): VM 178
+on the range network, reached only from the Detection Lab container. The
+Windows ISO, the virtio-win ISO and Sysmon.zip (checked against a pinned
+SHA-256) must already be on the host; nothing is downloaded.
+
+```sh
+pve-wrecorder.sh build-iso   # the answer CD (create runs it too)
+pve-wrecorder.sh create      # once: install unattended, check, snapshot `clean`
+pve-wrecorder.sh start       # before recording: roll back and boot
+pve-wrecorder.sh stop        # after: power off and roll back
+```
+
+An emulation for Windows says so at the top:
+
+```yaml
+rule: win_<name>
+platform: windows
+```
+
+`record.py` then runs each test's commands as one Windows PowerShell script: it
+sends the script on standard input to `powershell -NoProfile -NonInteractive
+-Command -` (base64 on a single line, so it is never on a command line and
+never in the recorded process events), reads the Sysmon log by EventRecordID
+through `visi-rec.ps1`, and writes `tp-sysmon_windows.log` and
+`benign-sysmon_windows.log`. A test's exit code is 0 when it ends normally and
+non-zero when it stops on an error or calls `exit` with a non-zero code; tests
+that run stand-ins which reject their arguments send their output to `$null`
+rather than fail.
+
+Before writing, the computer name becomes `lab-win-01`, `labrunner` becomes
+`labadmin`, `10.66.0.x` becomes `198.51.100.x`, and the local SIDs become fixed
+stand-ins (`S-1-5-21-1000000000-2000000000-3000000000-1001` for labrunner,
+`-1002` for victim, the same machine part for every other local account).
+
+A Windows dataset.yml lists the files like this:
+
+```yaml
+true_positive:
+- path: tp-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args: [--xml-input]
+  min_matches: 9
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+```
+
+Windows tests stay as harmless as the Linux ones: stand-ins are copies of a
+system binary that exits at once (`whoami.exe`), pools are RFC 5737 addresses
+or `.invalid` names, nothing is downloaded, and every test removes what it
+made. Steps that run as `victim` are not supported yet on Windows (there is no
+`runuser`); tests run as `labrunner`, an administrator.

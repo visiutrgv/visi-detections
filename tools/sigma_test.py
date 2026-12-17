@@ -121,7 +121,7 @@ def count_events(path: Path) -> int:
 def scenario_of(events: Path, ds_dir: Path, kind: str) -> list[dict] | None:
     """Which recorded test (scenario) wrote each event of a recorded file.
 
-    tools/record.py writes datasets/<rule>/tp-sysmon_linux.log (and benign-...) as
+    tools/record.py writes datasets/<rule>/tp-sysmon_linux.log or tp-sysmon_windows.log (and benign-...) as
     each test's new events in order, and recording.json the number per test. So
     test n owns the lines after the earlier tests' ones. Returns
     [{"n", "name", "ids": {EventRecordID, ...}}], or None when the file isn't a
@@ -129,12 +129,12 @@ def scenario_of(events: Path, ds_dir: Path, kind: str) -> list[dict] | None:
     """
     prefix = "tp" if kind == "true positive" else "benign"
     rec_file = ds_dir / "recording.json"
-    if events.name != f"{prefix}-sysmon_linux.log" or not rec_file.exists():
+    if events.name not in (f"{prefix}-sysmon_linux.log", f"{prefix}-sysmon_windows.log") or not rec_file.exists():
         return None
     try:
         rec = json.loads(rec_file.read_text(encoding="utf-8"))
         tests = [t for t in rec.get("tests") or [] if t.get("kind") == ("true_positive" if prefix == "tp" else "benign")]
-        lines = [l for l in events.read_text(encoding="utf-8").splitlines() if "<Event>" in l]
+        lines = [l for l in events.read_text(encoding="utf-8").splitlines() if l.lstrip().startswith("<Event")]
     except (OSError, ValueError):
         return None
     if not tests or sum(int(t.get("sysmon_events") or 0) for t in tests) != len(lines):
