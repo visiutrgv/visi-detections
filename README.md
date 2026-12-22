@@ -157,6 +157,15 @@ x_visi_approved_by: jdoe               # the approver's TIP username
 These keys are ignored by Sigma tools and by `tools/s1_convert.py`, so the
 SentinelOne output does not change when the approver is filled in.
 
+## Offered upstream
+
+Every change to main also builds the pull requests that would offer our rules to
+SigmaHQ, Splunk and SentinelOne ([tools/upstream_build.py](tools/upstream_build.py)):
+the files in each project's layout, the description, and the reasons a rule is not
+ready for that project, such as an upstream rule that already covers it. The result is
+on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
+approves each submission in TIP, and only then is the pull request opened.
+
 ## Weekly pack
 
 Every Monday at 16:00 UTC, [.github/workflows/pack.yml](.github/workflows/pack.yml)

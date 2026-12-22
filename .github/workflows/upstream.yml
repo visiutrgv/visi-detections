@@ -1,0 +1,71 @@
+name: upstream submissions
+# Builds the pull requests that would offer our rules to SigmaHQ, Splunk and SentinelOne
+# (tools/upstream_build.py) and puts them on the branch upstream-ready. This opens nothing:
+# VISI TIP reads that branch, and an officer approves each submission there before it is sent.
+# Weekly as well as on changes, because the overlap check depends on what upstream has by then.
+on:
+  push:
+    branches: [main]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, .github/workflows/upstream.yml]
+  pull_request:
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, .github/workflows/upstream.yml]
+  schedule:
+    - cron: "0 13 * * 2"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: upstream-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the submissions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q "pyyaml>=6" sigma-cli "pySigma-validators-sigmahq==0.21.*"
+      - name: SigmaHQ's validator settings
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/SigmaHQ/sigma.git /tmp/sigma
+          git -C /tmp/sigma sparse-checkout set tests
+      - name: Build
+        run: |
+          python tools/upstream_build.py --out /tmp/upstream-ready --commit "$GITHUB_SHA" \
+            --dupes --cache /tmp/upstream --sigma-check /tmp/sigma | tee /tmp/list.txt
+          { echo '```'; cat /tmp/list.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-ready
+          path: /tmp/upstream-ready
+
+  publish:
+    name: Put them on upstream-ready
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: upstream-ready
+          path: ready
+      - name: Push
+        working-directory: ready
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo '* -text' > .gitattributes
+          git init -q -b upstream-ready
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Submissions built from ${GITHUB_SHA::7}"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" \
+            push -q --force "https://github.com/$GITHUB_REPOSITORY.git" upstream-ready

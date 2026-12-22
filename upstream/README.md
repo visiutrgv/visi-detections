@@ -1,6 +1,8 @@
 # Upstream contribution drafts
 
-Drafts of pull requests to other projects, one folder per target and rule. **None of them has been opened.** `../upstream.yml` tracks where each one stands, and `dupes/` holds the duplicate check for each rule.
+Drafts of pull requests to other projects, one folder per target and rule. `../upstream.yml` tracks where each one stands, and `dupes/` holds the duplicate check for each rule.
+
+**New submissions are not written here by hand.** `tools/upstream_build.py` builds one for every rule and target on each change to main ([upstream.yml](../.github/workflows/upstream.yml)) and puts them on the branch `upstream-ready`. VISI TIP lists them, and an officer approves each one there before TIP opens the pull request. The folders below are the first drafts, kept for the parts a tool cannot write: the SigmaHQ change to an existing rule, opened as [SigmaHQ/sigma#6834](https://github.com/SigmaHQ/sigma/pull/6834), and the two more specific miner rules that go with it.
 
 | Folder | Target | What it is |
 |---|---|---|

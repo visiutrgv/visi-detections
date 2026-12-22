@@ -5,8 +5,8 @@
 #   note:   what the submission is and where it stands, in a sentence
 - rule: linux_xmrig_style_miner_execution
   target: SigmaHQ/sigma
-  url: null
-  note: extends proc_creation_lnx_crypto_mining; prepared, not opened
+  url: https://github.com/SigmaHQ/sigma/pull/6834
+  note: extends proc_creation_lnx_crypto_mining with a regression test; opened 2026-12-22
 - rule: linux_xmrig_style_miner_execution
   target: splunk/security_content
   url: null
