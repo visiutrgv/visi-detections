@@ -20,12 +20,18 @@ manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
             mode add           a new file; TIP stops if upstream already has it
                  lfs           the same, stored with Git LFS
                  add_if_missing  skipped when upstream has it
+                 update         replaces a file; TIP stops if upstream's is no longer
+                                the one with git blob id `base`; `diff` shows the change
                  changelog     inserted under "## [Unreleased]" of path
   sha256    of everything above: an approval in TIP is for this hash only
   blocked   reasons it cannot be offered yet, in plain words (empty: ready)
   needs     keys of the conditions TIP checks or asks the approver about:
             splunk_test, attack_data_merged, splunk_agreement, s1_tenant, agpl
   url       the pull request when upstream.yml already has one
+A rule that overlaps one of SigmaHQ's is offered as an update to that rule when
+someone wrote one: upstream/updates/<rule>/ with update.yml (title, updates),
+original.yml (their file as it was), body.md and files/ (the changed files at
+their paths upstream).
 A rule a target does not want (for example one that SigmaHQ already covers) is
 listed as blocked with the reason, so nothing is left out without saying so.
 """
@@ -34,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import difflib
 import hashlib
 import json
 import re
@@ -108,6 +115,11 @@ def read_yaml(path: Path):
     return yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
 
 
+def git_blob(data: bytes) -> str:
+    """The id git gives a file with this content."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
 def plain(text: str) -> str:
     """One paragraph; an @name would notify a stranger on GitHub, so it is broken up."""
     return re.sub(r"@(?=\w)", "@\u200b", " ".join(str(text or "").split()))
@@ -169,6 +181,7 @@ class Submission:
         self.id = f"{target}/{rule.name}"
         self.target, self.rule, self.title = target, rule, title
         self.body, self.files, self.blocked, self.needs = "", [], [], []
+        self.original: tuple[str, bytes] | None = None  # (path upstream, the file an update changes)
 
     def add(self, path: str, data: str | bytes, mode: str = "add"):
         self.files.append((path, mode, data.encode("utf-8") if isinstance(data, str) else data))
@@ -181,6 +194,11 @@ class Submission:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             files.append({"path": path, "mode": mode, "src": src, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+            if mode == "update":
+                before = self.original[1]
+                files[-1]["base"] = git_blob(before)
+                files[-1]["diff"] = "".join(difflib.unified_diff(
+                    before.decode("utf-8").splitlines(True), data.decode("utf-8").splitlines(True), "a/" + path, "b/" + path))
         core = {
             "id": self.id, "rule": self.rule.name, "target": self.target, "repo": TARGETS[self.target],
             "branch": f"visi/{self.rule.name.replace('_', '-')}", "title": self.title, "body": self.body, "files": files,
@@ -355,7 +373,30 @@ def ai_siem(r: Rule) -> Submission:
     return s
 
 
+def sigmahq_update(r: Rule, folder: Path) -> Submission:
+    """A change to a rule SigmaHQ already has, written by hand in upstream/updates/<rule>/."""
+    about = read_yaml(folder / "update.yml")
+    s = Submission("sigma", r, plain(about["title"]))
+    path = about["updates"]
+    s.original = (path, (folder / "original.yml").read_bytes())
+    found = {p.relative_to(folder / "files").as_posix(): p.read_bytes() for p in sorted((folder / "files").rglob("*")) if p.is_file()}
+    changed = found.pop(path)
+    if changed == s.original[1]:
+        s.blocked.append("the update changes nothing")
+    s.add(path, changed, "update")
+    for p, data in found.items():
+        s.add(p, data)
+        hit = PRIVATE.search(data.decode("utf-8", "replace"))
+        if hit:
+            s.blocked.append(f"{p} still has a lab detail that must be scrubbed ({hit.group(0)})")
+    s.body = (folder / "body.md").read_text(encoding="utf-8").rstrip("\n") + f"\n\n{r.credit()}"
+    return s
+
+
 def sigmahq(r: Rule) -> Submission:
+    folder = r.root / "upstream" / "updates" / r.name
+    if folder.is_dir():
+        return sigmahq_update(r, folder)
     s = Submission("sigma", r, f"New rule: {r.title}")
     category = (r.sigma.get("logsource") or {}).get("category")
     if category != "process_creation":
@@ -439,6 +480,15 @@ def overlap_blocks(rules: list[Rule], cache: Path, update: bool = True) -> dict[
     return out
 
 
+def upstream_blob(cache: Path, path: str) -> str | None:
+    """The git blob id of a file in the SigmaHQ clone overlap_blocks() just refreshed."""
+    import upstream_dupes as ud
+
+    clone, _ = ud.ensure_clone("sigma", cache, False)
+    p = subprocess.run(["git", "rev-parse", f"HEAD:{path}"], cwd=clone, capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
 def sigma_check(out: Path, entry: dict, clone: Path) -> str | None:
     """SigmaHQ's own validators on the rule file; the first problem, or None."""
     p = subprocess.run(
@@ -463,7 +513,11 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
         for target, make in BUILDERS.items():
             s = make(r)
             s.blocked[:0] = common_blocks(r)
-            if s.id in overlaps:
+            if s.original:
+                # The overlap is the point of an update; what matters is that their file is still the one it changes.
+                if dupes and upstream_blob(dupes, s.original[0]) != git_blob(s.original[1]):
+                    s.blocked.append(f"SigmaHQ changed {s.original[0]} since this update was written; it has to be redone")
+            elif s.id in overlaps:
                 s.blocked.append(overlaps[s.id])
             entry = s.write(out)
             entry["url"] = urls.get((r.name, TARGETS[target]))

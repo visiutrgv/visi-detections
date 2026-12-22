@@ -1,0 +1,4 @@
+# Our rule overlaps this one of SigmaHQ's, so what we offer is an update to it.
+title: Update Potential Crypto Mining Activity
+# The file it changes. original.yml is that file as it was; if SigmaHQ changes it, this has to be redone.
+updates: rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml
