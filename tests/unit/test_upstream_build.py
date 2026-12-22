@@ -1,0 +1,140 @@
+"""tools/upstream_build.py: the submissions built from the rules on main."""
+
+import hashlib
+import json
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import upstream_build as ub  # noqa: E402
+
+XMRIG = "linux_xmrig_style_miner_execution"
+
+
+class Real(unittest.TestCase):
+    """The rules in this repository."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.out = Path(cls.tmp.name) / "out"
+        cls.m = ub.build(ROOT, cls.out, commit="abc")
+        cls.by = {x["id"]: x for x in cls.m["submissions"]}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def text(self, sid, path):
+        f = next(f for f in self.by[sid]["files"] if f["path"] == path)
+        return (self.out / f["src"]).read_text(encoding="utf-8")
+
+    def test_every_rule_has_every_target(self):
+        rules = {p.stem for p in (ROOT / "sigma").glob("*.yml")}
+        self.assertEqual(set(self.by), {f"{t}/{r}" for t in ub.TARGETS for r in rules})
+
+    def test_files_match_their_hashes_and_the_build_repeats(self):
+        for x in self.m["submissions"]:
+            for f in x["files"]:
+                data = (self.out / f["src"]).read_bytes()
+                self.assertEqual((hashlib.sha256(data).hexdigest(), len(data)), (f["sha256"], f["bytes"]))
+                self.assertFalse(f["path"].startswith("/") or ".." in f["path"])
+        again = ub.build(ROOT, Path(self.tmp.name) / "again", commit="other commit")
+        self.assertEqual([x["sha256"] for x in again["submissions"]], [x["sha256"] for x in self.m["submissions"]])
+
+    def test_no_private_names_and_no_mentions(self):
+        for x in self.m["submissions"]:
+            self.assertNotRegex(x["title"] + x["body"], r"@\w", x["id"])
+            for f in x["files"]:
+                if f["mode"] == "lfs":
+                    self.assertIsNone(ub.PRIVATE.search((self.out / f["src"]).read_text(encoding="utf-8")), f["src"])
+
+    def test_sigma_rule_loses_only_our_keys(self):
+        for name in {x["rule"] for x in self.m["submissions"]}:
+            ours = yaml.safe_load((ROOT / "sigma" / f"{name}.yml").read_text(encoding="utf-8"))
+            f = self.by[f"sigma/{name}"]["files"][0]
+            theirs = yaml.safe_load((self.out / f["src"]).read_text(encoding="utf-8"))
+            self.assertEqual(theirs, {k: v for k, v in ours.items() if not k.startswith("x_")})
+
+    def test_splunk_detection_reads_the_attack_data_dataset(self):
+        doc = yaml.safe_load(self.text(f"security_content/{XMRIG}", f"detections/endpoint/{XMRIG}.yml"))
+        self.assertEqual(doc["status"], "production")
+        url = doc["tests"][0]["attack_data"][0]["data"]
+        paths = [f["path"] for f in self.by[f"attack_data/{XMRIG}"]["files"] if f["mode"] == "lfs"]
+        self.assertIn(url.removeprefix(ub.MEDIA), paths)
+        self.assertEqual(self.by[f"security_content/{XMRIG}"]["needs"], ["splunk_agreement", "attack_data_merged", "splunk_test"])
+
+    def test_sentinelone_says_it_is_untested_and_drops_our_licence(self):
+        x = self.by[f"ai-siem/{XMRIG}"]
+        self.assertIn("has not been run on a SentinelOne tenant", x["body"])
+        folder = f"detections/community/{XMRIG}-latest"
+        self.assertNotIn("Apache", self.text(x["id"], f"{folder}/{XMRIG}.conf"))
+        self.assertEqual(yaml.safe_load(self.text(x["id"], f"{folder}/metadata.yaml"))["metadata_details"]["author"], "Damian Villarreal (VISI)")
+
+    def test_a_rule_without_a_splunk_version_is_blocked(self):
+        for x in self.m["submissions"]:
+            if x["target"] == "security_content" and not any((ROOT / "content" / "detections").rglob(f"{x['rule']}.yml")):
+                self.assertTrue(any("no Splunk version" in b for b in x["blocked"]))
+
+
+class Changed(unittest.TestCase):
+    """A copy of one rule, changed to hit the refusals."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        for d in (f"datasets/{XMRIG}", f"sentinelone/{XMRIG}-latest"):
+            shutil.copytree(ROOT / d, self.root / d)
+        for f in (f"sigma/{XMRIG}.yml", f"emulation/{XMRIG}.yaml", f"content/detections/endpoint/{XMRIG}.yml"):
+            (self.root / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / f, self.root / f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def build(self):
+        out = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o"
+        return {x["target"]: x for x in ub.build(self.root, out)["submissions"]}
+
+    def edit(self, path, old, new):
+        p = self.root / path
+        s = p.read_text(encoding="utf-8")
+        self.assertIn(old, s)
+        p.write_text(s.replace(old, new), encoding="utf-8", newline="\n")
+
+    def test_an_unscrubbed_recording_is_blocked(self):
+        p = self.root / "datasets" / XMRIG / "tp-sysmon_linux.log"
+        p.write_bytes(p.read_bytes() + b"<Computer>visi-detect-recorder</Computer>\n")
+        self.assertTrue(any("must be scrubbed" in b for b in self.build()["attack_data"]["blocked"]))
+
+    def test_a_placeholder_author_blocks_every_target(self):
+        self.edit(f"sigma/{XMRIG}.yml", "author: Damian Villarreal (VISI)", "author: VISI drafter")
+        for x in self.build().values():
+            self.assertIn("the rule has no named author", x["blocked"])
+
+    def test_a_changed_rule_changes_the_hash(self):
+        before = self.build()
+        self.edit(f"sigma/{XMRIG}.yml", "level: high", "level: medium")
+        self.assertNotEqual(before["sigma"]["sha256"], self.build()["sigma"]["sha256"])
+
+    def test_ai_drafted_rules_say_so_and_mentions_are_broken(self):
+        p = self.root / "sigma" / f"{XMRIG}.yml"
+        p.write_text(re.sub(r"(?m)^description: \|\n", "description: |\n    Thanks @octocat.\n", p.read_text(encoding="utf-8")) + "x_visi_ai_drafted: true\n", encoding="utf-8", newline="\n")
+        b = self.build()
+        self.assertIn("first drafted with Claude", b["sigma"]["body"])
+        self.assertNotIn("@octocat", b["sigma"]["body"])
+
+    def test_an_opened_pull_request_is_listed_with_its_address(self):
+        (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")
+        self.assertEqual(self.build()["attack_data"]["url"], "https://github.com/splunk/attack_data/pull/1")
+
+
+if __name__ == "__main__":
+    unittest.main()

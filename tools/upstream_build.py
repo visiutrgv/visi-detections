@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Build a ready-to-open upstream pull request for every rule and target.
+
+For each rule in sigma/ this writes the files, title and description of the
+pull requests that offer it to SigmaHQ/sigma, splunk/attack_data,
+splunk/security_content and Sentinel-One/ai-siem, plus one manifest.json that
+lists them. Nothing is sent anywhere: .github/workflows/upstream.yml pushes the
+result to the branch upstream-ready, VISI TIP shows each submission, and only
+after an officer approves one does TIP open that pull request.
+
+    python tools/upstream_build.py --out /tmp/upstream-ready
+    python tools/upstream_build.py --out /tmp/x --dupes --cache /tmp/upstream   # with the overlap check
+    python tools/upstream_build.py --out /tmp/x --sigma-check /tmp/sigma        # with SigmaHQ's own validators
+
+manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
+  id        "<target key>/<rule>", stable
+  repo      the upstream repository
+  title, body, branch
+  files     [{path, mode, src, sha256, bytes}], src relative to the manifest
+            mode add           a new file; TIP stops if upstream already has it
+                 lfs           the same, stored with Git LFS
+                 add_if_missing  skipped when upstream has it
+                 changelog     inserted under "## [Unreleased]" of path
+  sha256    of everything above: an approval in TIP is for this hash only
+  blocked   reasons it cannot be offered yet, in plain words (empty: ready)
+  needs     keys of the conditions TIP checks or asks the approver about:
+            splunk_test, attack_data_merged, splunk_agreement, s1_tenant, agpl
+  url       the pull request when upstream.yml already has one
+A rule a target does not want (for example one that SigmaHQ already covers) is
+listed as blocked with the reason, so nothing is left out without saying so.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import uuid
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO_URL = "https://github.com/visiutrgv/visi-detections"
+NAMESPACE = uuid.UUID("6f1f0c0e-6a3c-5d0e-9a51-0d6b1a5f7c11")
+TARGETS = {
+    "sigma": "SigmaHQ/sigma",
+    "attack_data": "splunk/attack_data",
+    "security_content": "splunk/security_content",
+    "ai-siem": "Sentinel-One/ai-siem",
+}
+MEDIA = "https://media.githubusercontent.com/media/splunk/attack_data/master/"
+RULE_NAME = re.compile(r"^(linux|win)_[a-z0-9_]{3,72}$")
+PLACEHOLDER_AUTHOR = re.compile(r"drafter|unknown|^$", re.I)
+# A recording must never carry these out of the lab.
+PRIVATE = re.compile(r"\b10\.66\.\d|visi-detect|labrunner|visiutrgv|vaqueroisi", re.I)
+
+ENVIRONMENTS = {
+    "linux": ("visi_range", """# VISI range (Debian 13, Sysmon for Linux, auditd)
+
+Datasets recorded by VISI, a Texas nonprofit, on a disposable lab VM.
+
+## Machines
+
+- `lab-linux-01`: Debian 13 (trixie) VM with Sysmon for Linux and auditd. The VM has no internet access.
+
+## Users
+
+- `labadmin`: the administrator account the recorder logs in with; emulation steps run as root through sudo.
+- `victim`: an ordinary user for the steps that run in user context.
+
+## How the data is made
+
+Each emulation is a list of shell commands run a few seconds apart. Malware is never run: programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and wallet strings are placeholders. Each dataset is the full output for the emulation window, with addresses in documentation ranges.
+"""),
+    "windows": ("visi_range_windows", """# VISI range (Windows Server 2025, Sysmon)
+
+Datasets recorded by VISI, a Texas nonprofit, on a disposable lab VM.
+
+## Machines
+
+- A Windows Server 2025 (Server Core, evaluation) VM with Sysmon. The VM has no internet access and is rolled back to a clean snapshot after every recording.
+
+## How the data is made
+
+Each emulation is a list of PowerShell commands run a few seconds apart by a local administrator. Malware is never run: programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and wallet strings are placeholders. Each dataset is the full output for the emulation window, with addresses in documentation ranges.
+"""),
+}
+
+
+class Dumper(yaml.SafeDumper):
+    def increase_indent(self, flow=False, indentless=False):
+        return super().increase_indent(flow, False)
+
+
+Dumper.add_representer(str, lambda d, s: d.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None))
+
+
+def dump(data) -> str:
+    return yaml.dump(data, Dumper=Dumper, sort_keys=False, allow_unicode=True, width=10_000, indent=4)
+
+
+def read_yaml(path: Path):
+    return yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
+
+
+def plain(text: str) -> str:
+    """One paragraph; an @name would notify a stranger on GitHub, so it is broken up."""
+    return re.sub(r"@(?=\w)", "@\u200b", " ".join(str(text or "").split()))
+
+
+def techniques(sigma: dict) -> list[str]:
+    return [str(t)[7:].upper() for t in sigma.get("tags") or [] if re.match(r"attack\.t\d{4}(\.\d{3})?$", str(t))]
+
+
+class Rule:
+    def __init__(self, root: Path, name: str):
+        self.root, self.name = root, name
+        self.sigma_text = (root / "sigma" / f"{name}.yml").read_text(encoding="utf-8")
+        self.sigma = yaml.safe_load(self.sigma_text)
+        self.platform = "windows" if (self.sigma.get("logsource") or {}).get("product") == "windows" else "linux"
+        self.dataset = read_yaml(root / "datasets" / name / "dataset.yml") or {}
+        self.emulation = read_yaml(root / "emulation" / f"{name}.yaml") or {}
+        self.title = plain(self.sigma.get("title") or name)
+        self.attack = techniques(self.sigma)
+        self.author = str(self.sigma.get("author") or "")
+        self.date = str(self.sigma.get("modified") or self.sigma.get("date") or "")
+        self.ai = bool(self.sigma.get("x_visi_ai_drafted"))
+        self.content = next(iter(sorted((root / "content" / "detections").rglob(f"{name}.yml"))), None)
+        self.s1 = root / "sentinelone" / f"{name}-latest"
+
+    @property
+    def splunk_author(self) -> str:
+        """Splunk writes "Name, Organization"; our Sigma author is "Name (VISI)"."""
+        return re.sub(r"\s*\(VISI\)$", ", VISI", self.author)
+
+    def tests(self, kind: str) -> list[str]:
+        return [plain(t.get("name")) for t in self.emulation.get(kind) or [] if t.get("name")]
+
+    def matches(self) -> int:
+        return sum(int(d.get("min_matches") or 1) for d in self.dataset.get("true_positive") or [])
+
+    def tested(self) -> str:
+        out = [
+            f"The rule is maintained in {REPO_URL}. On every change its CI replays recorded logs from an isolated lab VM with no internet access: "
+            f"the attack recording must give at least {self.matches()} matches and the benign recording none.",
+            "",
+            "Attack scenarios recorded:",
+            *[f"- {t}" for t in self.tests("true_positive")],
+            "",
+            "Benign look-alikes recorded:",
+            *[f"- {t}" for t in self.tests("benign")],
+            "",
+            "No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.",
+        ]
+        return "\n".join(out)
+
+    def credit(self) -> str:
+        ai = " The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person." if self.ai else ""
+        return f"Prepared by VISI's detection tooling and reviewed by a VISI officer before it was opened.{ai}"
+
+
+class Submission:
+    def __init__(self, target: str, rule: Rule, title: str):
+        self.id = f"{target}/{rule.name}"
+        self.target, self.rule, self.title = target, rule, title
+        self.body, self.files, self.blocked, self.needs = "", [], [], []
+
+    def add(self, path: str, data: str | bytes, mode: str = "add"):
+        self.files.append((path, mode, data.encode("utf-8") if isinstance(data, str) else data))
+
+    def write(self, out: Path) -> dict:
+        files = []
+        for n, (path, mode, data) in enumerate(self.files):
+            src = f"{self.id}/{n:02d}/{Path(path).name}"
+            dest = out / src
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+            files.append({"path": path, "mode": mode, "src": src, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+        core = {
+            "id": self.id, "rule": self.rule.name, "target": self.target, "repo": TARGETS[self.target],
+            "branch": f"visi/{self.rule.name.replace('_', '-')}", "title": self.title, "body": self.body, "files": files,
+        }
+        digest = hashlib.sha256(json.dumps(core, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        return {**core, "sha256": digest, "blocked": self.blocked, "needs": self.needs, "url": None}
+
+
+# ---------------------------------------------------------------- the targets
+
+def attack_data_dir(r: Rule) -> str:
+    return f"datasets/attack_techniques/{r.attack[0] if r.attack else 'T0000'}/{r.name}"
+
+
+def attack_data(r: Rule) -> Submission:
+    s = Submission("attack_data", r, f"Add dataset: {r.title}")
+    s.needs = ["splunk_agreement"]
+    if not r.attack:
+        s.blocked.append("the rule has no ATT&CK technique, and attack_data files datasets by technique")
+    folder = attack_data_dir(r)
+    env, env_text = ENVIRONMENTS[r.platform]
+    sets, base = [], r.root / "datasets" / r.name
+    logs = [(d["path"], d.get("sourcetype"), d.get("source")) for d in r.dataset.get("true_positive") or []]
+    if "tp-auditd.log" in (r.dataset.get("also_recorded") or []):
+        logs.append(("tp-auditd.log", "auditd", "auditd"))
+    for name, sourcetype, source in logs:
+        path = base / name
+        if not path.is_file():
+            s.blocked.append(f"the recording {name} is missing")
+            continue
+        data = path.read_bytes()
+        if data.startswith(b"version https://git-lfs"):
+            s.blocked.append(f"{name} is a Git LFS pointer here, not the recording")
+        hit = PRIVATE.search(data.decode("utf-8", "replace"))
+        if hit:
+            s.blocked.append(f"{name} still has a lab detail that must be scrubbed ({hit.group(0)})")
+        stem = name.removeprefix("tp-").removesuffix(".log")
+        stem = "linux_auditd" if stem == "auditd" else stem
+        sets.append({"name": stem, "path": f"/{folder}/{stem}.log", "sourcetype": sourcetype, "source": source})
+        s.add(f"{folder}/{stem}.log", data, "lfs")
+    if not sets:
+        s.blocked.append("there is no attack recording to offer")
+    meta = {
+        "author": r.splunk_author,
+        "id": str(uuid.uuid5(NAMESPACE, f"attack_data/{r.name}")),
+        "date": str(r.dataset.get("recorded") or r.date)[:10],
+        "description": f"{r.title}: {'; '.join(r.tests('true_positive'))}. Recorded on {plain(r.dataset.get('recorded_on')).split(' (tools/')[0]}, with harmless stand-ins and no internet access.",
+        "environment": env,
+        "directory": r.name,
+        "mitre_technique": r.attack,
+        "datasets": sets,
+    }
+    s.add(f"{folder}/{r.name}.yml", dump(meta))
+    s.add(f"environments/{env}.md", env_text, "add_if_missing")
+    s.body = "\n".join([
+        f"Adds `{folder}/`, the test data for a detection we will offer to security_content: **{r.title}** ({', '.join(r.attack)}).",
+        "",
+        *[f"- `{x['name']}.log`: sourcetype `{x['sourcetype']}`, source `{x['source']}`" for x in sets],
+        "",
+        "Attack scenarios recorded:",
+        *[f"- {t}" for t in r.tests("true_positive")],
+        "",
+        "No malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. "
+        "The logs cover the whole recording window, so the VM's own background events are in them too.",
+        "",
+        f"`environments/{env}.md` describes the VM. The `.log` files are stored with Git LFS.",
+        "",
+        r.credit(),
+    ])
+    return s
+
+
+def security_content(r: Rule) -> Submission:
+    s = Submission("security_content", r, f"New detection: {r.title}")
+    s.needs = ["splunk_agreement", "attack_data_merged", "splunk_test"]
+    if not r.content:
+        s.blocked.append("there is no Splunk version of this rule yet (content/detections/)")
+        s.body = "No Splunk version of this rule yet."
+        return s
+    text = r.content.read_text(encoding="utf-8")
+    doc = yaml.safe_load(text)
+    label = "Sysmon Linux" if r.platform == "linux" else "Sysmon"
+
+    def data_url(m: re.Match) -> str:
+        stem = Path(m.group(2)).name.removeprefix("tp-")
+        return f"{m.group(1)}{MEDIA}{attack_data_dir(r)}/{stem}"
+
+    text, n_status = re.subn(r"(?m)^status: experimental$", "status: production", text)
+    text = re.sub(r"(?m)^(\s*- name: True Positive Test)$", rf"\1 - {label}", text)
+    text, n_data = re.subn(r"(?m)^(\s*- data: )(\.\./datasets/\S+)$", data_url, text)
+    if not n_data or (not n_status and doc.get("status") != "production"):
+        s.blocked.append("the Splunk file is not in the form the builder expects (status, or the test's data path)")
+    path = r.content.relative_to(r.root / "content").as_posix()
+    s.add(path, text)
+    s.body = "\n".join([
+        "### Details",
+        "",
+        f"New detection: **{plain(doc.get('name'))}** (`{path}`), {doc.get('type')}, {', '.join(doc.get('mitre_attack_id') or [])}, {plain(', '.join(doc.get('data_source') or []))}.",
+        "",
+        plain(doc.get("description")),
+        "",
+        f"Test data: `{attack_data_dir(r)}/` in splunk/attack_data.",
+        "",
+        r.tested(),
+        "",
+        "Our CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not.",
+        "",
+        "### Checklist",
+        "",
+        "- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature",
+        "- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️",
+        "- [x] Validated SPL logic.",
+        "- [x] Validated tags, description, and how to implement.",
+        "- [x] Verified references match analytic.",
+        "- [x] Confirm updates to lookups are handled properly.",
+        "",
+        r.credit(),
+    ])
+    return s
+
+
+def ai_siem(r: Rule) -> Submission:
+    s = Submission("ai-siem", r, f"Add community detection: {r.title}")
+    s.needs = ["agpl", "s1_tenant"]
+    conf, meta = r.s1 / f"{r.name}.conf", r.s1 / "metadata.yaml"
+    if not conf.is_file() or not meta.is_file():
+        s.blocked.append("there is no SentinelOne version of this rule yet (sentinelone/)")
+        s.body = "No SentinelOne version of this rule yet."
+        return s
+    folder = f"detections/community/{r.name}-latest"
+    # ai-siem is AGPL-3.0 and takes contributions under it, so our licence line does not go along.
+    s.add(f"{folder}/{r.name}.conf", conf.read_text(encoding="utf-8").replace("Apache-2.0.", f"Source and tests: {REPO_URL}"))
+    text = meta.read_text(encoding="utf-8")
+    details = (yaml.safe_load(text) or {}).get("metadata_details") or {}
+    if "author" not in details:
+        text = text.rstrip("\n") + f"\n  author: {json.dumps(r.author, ensure_ascii=False)}\n"
+    if (yaml.safe_load(text).get("metadata_details") or {}).get("author") != (details.get("author") or r.author):
+        s.blocked.append("metadata.yaml is not in the form the builder expects")
+    s.add(f"{folder}/metadata.yaml", text)
+    s.add("CHANGELOG.md", f"### Added - community detection: {r.title}\n\n- `{folder}/`: STAR rule for SentinelOne EDR process events ({', '.join(r.attack)}). "
+          "Converted from a Sigma rule that is tested against recorded attack and benign data.\n", "changelog")
+    tenant = r.dataset.get("s1_tenant_test") or {}
+    ran = tenant.get("result") == "pass"
+    if tenant and not ran:
+        s.blocked.append("the query failed its test on a SentinelOne tenant")
+    s.body = "\n".join([
+        "## Summary",
+        "",
+        f"Adds the community detection `{folder}/` (**{r.title}**, {', '.join(r.attack)}), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.",
+        "",
+        f"What it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in {REPO_URL}.",
+        "",
+        "## Component type",
+        "",
+        "- [ ] Parser", "- [ ] Dashboard", "- [x] Detection", "- [ ] Workflow", "- [ ] Pipeline / monitor / tooling", "- [ ] Docs / repo hygiene",
+        "",
+        "## Checklist",
+        "",
+        "- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)",
+        "- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames",
+        "- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)",
+        "",
+        "## How was this tested?",
+        "",
+        f"The query was run on a SentinelOne tenant (agent {plain(tenant.get('agent_version'))}, {tenant.get('date')}) and passed." if ran
+        else "**The converted query has not been run on a SentinelOne tenant.** What is tested is the Sigma rule it is converted from.",
+        "",
+        r.tested(),
+        "",
+        r.credit(),
+    ])
+    return s
+
+
+def sigmahq(r: Rule) -> Submission:
+    s = Submission("sigma", r, f"New rule: {r.title}")
+    category = (r.sigma.get("logsource") or {}).get("category")
+    if category != "process_creation":
+        s.blocked.append(f"the builder only places process_creation rules, not {category}")
+    short = {"linux": "lnx", "windows": "win"}[r.platform]
+    stem = r.name.split("_", 1)[1]
+    doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_")}
+    text = r.sigma_text
+    # Take our own keys out as text, so the author's layout and comments stay.
+    text = re.sub(r"(?m)^x_[a-z0-9_]+:.*\n(?:[ \t]+.*\n|\n(?=[ \t]))*", "", text if text.endswith("\n") else text + "\n")
+    if yaml.safe_load(text) != doc:
+        s.blocked.append("the rule's VISI-only keys could not be removed cleanly")
+    s.add(f"rules/{r.platform}/process_creation/proc_creation_{short}_{stem}.yml", text)
+    s.body = "\n".join([
+        "### Summary of the Pull Request",
+        "",
+        plain(r.sigma.get("description")),
+        "",
+        r.tested(),
+        "",
+        "### Changelog",
+        "",
+        f"new: {r.title}",
+        "",
+        "### Example Log Event",
+        "",
+        "### Fixed Issues",
+        "",
+        "### SigmaHQ Rule Creation Conventions",
+        "",
+        "- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)",
+        "",
+        r.credit(),
+    ])
+    return s
+
+
+BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": security_content, "ai-siem": ai_siem}
+DUPE_TARGET = {"sigma": "sigma", "security_content": "splunk", "ai-siem": "s1"}
+
+
+def common_blocks(r: Rule) -> list[str]:
+    out = []
+    if not RULE_NAME.match(r.name):
+        out.append("the rule's file name is not one the tools accept")
+    if PLACEHOLDER_AUTHOR.search(r.author):
+        out.append("the rule has no named author")
+    if not r.tests("true_positive") or not r.dataset.get("true_positive"):
+        out.append("the rule has no recorded attack test")
+    if not r.dataset.get("benign"):
+        out.append("the rule has no recorded benign test")
+    return out
+
+
+def recorded_urls(root: Path) -> dict[tuple[str, str], str]:
+    rows = read_yaml(root / "upstream.yml") or []
+    return {(x.get("rule"), x.get("target")): x["url"] for x in rows if x.get("url")}
+
+
+def overlap_blocks(rules: list[Rule], cache: Path, update: bool = True) -> dict[str, str]:
+    """Submission id -> reason, for a rule upstream already covers (tools/upstream_dupes.py)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import upstream_dupes as ud
+
+    out = {}
+    for target, name in DUPE_TARGET.items():
+        clone, _ = ud.ensure_clone(name, cache, update)
+        theirs = ud.load_target(name, clone)
+        if not theirs:
+            raise SystemExit(f"no rules read from {TARGETS[target]}; the overlap check cannot be trusted")
+        corpus = ud.build_corpus(theirs)
+        for r in rules:
+            path = r.root / "sigma" / f"{r.name}.yml"
+            ours = ud.read_sigma(path, path.name)
+            best = max((ud.score(ours, t, corpus) for t in theirs), key=lambda h: h.score, default=None)
+            hits = ud.collisions(path, name, theirs)
+            if hits:
+                out[f"{target}/{r.name}"] = f"{TARGETS[target]} already has it: {plain(hits[0])}"
+            elif best and ud.verdict(best) == "high":
+                out[f"{target}/{r.name}"] = f"it overlaps an existing rule, {plain(best.rule.title)}; extend that one by hand instead"
+    return out
+
+
+def sigma_check(out: Path, entry: dict, clone: Path) -> str | None:
+    """SigmaHQ's own validators on the rule file; the first problem, or None."""
+    p = subprocess.run(
+        ["sigma", "check", "--fail-on-error", "--fail-on-issues", "--validation-config", str(clone / "tests" / "sigma_cli_conf.yml"), str(out / entry["files"][0]["src"])],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode == 0:
+        return None
+    lines = [x.strip() for x in (p.stdout + p.stderr).splitlines() if re.search(r"issue=|error", x, re.I) and not re.search(r"\b0 (errors|issues)|Found \d", x)]
+    said = [m.group(1) for x in lines if (m := re.search(r"description=(.*?) rule=", x))] or [plain(x)[:160] for x in lines]
+    return f"SigmaHQ's validators reject it: {'; '.join(dict.fromkeys(said)) or 'see the workflow log'}"
+
+
+def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None, sigma_clone: Path | None = None) -> dict:
+    rules = [Rule(root, p.stem) for p in sorted((root / "sigma").glob("*.yml"))]
+    if out.exists() and any(out.iterdir()):
+        raise SystemExit(f"{out} is not empty")
+    out.mkdir(parents=True, exist_ok=True)
+    urls = recorded_urls(root)
+    overlaps = overlap_blocks(rules, dupes) if dupes else {}
+    entries = []
+    for r in rules:
+        for target, make in BUILDERS.items():
+            s = make(r)
+            s.blocked[:0] = common_blocks(r)
+            if s.id in overlaps:
+                s.blocked.append(overlaps[s.id])
+            entry = s.write(out)
+            entry["url"] = urls.get((r.name, TARGETS[target]))
+            if target == "sigma" and sigma_clone:
+                problem = sigma_check(out, entry, sigma_clone)
+                if problem:
+                    entry["blocked"].append(problem)
+            entries.append(entry)
+    manifest = {"version": 1, "commit": commit, "checked": {"overlap": bool(dupes), "sigma": bool(sigma_clone)}, "submissions": entries}
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    return manifest
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--root", type=Path, default=ROOT)
+    ap.add_argument("--commit", default="")
+    ap.add_argument("--dupes", action="store_true", help="block rules upstream already covers (clones the targets)")
+    ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "visi-upstream")
+    ap.add_argument("--sigma-check", type=Path, help="a SigmaHQ/sigma checkout whose tests/sigma_cli_conf.yml to validate with")
+    args = ap.parse_args()
+    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check)
+    for x in m["submissions"]:
+        print(f"{x['id']:<62} {x['url'] or ('blocked: ' + '; '.join(x['blocked']) if x['blocked'] else 'ready')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
