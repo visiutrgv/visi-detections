@@ -37,8 +37,10 @@ jobs:
           git -C /tmp/sigma sparse-checkout set tests
       - name: Build
         run: |
+          set -o pipefail
           python tools/upstream_build.py --out /tmp/upstream-ready --commit "$GITHUB_SHA" \
             --dupes --cache /tmp/upstream --sigma-check /tmp/sigma | tee /tmp/list.txt
+          test -s /tmp/upstream-ready/manifest.json
           { echo '```'; cat /tmp/list.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
