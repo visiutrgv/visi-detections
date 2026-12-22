@@ -1,6 +1,7 @@
 """tools/upstream_build.py: the submissions built from the rules on main."""
 
 import hashlib
+import html
 import json
 import re
 import shutil
@@ -60,8 +61,42 @@ class Real(unittest.TestCase):
         for name in {x["rule"] for x in self.m["submissions"]}:
             ours = yaml.safe_load((ROOT / "sigma" / f"{name}.yml").read_text(encoding="utf-8"))
             f = self.by[f"sigma/{name}"]["files"][0]
+            if f["mode"] == "update":
+                continue
             theirs = yaml.safe_load((self.out / f["src"]).read_text(encoding="utf-8"))
             self.assertEqual(theirs, {k: v for k, v in ours.items() if not k.startswith("x_")})
+
+    def test_the_windows_miner_rule_is_offered_as_an_update(self):
+        x = self.by["sigma/win_xmrig_style_miner_execution"]
+        f = x["files"][0]
+        self.assertEqual((f["mode"], f["path"]), ("update", "rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml"))
+        self.assertEqual(f["base"], "4bd45eca0b854c5678b9fe71a725facf433a5a0c")
+        self.assertIn("+            - 'stratum+ssl://'", f["diff"])
+        self.assertEqual([y["mode"] for y in x["files"][1:]], ["add", "add"])
+        self.assertEqual(x["blocked"], [])
+
+    def test_updates_match_their_regression_samples(self):
+        """Every event of a sample, and no event of the benign recording."""
+        def has(values, text):
+            return any(str(v).lower() in text.lower() for v in values)
+
+        def hit(d, e):
+            self.assertEqual(d["condition"], "(selection_cli or all of selection_xmrig_config_*) and not filter")
+            cli = e.get("CommandLine", "")
+            config = e.get("Image", "").lower().endswith(d["selection_xmrig_config_img"]["Image|endswith"]) and has(d["selection_xmrig_config_cli"]["CommandLine|contains"], cli)
+            return (has(d["selection_cli"]["CommandLine|contains"], cli) or config) and not has(d["filter"]["CommandLine|contains"], cli)
+
+        name = "win_xmrig_style_miner_execution"
+        files = self.by[f"sigma/{name}"]["files"]
+        rule = yaml.safe_load(self.text(f"sigma/{name}", files[0]["path"]))
+        info = yaml.safe_load(self.text(f"sigma/{name}", rule["regression_tests_path"]))
+        test = info["regression_tests_info"][0]
+        events = [json.loads(x)["Event"]["EventData"] for x in self.text(f"sigma/{name}", test["path"]).split("\n")]
+        self.assertEqual((len(events), sum(hit(rule["detection"], e) for e in events)), (test["match_count"],) * 2)
+        benign = [x for x in (ROOT / "datasets" / name / "benign-sysmon_windows.log").read_text(encoding="utf-8").splitlines() if "<EventID>1</EventID>" in x]
+        parsed = [{a: html.unescape(b) for a, b in re.findall(r"<Data Name='(\w+)'>(.*?)</Data>", x)} for x in benign]
+        self.assertGreater(len(parsed), 50)
+        self.assertEqual([e["CommandLine"] for e in parsed if hit(rule["detection"], e)], [])
 
     def test_splunk_detection_reads_the_attack_data_dataset(self):
         doc = yaml.safe_load(self.text(f"security_content/{XMRIG}", f"detections/endpoint/{XMRIG}.yml"))

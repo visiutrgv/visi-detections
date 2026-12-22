@@ -26,7 +26,7 @@ description: |
     alert only when a host has two or more hits in 10 minutes cuts one-off analyst searches.
 references:
     - https://xmrig.com/docs/miner/command-line-options
-    - https://github.com/SigmaHQ/sigma/blob/master/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml
+    - https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-16
 tags:
@@ -89,7 +89,7 @@ falsepositives:
     - Analysts or IR scripts that search for miner strings (for example findstr /c:"--donate-level" or a PowerShell Select-String); their own command line contains the string
     - Another CLI that takes -o and -u with a host on one of the listed ports
     - An installed agent under C:\ProgramData that is started with -o host:port and -u user
-    - curl.exe or a similar client given --url http://host:3333/ together with -u user:pass
+    - Clients such as curl.exe given --url http://host:3333/ together with -u user:pass
 level: high
 x_expected_alert_scenario: A process on a Windows host was started with XMRig miner arguments (a stratum or IP:port pool with a wallet user, donate-level, thread-hint or RandomX flags, an xmrig.exe config file, or a pool and wallet from a binary in a user-writable folder).
 x_performance_impact: Low - substring matching and two bounded regexes on the process command line.
