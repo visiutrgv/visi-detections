@@ -3,14 +3,15 @@
 
 For each rule in sigma/ this writes the files, title and description of the
 pull requests that offer it to SigmaHQ/sigma, splunk/attack_data,
-splunk/security_content and Sentinel-One/ai-siem, plus one manifest.json that
-lists them. Nothing is sent anywhere: .github/workflows/upstream.yml pushes the
+splunk/security_content and Sentinel-One/ai-siem, and the Atomic Red Team test
+for it when someone wrote one, plus one manifest.json that lists them. Nothing is sent anywhere: .github/workflows/upstream.yml pushes the
 result to the branch upstream-ready, VISI TIP shows each submission, and only
 after an officer approves one does TIP open that pull request.
 
     python tools/upstream_build.py --out /tmp/upstream-ready
     python tools/upstream_build.py --out /tmp/x --dupes --cache /tmp/upstream   # with the overlap check
     python tools/upstream_build.py --out /tmp/x --sigma-check /tmp/sigma        # with SigmaHQ's own validators
+    python tools/upstream_build.py --out /tmp/x --atomic-check /tmp/atomic      # with Atomic Red Team's own checks
 
 manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
   id        "<target key>/<rule>", stable
@@ -32,6 +33,8 @@ A rule that overlaps one of SigmaHQ's is offered as an update to that rule when
 someone wrote one: upstream/updates/<rule>/ with update.yml (title, updates),
 original.yml (their file as it was), body.md and files/ (the changed files at
 their paths upstream).
+An Atomic Red Team test is written by hand too: upstream/atomics/<rule>/ (see the
+README there). A rule without one has no such submission.
 A rule a target does not want (for example one that SigmaHQ already covers) is
 listed as blocked with the reason, so nothing is left out without saying so.
 """
@@ -44,6 +47,7 @@ import difflib
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import uuid
@@ -59,6 +63,7 @@ TARGETS = {
     "attack_data": "splunk/attack_data",
     "security_content": "splunk/security_content",
     "ai-siem": "Sentinel-One/ai-siem",
+    "atomic": "redcanaryco/atomic-red-team",
 }
 MEDIA = "https://media.githubusercontent.com/media/splunk/attack_data/master/"
 RULE_NAME = re.compile(r"^(linux|win)_[a-z0-9_]{3,72}$")
@@ -477,7 +482,83 @@ def sigmahq(r: Rule) -> Submission:
     return s
 
 
-BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": security_content, "ai-siem": ai_siem}
+ATOMIC_FILE = re.compile(r"^atomics/(T\d{4}(?:\.\d{3})?)/\1\.yaml$")
+
+
+def runner_problem(command: str, inputs: dict, prereq: bool = False) -> str | None:
+    """Why Invoke-AtomicRedTeam would break a sh or bash command, or None.
+
+    It doubles every backslash but the one in "\\;", and makes one line of the command: with " && " for a
+    prereq_command, with "; " for the others (Private/Invoke-ExecuteCommand.ps1, Private/Invoke-CheckPrereqs.ps1).
+    """
+    command = re.sub(r"#\{(\w+)\}", lambda m: str((inputs.get(m.group(1)) or {}).get("default") or "x"), command)
+    if re.search(r"\\(?!;)", command):
+        return "a backslash, which their runner doubles"
+    if re.search(r"(?<!<)<<(?!<)[-~]?\s*['\"A-Za-z_]", command):
+        return "a here-document, which their runner puts on one line"
+    lines = command.strip().split("\n")
+    for line in lines[:-1]:
+        if re.search(r"(^|[\s;])#", re.sub(r"'[^']*'|\"[^\"]*\"", "q", line)):
+            return f"a comment that hides the lines after it once their runner joins them ({plain(line)[-40:]})"
+    joined = " && ".join(lines) if prereq else re.sub(r"(?<!;)\n", "; ", command)
+    shell = shutil.which("bash") or shutil.which("sh")
+    if not shell:
+        return "not been checked: there is no bash or sh here"
+    p = subprocess.run([shell, "-n"], input=joined.encode("utf-8"), capture_output=True)
+    if p.returncode:
+        return f"a syntax error once their runner joins its lines ({plain(p.stderr.decode('utf-8', 'replace'))[:120]})"
+    return None
+
+
+def atomic(r: Rule) -> Submission | None:
+    """The Atomic Red Team test for this rule, written by hand in upstream/atomics/<rule>/; None when there is none."""
+    folder = r.root / "upstream" / "atomics" / r.name
+    if not folder.is_dir():
+        return None
+    s = Submission("atomic", r, plain((read_yaml(folder / "pr.yml") or {}).get("title")))
+    s.body = (folder / "body.md").read_text(encoding="utf-8").rstrip("\n")
+    found = {p.relative_to(folder / "files").as_posix(): p.read_bytes() for p in sorted((folder / "files").rglob("*")) if p.is_file()}
+    path = next(iter(found), "")
+    m = ATOMIC_FILE.match(path)
+    if len(found) != 1 or not m:
+        raise SystemExit(f"{folder}: files/ must hold one technique file, atomics/<technique>/<technique>.yaml")
+    data = found[path]
+    original = folder / "original.yaml"
+    old = []
+    if original.is_file():
+        s.original = (path, original.read_bytes())
+        old = yaml.safe_load(s.original[1]).get("atomic_tests") or []
+    s.add(path, data, "update" if s.original else "add")
+    doc = yaml.safe_load(data)
+    tests = doc.get("atomic_tests") or []
+    if not s.title:
+        s.blocked.append("pr.yml has no title")
+    if doc.get("attack_technique") != m.group(1):
+        s.blocked.append(f"the file is for {doc.get('attack_technique')}, but its path says {m.group(1)}")
+    if any(t not in tests for t in old):
+        s.blocked.append("it changes or removes a test that is already upstream")
+    new = [t for t in tests if t not in old]
+    if not new:
+        s.blocked.append("it adds no test")
+    for t in new:
+        name, ex = plain(t.get("name")), t.get("executor") or {}
+        if t.get("auto_generated_guid"):
+            s.blocked.append(f"\"{name}\" has an auto_generated_guid; leave it out, their automation adds it")
+        commands = [(k, ex.get(k)) for k in ("command", "cleanup_command")] if ex.get("name") in ("sh", "bash") else []
+        if (t.get("dependency_executor_name") or ex.get("name")) in ("sh", "bash"):
+            commands += [(k, d.get(k)) for d in t.get("dependencies") or [] for k in ("prereq_command", "get_prereq_command")]
+        for key, command in commands:
+            problem = runner_problem(str(command or ""), t.get("input_arguments") or {}, key == "prereq_command")
+            if problem:
+                s.blocked.append(f"the {key} of \"{name}\" has {problem}")
+    for where, text in ((path, data.decode("utf-8", "replace")), ("the description", s.body)):
+        hit = PRIVATE.search(text.replace("github.com/visiutrgv/", ""))  # links to our public repositories are fine
+        if hit:
+            s.blocked.append(f"{where} has a lab detail that must be removed ({hit.group(0)})")
+    return s
+
+
+BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": security_content, "ai-siem": ai_siem, "atomic": atomic}
 DUPE_TARGET = {"sigma": "sigma", "security_content": "splunk", "ai-siem": "s1"}
 
 
@@ -544,7 +625,34 @@ def sigma_check(out: Path, entry: dict, clone: Path) -> str | None:
     return f"SigmaHQ's validators reject it: {'; '.join(dict.fromkeys(said)) or 'see the workflow log'}"
 
 
-def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None, sigma_clone: Path | None = None) -> dict:
+ATOMIC_CHECK = """
+import sys
+from atomic_red_team.display_names import expected_display_name, load_current_technique_names
+from atomic_red_team.models import Technique
+from atomic_red_team.validator import yaml
+with open(sys.argv[1], encoding="utf-8") as f:
+    doc = yaml.load(f)
+t = Technique(**doc)
+want = expected_display_name(t.attack_technique, load_current_technique_names())
+if t.display_name != want:
+    sys.exit(f"display_name must be {want}")
+"""
+
+
+def atomic_check(out: Path, entry: dict, clone: Path) -> str | None:
+    """Atomic Red Team's own model and naming rule on the technique file; the problem, or None."""
+    p = subprocess.run([sys.executable, "-c", ATOMIC_CHECK, str((out / entry["files"][0]["src"]).resolve())],
+                       cwd=clone, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode == 0:
+        return None
+    if "ModuleNotFoundError" in p.stderr:
+        raise SystemExit(f"Atomic Red Team's checks could not run: {p.stderr[-300:]}")
+    lines = [plain(x) for x in p.stderr.splitlines() if x.strip() and not re.match(r"\s*(Traceback|File |For further|\^)", x)]
+    return f"Atomic Red Team's validator rejects it: {'; '.join(lines[-3:])[:300] or 'see the workflow log'}"
+
+
+def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None, sigma_clone: Path | None = None,
+          atomic_clone: Path | None = None) -> dict:
     rules = [Rule(root, p.stem) for p in sorted((root / "sigma").glob("*.yml"))]
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty")
@@ -555,10 +663,13 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
     for r in rules:
         for target, make in BUILDERS.items():
             s = make(r)
+            if s is None:
+                continue
             s.blocked[:0] = common_blocks(r)
             if s.original:
                 # The overlap is the point of an update; what matters is that their file is still the one it changes.
-                if dupes and upstream_blob(dupes, s.original[0]) != git_blob(s.original[1]):
+                # Only SigmaHQ is cloned here; for Atomic Red Team, TIP makes this check right before it opens the pull request.
+                if target == "sigma" and dupes and upstream_blob(dupes, s.original[0]) != git_blob(s.original[1]):
                     s.blocked.append(f"SigmaHQ changed {s.original[0]} since this update was written; it has to be redone")
             elif s.id in overlaps:
                 s.blocked.append(overlaps[s.id])
@@ -568,8 +679,12 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
                 problem = sigma_check(out, entry, sigma_clone)
                 if problem:
                     entry["blocked"].append(problem)
+            if target == "atomic" and atomic_clone:
+                problem = atomic_check(out, entry, atomic_clone)
+                if problem:
+                    entry["blocked"].append(problem)
             entries.append(entry)
-    manifest = {"version": 1, "commit": commit, "checked": {"overlap": bool(dupes), "sigma": bool(sigma_clone)}, "submissions": entries}
+    manifest = {"version": 1, "commit": commit, "checked": {"overlap": bool(dupes), "sigma": bool(sigma_clone), "atomic": bool(atomic_clone)}, "submissions": entries}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
@@ -582,8 +697,9 @@ def main() -> int:
     ap.add_argument("--dupes", action="store_true", help="block rules upstream already covers (clones the targets)")
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "visi-upstream")
     ap.add_argument("--sigma-check", type=Path, help="a SigmaHQ/sigma checkout whose tests/sigma_cli_conf.yml to validate with")
+    ap.add_argument("--atomic-check", type=Path, help="a redcanaryco/atomic-red-team checkout whose own checks to run")
     args = ap.parse_args()
-    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check)
+    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check)
     for x in m["submissions"]:
         print(f"{x['id']:<62} {x['url'] or ('blocked: ' + '; '.join(x['blocked']) if x['blocked'] else 'ready')}")
     return 0

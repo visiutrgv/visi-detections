@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.log -text
+# Whole files of another project, byte for byte.
+upstream/atomics/*/files/** -text
+upstream/atomics/*/original.yaml -text

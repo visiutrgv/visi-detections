@@ -13,8 +13,8 @@ and recorded benign activity before it is published.
 | `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it. |
 | `tools/` | The converter, the test runners, the emulation lint, the weekly pack builder, `visi_replay.py` and the range recorder. |
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
-| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne) and where that stands. |
-| `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). |
+| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Atomic Red Team) and where that stands. |
+| `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). `upstream/atomics/` holds our [Atomic Red Team tests](upstream/atomics/README.md). |
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
 
@@ -165,6 +165,9 @@ the files in each project's layout, the description, and the reasons a rule is n
 ready for that project, such as an upstream rule that already covers it. The result is
 on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
 approves each submission in TIP, and only then is the pull request opened.
+
+A rule can also have an Atomic Red Team test, written by hand in
+[upstream/atomics/](upstream/atomics/README.md); it goes the same way.
 
 ## Weekly pack
 
