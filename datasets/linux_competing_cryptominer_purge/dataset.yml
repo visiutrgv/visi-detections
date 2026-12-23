@@ -22,3 +22,14 @@ benign:
 also_recorded:
 - tp-auditd.log
 - benign-auditd.log
+s1_tenant_test:
+  date: '2026-12-22'
+  result: pass
+  by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#181
+  notes: >-
+    Real-time Custom Detection rule on a SentinelOne lab site, from a Linux host with the
+    agent (Ubuntu 24.04). This query in its anchored form, before meminitsrv, hezb,
+    bashirc and crypto-pool were added, matched all 13 test commands
+    (sh -c pkill, pkill -f, killall, busybox pkill, systemctl stop of a c3pool unit) and
+    not a benign pgrep -a. It matched nothing in the 30 days of Linux process events on
+    the lab tenant before the test.
