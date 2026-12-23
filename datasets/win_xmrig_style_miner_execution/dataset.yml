@@ -19,3 +19,17 @@ benign:
   max_matches: 0
   source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
   sourcetype: XmlWinEventLog
+s1_tenant_test:
+  date: '2026-12-23'
+  result: pass
+  by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#184
+  notes: >-
+    Checked on a SentinelOne lab tenant, but not fired live: the lab site had no Windows
+    host to run stand-ins on, so it has not yet fired on a live Windows host. The Custom
+    Detection rules API accepted the query as a real-time rule. Over the 30 days before
+    the check it matched nothing in about 990,000 Windows process starts from real agents.
+    The pool regexes were evaluated in PowerQuery on sample command lines: a quoted pool
+    on port 3333 matched the pool branch, a pool on port 9000 and a stratum+tcp URL on
+    port 443 matched the user-writable-folder branch's pool regex, and
+    tool.exe -o C:\out\x.txt -u w was not taken for a pool. Since the check, stratum+udp
+    is gone and the newer pool ports were added.
