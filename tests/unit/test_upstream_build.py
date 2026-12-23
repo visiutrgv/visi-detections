@@ -39,7 +39,15 @@ class Real(unittest.TestCase):
 
     def test_every_rule_has_every_target(self):
         rules = {p.stem for p in (ROOT / "sigma").glob("*.yml")}
-        self.assertEqual(set(self.by), {f"{t}/{r}" for t in ub.TARGETS for r in rules})
+        atomics = {p.name for p in (ROOT / "upstream" / "atomics").iterdir() if p.is_dir()}
+        self.assertLessEqual(atomics, rules)
+        self.assertEqual(set(self.by), {f"{t}/{r}" for t in ub.TARGETS if t != "atomic" for r in rules} | {f"atomic/{r}" for r in atomics})
+
+    def test_our_atomic_test_is_ready_and_listed_with_its_pull_request(self):
+        x = self.by["atomic/linux_competing_cryptominer_purge"]
+        self.assertEqual([(f["path"], f["mode"]) for f in x["files"]], [("atomics/T1496.001/T1496.001.yaml", "add")])
+        self.assertEqual((x["repo"], x["blocked"], x["needs"]), ("redcanaryco/atomic-red-team", [], []))
+        self.assertEqual(x["url"], "https://github.com/redcanaryco/atomic-red-team/pull/3543")
 
     def test_files_match_their_hashes_and_the_build_repeats(self):
         for x in self.m["submissions"]:
@@ -226,6 +234,59 @@ class Changed(unittest.TestCase):
         doc["sandbox_check"] = {"matches": 0, "events": 40}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
         self.assertNotIn("checked against real malware", self.build()["sigma"]["body"])
+
+    def atomic(self, command="echo one\necho two\n", technique="T1496.001", original=None, body="I added a test.", **more):
+        folder = self.root / "upstream" / "atomics" / XMRIG
+        file = folder / "files" / "atomics" / "T1496.001" / "T1496.001.yaml"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        new = {"name": "ours", "executor": {"name": "sh", "command": command}, **more}
+        file.write_text(yaml.safe_dump({"attack_technique": technique, "atomic_tests": [*(original or []), new]}), encoding="utf-8")
+        (folder / "pr.yml").write_text("title: A test\n", encoding="utf-8")
+        (folder / "body.md").write_text(body + "\n", encoding="utf-8")
+        return folder
+
+    def test_an_atomic_test_their_runner_would_break_is_blocked(self):
+        self.assertNotIn("atomic", self.build())
+        self.atomic()
+        self.assertEqual(self.build()["atomic"]["blocked"], [])
+        bad = ("for i in 1 2; do\necho $i\ndone", "sleep 1 &\necho x", "sleep 1 &\n", "echo a\\nb", "# note\necho x", "echo a # note\necho x",
+               "echo a |\ncat", "echo a\n\necho b", "case x in\nx) echo;;\nesac", "f()\n{ echo; }", "cat <<EOF\nx\nEOF")
+        for command in bad:
+            self.atomic(command)
+            self.assertEqual(len(self.build()["atomic"]["blocked"]), 1, command)
+        for command in ("for i in 1 2; do echo $i; done\nsleep 1 & echo x", "echo nothing to do\necho x", "find . -exec ls {} \\;\necho x", "echo '# a'\necho 'b # c'\necho d # e"):
+            self.atomic(command)
+            self.assertEqual(self.build()["atomic"]["blocked"], [], command)
+
+    def test_prerequisites_and_inputs_of_an_atomic_test_are_checked_too(self):
+        loop = "for i in 1; do\necho $i\ndone"
+        for key in ("prereq_command", "get_prereq_command"):
+            self.atomic(dependencies=[{"description": "d", "prereq_command": "true", "get_prereq_command": "true", key: loop}])
+            self.assertIn(f"the {key} of", self.build()["atomic"]["blocked"][0])
+        self.atomic("for i in #{names}; do echo $i; done\necho x", input_arguments={"names": {"default": "a b"}})
+        self.assertEqual(self.build()["atomic"]["blocked"], [])
+        self.atomic(auto_generated_guid="b1c0a5e0-0000-4000-8000-000000000000")
+        self.assertIn("auto_generated_guid", self.build()["atomic"]["blocked"][0])
+
+    def test_an_atomic_test_for_the_wrong_technique_or_with_lab_details_is_blocked(self):
+        self.atomic(technique="T1489")
+        self.assertIn("its path says T1496.001", self.build()["atomic"]["blocked"][0])
+        self.atomic("ping 10.66.1.1")
+        self.assertIn("lab detail", self.build()["atomic"]["blocked"][0])
+        self.atomic(body="Run on labrunner, see https://github.com/visiutrgv/visi-detections.")
+        self.assertIn("the description has a lab detail that must be removed (labrunner)", self.build()["atomic"]["blocked"])
+
+    def test_a_test_added_to_their_file_is_an_update_that_keeps_theirs(self):
+        # Their own tests may use what ours may not: only new ones are held to it.
+        theirs = [{"name": "theirs", "executor": {"name": "sh", "command": "a\\b"}}]
+        folder = self.atomic(original=theirs)
+        old = yaml.safe_dump({"attack_technique": "T1496.001", "atomic_tests": theirs}).encode()
+        (folder / "original.yaml").write_bytes(old)
+        x = self.build()["atomic"]
+        self.assertEqual((x["files"][0]["mode"], x["files"][0]["base"], x["blocked"]), ("update", ub.git_blob(old), []))
+        self.assertIn("+", x["files"][0]["diff"])
+        self.atomic()
+        self.assertIn("changes or removes a test", self.build()["atomic"]["blocked"][0])
 
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")
