@@ -130,8 +130,9 @@ jobs:
         run: |
           python - "${{ steps.pick.outputs.paths }}" <<'PY'
           import sys, yaml
-          planned = {j["content_path"] for j in yaml.safe_load(open("plan.yml", encoding="utf-8"))["jobs"]}
-          missing = sorted(set(sys.argv[1].split(",")) - planned)
+          name = lambda p: p.replace("\\", "/").split("/")[-1]  # our paths start with ../content-test/
+          planned = {name(j["content_path"]) for j in yaml.safe_load(open("plan.yml", encoding="utf-8"))["jobs"]}
+          missing = sorted({name(p) for p in sys.argv[1].split(",")} - planned)
           print(f"{len(planned)} planned")
           if missing:
               sys.exit("::error::contentctl-ng left these out of the test plan: " + ", ".join(missing))
