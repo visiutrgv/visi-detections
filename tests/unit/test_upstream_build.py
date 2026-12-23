@@ -193,6 +193,29 @@ class Changed(unittest.TestCase):
         self.drop_tenant_test("fail")
         self.assertIn("the query failed its test on a SentinelOne tenant", self.build()["ai-siem"]["blocked"])
 
+    def test_a_sandbox_check_is_described_and_odd_values_are_ignored(self):
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        before = self.build()["sigma"]["body"]
+        self.assertIn("No malware was run. Programs", before)
+        self.assertNotIn("checked against real malware", before)
+        doc["sandbox_check"] = {"date": "2026-12-23", "family": "CoinMiner", "malwarebazaar_sha256": "ab" * 32, "matches": 3, "events": 40, "note": "x"}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        b = self.build()
+        self.assertNotIn("real malware", b["attack_data"]["body"], "attack_data carries only the range recording")
+        for target in ("sigma", "security_content", "ai-siem"):
+            body = b[target]["body"]
+            self.assertIn("matched 3 of the 40 Sysmon events of a sample of the CoinMiner family (MalwareBazaar sha256 `" + "ab" * 32 + "`)", body, target)
+            self.assertIn("No malware was run on the recorder", body, target)
+        doc["sandbox_check"] = {"family": "Bad `name` @x", "malwarebazaar_sha256": "nothex", "matches": 3, "events": 40}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        body = self.build()["sigma"]["body"]
+        self.assertIn("matched 3 of the 40 Sysmon events of a sample and its child", body)
+        self.assertNotIn("@x", body)
+        doc["sandbox_check"] = {"matches": 0, "events": 40}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        self.assertNotIn("checked against real malware", self.build()["sigma"]["body"])
+
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")
         self.assertEqual(self.build()["attack_data"]["url"], "https://github.com/splunk/attack_data/pull/1")
