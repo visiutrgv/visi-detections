@@ -329,8 +329,8 @@ def ai_siem(r: Rule) -> Submission:
         s.body = "No SentinelOne version of this rule yet."
         return s
     folder = f"detections/community/{r.name}-latest"
-    # ai-siem is AGPL-3.0 and takes contributions under it, so our licence line does not go along.
-    s.add(f"{folder}/{r.name}.conf", conf.read_text(encoding="utf-8").replace("Apache-2.0.", f"Source and tests: {REPO_URL}"))
+    # one line, the query only: ai-siem's Custom Detection rules API rejects a query with newlines
+    s.add(f"{folder}/{r.name}.conf", conf.read_text(encoding="utf-8"))
     text = meta.read_text(encoding="utf-8")
     details = (yaml.safe_load(text) or {}).get("metadata_details") or {}
     if "author" not in details:
@@ -357,13 +357,20 @@ def ai_siem(r: Rule) -> Submission:
         "",
         "## Checklist",
         "",
+        # every item of ai-siem's template stays, ticked or marked not applicable (review of #181)
+        f"- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`{r.name}-latest/`, as the other community detections)",
         "- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)",
-        "- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames",
+        "- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)",
+        "- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`",
+        "- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)",
+        "- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)",
+        "- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none",
         "- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)",
         "",
         "## How was this tested?",
         "",
-        f"The query was run on a SentinelOne tenant (agent {plain(tenant.get('agent_version'))}, {tenant.get('date')}) and passed." if ran
+        (f"The query was run on a SentinelOne tenant ({', '.join(x for x in (plain(tenant.get('agent_version')) and 'agent ' + plain(tenant.get('agent_version')), tenant.get('by'), str(tenant.get('date'))) if x)}) and passed. "
+         + " ".join(str(tenant.get("notes") or "").split())).strip() if ran
         else "**The converted query has not been run on a SentinelOne tenant.** What is tested is the Sigma rule it is converted from.",
         "",
         r.tested(),

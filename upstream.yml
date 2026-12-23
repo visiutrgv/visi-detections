@@ -29,8 +29,8 @@
   note: tp recording as a dataset in upstream/attack_data-linux_competing_cryptominer_purge/, submit before security_content; prepared, not opened
 - rule: linux_competing_cryptominer_purge
   target: Sentinel-One/ai-siem
-  url: null
-  note: community STAR rule in upstream/ai-siem-linux_competing_cryptominer_purge/, not tested on a tenant; prepared, not opened
+  url: https://github.com/Sentinel-One/ai-siem/pull/181
+  note: community STAR rule; a maintainer tested it on a SentinelOne lab tenant and asked for a one-line query and anchored paths, fixed 2026-12-22
 - rule: linux_python_hidden_extensionless_script
   target: splunk/security_content
   url: null

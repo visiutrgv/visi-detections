@@ -29,7 +29,7 @@ search: |-
                     )
                 )
                 AND
-                Processes.process IN ("*kdevtmpfsi*", "*kinsing*", "*kingsin*", "*kinsin*", "*kthreaddi*", "*dbused*", "*pdefenderd*", "*updatecheckerd*", "*phpguard*", "*xmrig*", "*xmr-stak*", "*minerd*", "*c3pool*", "*supportxmr*", "*nanopool*", "*moneroocean*", "*stratum*")
+                Processes.process IN ("*kdevtmpfsi*", "*kinsing*", "*kingsin*", "*kinsin*", "*kthreaddi*", "*dbused*", "*pdefenderd*", "*updatecheckerd*", "*phpguard*", "*xmrig*", "*xmr-stak*", "*minerd*", "*c3pool*", "*supportxmr*", "*nanopool*", "*moneroocean*", "*stratum*", "*meminitsrv*", "*hezb*", "*bashirc*", "*crypto-pool*")
             )
             OR
             (

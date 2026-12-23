@@ -1,8 +1,8 @@
 ## Summary
 
-Adds the community detection `detections/community/linux_competing_cryptominer_purge-latest/` (**Linux Competing Cryptominer Purge**, T1496.001, severity from `metadata.yaml`): a STAR rule / PowerQuery on SentinelOne EDR `Process Creation` events on Linux.
+Adds the community detection `detections/community/linux_competing_cryptominer_purge-latest/` (**Competing Cryptominer Purge on Linux**, T1496.001, T1489), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.
 
-What it detects: see `purpose` in `metadata.yaml`. The query is generated with the pySigma SentinelOne PowerQuery backend from a Sigma rule maintained in https://github.com/visiutrgv/visi-detections. There, the Sigma rule is tested on every change against a recording of 5 purges (one `sh -c pkill -9 <name>` per rival miner for 15 names, as in the Langflow CVE-2026-33017 dropper, a killall over several names, a purge run by an unprivileged web user, `pkill -f` on a stratum pool URL from `bash -c`, and stopping and disabling `c3pool_miner.service`), and against benign runs on the same VM. No existing ai-siem detection covers this.
+What it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.
 
 ## Component type
 
@@ -15,15 +15,36 @@ What it detects: see `purpose` in `metadata.yaml`. The query is generated with t
 
 ## Checklist
 
-- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout
+- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`linux_competing_cryptominer_purge-latest/`, as the other community detections)
 - [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)
-- [ ] Parsers: sample logs added under `tests/fixtures/`
+- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)
 - [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`
-- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible
-- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags
-- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): 
+- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)
+- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)
+- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none
 - [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)
 
 ## How was this tested?
 
-The Sigma source rule is tested in CI against Sysmon for Linux recordings of the attack and of benign look-alikes (37 true-positive events, 0 benign). The PowerQuery is the backend's conversion of that rule. <Fill in the tenant test: agent version, date, result. Or state that the query has not been run on a tenant.>
+The query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#181, 2026-12-22) and passed. Real-time Custom Detection rule on a SentinelOne lab site, from a Linux host with the agent (Ubuntu 24.04). This query in its anchored form, before meminitsrv, hezb, bashirc and crypto-pool were added, matched all 13 test commands (sh -c pkill, pkill -f, killall, busybox pkill, systemctl stop of a c3pool unit) and not a benign pgrep -a. It matched nothing in the 30 days of Linux process events on the lab tenant before the test.
+
+The rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 37 matches and the benign recording none.
+
+Attack scenarios recorded:
+- Langflow-style purge, one sh -c pkill per rival miner
+- killall over several rival miner names
+- Purge run as the unprivileged web user
+- pkill -f on a stratum pool URL from bash -c
+- Stop and disable c3pool_miner.service
+
+Benign look-alikes recorded:
+- Developer kills a dev server and a node process
+- Signal-only admin use of pkill and killall
+- CI teardown kills browsers and Xvfb
+- Service restarts during maintenance
+- Monero wallet and a game with "miner" in its name
+- Analyst hunts for miners without killing anything
+
+No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.
+
+Prepared by VISI's detection tooling and reviewed by a VISI officer before it was opened.

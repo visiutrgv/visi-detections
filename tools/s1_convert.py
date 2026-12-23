@@ -11,6 +11,20 @@ for. The conversion uses pySigma's SentinelOne PowerQuery backend.
 A rule is converted, not tested on a SentinelOne tenant; metadata.yaml says so
 until a tenant test is recorded in the rule's dataset.yml (s1_tenant_test).
 
+Two changes to the backend's output, so the query matches the Sigma rule CI
+tests (review of Sentinel-One/ai-siem#181):
+
+- The backend writes `endswith` as `contains`, so `Image|endswith: /sh` also
+  matched /usr/bin/sha1sum. For Linux rules `endswith` becomes an anchored
+  `matches` regex ("(/pkill|/kill)$"). Linux paths are case-sensitive, so the
+  case-sensitive regex is exact there; Windows rules keep `contains`, whose
+  case-insensitive match the regex would lose.
+- Several `contains` on one field become the list form, field contains
+  ("a", "b"), which the PowerQuery linter prefers.
+
+The .conf holds only the one-line query: the Custom Detection rules API
+rejects a query with newlines, so the title and Sigma id are in metadata.yaml.
+
 The output does not carry the rule's author or its x_visi_* keys
 (x_visi_ai_drafted, x_visi_drafted_by, x_visi_approved_by): VISI TIP sets the
 author and approver of a drafted rule when it publishes it, after this output
@@ -27,6 +41,8 @@ from pathlib import Path
 import yaml
 from sigma.backends.sentinelone_pq import SentinelOnePQBackend
 from sigma.collection import SigmaCollection
+from sigma.conditions import ConditionFieldEqualsValueExpression, ConditionOR
+from sigma.types import SigmaString, SpecialChars
 
 ROOT = Path(__file__).resolve().parent.parent
 SIGMA = ROOT / "sigma"
@@ -72,8 +88,89 @@ def tenant_status(name: str) -> str:
         meta = yaml.safe_load(ds.read_text(encoding="utf-8")) or {}
         t = meta.get("s1_tenant_test")
         if t and t.get("result") == "pass":
-            return f"Tested on a SentinelOne tenant on {t.get('date')}: alert raised for the true-positive emulation."
+            by = f" by {t['by']}" if t.get("by") else ""
+            what = " ".join(str(t.get("notes") or "Alert raised for the true-positive emulation.").split())
+            return f"Tested on a SentinelOne tenant on {t.get('date')}{by}. {what}"
     return "Converted from the Sigma rule, whose logic is tested against recorded attack and benign data (see the VISI repo). Not yet tested on a SentinelOne tenant."
+
+
+RE_SPECIAL = set("()[]{}.*+?|^$\\")
+
+
+def _plain(v) -> bool:
+    return isinstance(v, SigmaString) and not v.contains_special()
+
+
+def _suffix(v) -> str | None:
+    """The literal x of a Sigma `endswith` value (*x), or None."""
+    if isinstance(v, SigmaString) and v.startswith(SpecialChars.WILDCARD_MULTI) and _plain(v[1:]):
+        return str(v[1:])
+    return None
+
+
+def _infix(v) -> str | None:
+    """The literal x of a Sigma `contains` value (*x*), or None."""
+    if (isinstance(v, SigmaString) and len(v) > 2 and v.startswith(SpecialChars.WILDCARD_MULTI)
+            and v.endswith(SpecialChars.WILDCARD_MULTI) and _plain(v[1:-1])):
+        return str(v[1:-1])
+    return None
+
+
+class VisiPQ(SentinelOnePQBackend):
+    """The SentinelOne PowerQuery backend with anchored `endswith` (anchor=True,
+    for Linux rules) and list-form `contains`."""
+
+    def __init__(self, *args, anchor: bool = False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.anchor = anchor
+
+    def _args(self, cond):
+        if not isinstance(cond, ConditionOR) or len(cond.args) < 2:
+            return None
+        if not all(isinstance(a, ConditionFieldEqualsValueExpression) for a in cond.args):
+            return None
+        if len({a.field for a in cond.args}) != 1:
+            return None
+        return cond.args
+
+    def _kind(self, cond):
+        args = self._args(cond)
+        if args is None:
+            return None
+        if all(_infix(a.value) is not None for a in args):
+            return "contains"
+        if self.anchor and all(_suffix(a.value) is not None for a in args):
+            return "endswith"
+        return None
+
+    def _re(self, text: str) -> str:
+        esc = "".join("\\" + c if c in RE_SPECIAL else c for c in text)
+        return esc.replace('"', '\\"')
+
+    def decide_convert_condition_as_in_expression(self, cond, state) -> bool:
+        return self._kind(cond) is not None or super().decide_convert_condition_as_in_expression(cond, state)
+
+    def convert_condition_as_in_expression(self, cond, state):
+        kind = self._kind(cond)
+        field = self.escape_and_quote_field(cond.args[0].field)
+        if kind == "contains":
+            vals = ", ".join(self.convert_value_str(SigmaString(_infix(a.value)), state) for a in cond.args)
+            return f"{field} contains ({vals})"
+        if kind == "endswith":
+            alts = "|".join(self._re(_suffix(a.value)) for a in cond.args)
+            return f'{field} matches "({alts})$"'
+        return super().convert_condition_as_in_expression(cond, state)
+
+    def convert_condition_field_eq_val_str(self, cond, state):
+        x = _suffix(cond.value) if self.anchor else None
+        if x is not None:
+            return f'{self.escape_and_quote_field(cond.field)} matches "{self._re(x)}$"'
+        return super().convert_condition_field_eq_val_str(cond, state)
+
+
+def tuning(raw: dict) -> str:
+    t = " ".join(str(raw.get("x_tuning") or "").split())
+    return f"Tuning: {t} " if t else ""
 
 
 class Literal(str):
@@ -89,7 +186,8 @@ yaml.add_representer(Literal, literal)
 
 def render(rule_path: Path) -> dict[str, str]:
     raw = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
-    query = SentinelOnePQBackend().convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
+    linux = str((raw.get("logsource") or {}).get("product", "")).lower() == "linux"
+    query = VisiPQ(anchor=linux).convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
     if len(query) != 1:
         raise SystemExit(f"{rule_path.name}: expected one query, got {len(query)}")
     name = name_of(rule_path)
@@ -102,19 +200,21 @@ def render(rule_path: Path) -> dict[str, str]:
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",
-            "usecase_plus": " ".join(f"{tenant_status(name)} Known false positives: {fps or 'none recorded'}. "
-                                     f"Source and test data: https://github.com/visiutrgv/visi-detections (sigma/{name}.yml).".split()),
+            "usecase_plus": " ".join(f"{tenant_status(name)} {tuning(raw)}Known false positives: {fps or 'none recorded'}. "
+                                     f"Source and test data: https://github.com/visiutrgv/visi-detections (sigma/{name}.yml, Sigma id {raw['id']}).".split()),
             "severity": SEVERITY.get(str(raw.get("level", "medium")), "Medium"),
             "expected_alert_scenario": " ".join(str(raw.get("x_expected_alert_scenario", raw["title"])).split()),
             "performance_impact": " ".join(str(raw.get("x_performance_impact", "Low - string matching on process events.")).split()),
             "tags": [w for w in dict.fromkeys(words) if w],
-            "version": f"v{raw.get('x_version', '1.0')}",
+            # every folder here is <name>-latest, as in ai-siem's other -latest detections
+            "version": "latest",
         }
     }
-    head = f"// {raw['title']}\n// VISI detections, Sigma id {raw['id']}. Apache-2.0.\n"
+    if "\n" in query[0]:
+        raise SystemExit(f"{rule_path.name}: the query has a newline, which the Custom Detection rules API rejects")
     return {
-        f"{name}-latest/{name}.conf": head + query[0] + "\n",
-        f"{name}-latest/metadata.yaml": yaml.dump(meta, sort_keys=False, allow_unicode=True, width=1000),
+        f"{name}-latest/{name}.conf": query[0] + "\n",
+        f"{name}-latest/metadata.yaml": yaml.dump(meta, sort_keys=False, allow_unicode=True, width=1 << 20),
     }
 
 

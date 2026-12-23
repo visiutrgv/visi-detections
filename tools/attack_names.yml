@@ -3,6 +3,7 @@
 T1059.006: "Command and Scripting Interpreter: Python"
 T1059.007: "Command and Scripting Interpreter: JavaScript"
 T1204.002: "User Execution: Malicious File"
+T1489: "Service Stop"
 T1496.001: "Resource Hijacking: Compute Hijacking"
 T1548.001: "Abuse Elevation Control Mechanism: Setuid and Setgid"
 T1562.001: "Impair Defenses: Disable or Modify Tools"
