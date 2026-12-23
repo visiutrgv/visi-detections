@@ -106,9 +106,10 @@ class Real(unittest.TestCase):
         self.assertIn(url.removeprefix(ub.MEDIA), paths)
         self.assertEqual(self.by[f"security_content/{XMRIG}"]["needs"], ["splunk_agreement", "attack_data_merged", "splunk_test"])
 
-    def test_sentinelone_says_it_is_untested_and_drops_our_licence(self):
+    def test_sentinelone_reports_the_tenant_test_and_drops_our_licence(self):
         x = self.by[f"ai-siem/{XMRIG}"]
-        self.assertIn("has not been run on a SentinelOne tenant", x["body"])
+        self.assertIn("The query was run on a SentinelOne tenant", x["body"])
+        self.assertNotIn("has not been run on a SentinelOne tenant", x["body"])
         folder = f"detections/community/{XMRIG}-latest"
         self.assertNotIn("Apache", self.text(x["id"], f"{folder}/{XMRIG}.conf"))
         self.assertEqual(yaml.safe_load(self.text(x["id"], f"{folder}/metadata.yaml"))["metadata_details"]["author"], "Damian Villarreal (VISI)")
@@ -165,6 +166,23 @@ class Changed(unittest.TestCase):
         b = self.build()
         self.assertIn("first drafted with Claude", b["sigma"]["body"])
         self.assertNotIn("@octocat", b["sigma"]["body"])
+
+    def drop_tenant_test(self, result=None):
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        if result is None:
+            doc.pop("s1_tenant_test", None)
+        else:
+            doc["s1_tenant_test"] = {"date": "2026-12-23", "result": result}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+
+    def test_without_a_tenant_test_sentinelone_says_it_is_untested(self):
+        self.drop_tenant_test()
+        self.assertIn("has not been run on a SentinelOne tenant", self.build()["ai-siem"]["body"])
+
+    def test_a_failed_tenant_test_blocks_sentinelone(self):
+        self.drop_tenant_test("fail")
+        self.assertIn("the query failed its test on a SentinelOne tenant", self.build()["ai-siem"]["blocked"])
 
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")

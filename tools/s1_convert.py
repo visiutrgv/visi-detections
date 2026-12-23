@@ -21,6 +21,10 @@ tests (review of Sentinel-One/ai-siem#181):
   case-insensitive match the regex would lose.
 - Several `contains` on one field become the list form, field contains
   ("a", "b"), which the PowerQuery linter prefers.
+- A Sigma `re` is case-sensitive, but PowerQuery `matches` ignores case
+  (review of Sentinel-One/ai-siem#183: `-h ssh` also matched `-H ssh`). For
+  Linux rules a Sigma `re` becomes `matches:matchcase`. Windows rules keep
+  `matches`, since Windows paths and most Windows command-line tools ignore case.
 
 The .conf holds only the one-line query: the Custom Detection rules API
 rejects a query with newlines, so the title and Sigma id are in metadata.yaml.
@@ -123,6 +127,9 @@ class VisiPQ(SentinelOnePQBackend):
     def __init__(self, *args, anchor: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self.anchor = anchor
+        if anchor:
+            # Sigma `re` is case-sensitive; plain PowerQuery `matches` ignores case
+            self.re_expression = '{field} matches:matchcase "{regex}"'
 
     def _args(self, cond):
         if not isinstance(cond, ConditionOR) or len(cond.args) < 2:
