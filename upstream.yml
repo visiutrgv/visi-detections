@@ -30,7 +30,7 @@
 - rule: linux_competing_cryptominer_purge
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/181
-  note: community STAR rule; a maintainer tested it on a SentinelOne lab tenant and asked for a one-line query and anchored paths; merged 2026-12-22
+  note: community STAR rule; a maintainer tested it on a SentinelOne lab tenant and asked for a one-line query and anchored paths; merged 2026-12-22; testing-note wording fixed in ai-siem#186 (merged); BusyBox killall sent in ai-siem#187, opened 2026-12-23
 - rule: linux_python_hidden_extensionless_script
   target: splunk/security_content
   url: https://github.com/splunk/security_content/pull/4538
