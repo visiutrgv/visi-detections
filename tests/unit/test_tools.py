@@ -558,3 +558,30 @@ class ReplayCliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BaselinePlatform(unittest.TestCase):
+    """The baseline is Linux hosts only: a rule for another platform skips it with a reason."""
+
+    def run_check(self, product):
+        import datetime as dt
+        import tempfile as _t
+        from types import SimpleNamespace
+        d = Path(_t.mkdtemp())
+        rule = d / "r.yml"
+        rule.write_text(f"title: t\nlogsource:\n    product: {product}\n    category: process_creation\n", encoding="utf-8")
+        lines = []
+
+        def files():
+            raise AssertionError("no chunk is read for a non-Linux rule")
+        base = SimpleNamespace(manifest=d / "manifest.yml", max_matches=0, files=files,
+                               chunks=[{"path": "x.gz", "host": "base-web-01", "events": 10, "start": dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc), "end": dt.datetime(2026, 12, 16, 1, tzinfo=dt.timezone.utc), "format": "sysmon_linux"}])
+        return sigma_test.check_baseline("r", rule, {}, base, Path("z"), SimpleNamespace(line=lines.append)), lines
+
+    def test_windows_rule_skips_the_linux_baseline(self):
+        (bad, block), lines = self.run_check("windows")
+        self.assertEqual(bad, 0)
+        self.assertEqual(block["status"], "skip")
+        self.assertIn("Linux only", block["skip_reason"])
+        self.assertIsNone(block["matches"])
+        self.assertTrue(lines[0].startswith("SKIP r baseline"), lines)

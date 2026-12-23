@@ -429,6 +429,16 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
         out.line(f"FAIL {name} baseline {label}: dataset.yml raises the baseline max_matches to {hi} without a reason")
         block["status"] = "fail"
         return 1, block
+    try:
+        product = ((yaml.safe_load(rule.read_text(encoding="utf-8")) or {}).get("logsource") or {}).get("product")
+    except (OSError, yaml.YAMLError, AttributeError):
+        product = None
+    if product != "linux":
+        # the baseline is Linux hosts only: replaying another platform's rule over it proves nothing
+        why = f"the baseline is Linux only; this is a {product or 'non-Linux'} rule"
+        out.line(f"SKIP {name} baseline {label}: {why}")
+        block.update(status="skip", skip_reason=why, chunks=0, events=0, matches=None)
+        return 0, block
     if not baseline.chunks:
         out.line(f"SKIP {name} baseline {label}: no baseline chunks collected yet")
         block["status"] = "skip"
