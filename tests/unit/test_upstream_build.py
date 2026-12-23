@@ -106,6 +106,17 @@ class Real(unittest.TestCase):
         self.assertIn(url.removeprefix(ub.MEDIA), paths)
         self.assertEqual(self.by[f"security_content/{XMRIG}"]["needs"], ["splunk_agreement", "attack_data_merged", "splunk_test"])
 
+    def test_splunk_detection_is_a_new_file_upstream(self):
+        """Version 1, created on the day it last changed, plain test name; the body names the dataset PR and ticks no lookup box."""
+        x = self.by[f"security_content/{XMRIG}"]
+        doc = yaml.safe_load(self.text(x["id"], f"detections/endpoint/{XMRIG}.yml"))
+        self.assertEqual(doc["version"], 1)
+        self.assertEqual(doc["creation_date"], doc["modification_date"])
+        self.assertEqual(doc["tests"][0]["name"], "True Positive Test")
+        self.assertIn("added in splunk/attack_data#", x["body"])
+        self.assertIn("- [ ] Confirm updates to lookups", x["body"])
+        self.assertIn(f"/tree/main/datasets/{XMRIG}", x["body"])
+
     def test_the_windows_miner_rule_finds_its_splunk_version(self):
         """Its file is named after the title, windows_..., as Splunk wants it."""
         name = "win_xmrig_style_miner_execution"

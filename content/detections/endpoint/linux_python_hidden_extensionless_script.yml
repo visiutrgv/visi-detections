@@ -1,12 +1,12 @@
 name: Linux Python Hidden Extensionless Script
 id: c25dff21-ef98-4217-a0ff-bd9c0092e921
-version: 2
+version: 3
 creation_date: '2026-12-15'
 modification_date: '2026-12-23'
 author: Damian Villarreal, VISI
 status: experimental
 type: Anomaly
-description: The following analytic detects a Python interpreter started with a single hidden, extensionless script in a home directory as its only argument, for example "python3 /home/<user>/.npl", "python3 /home/<user>/.sysinfo" or "python3 /home/<user>/.n2/pay". This is how the BeaverTail loader starts the InvisibleFerret Python backdoor in the DPRK "Contagious Interview" campaign, which targets developers and students with fake job-interview coding tasks and npm packages. The loader saves the next stage as a hidden file in the home directory, keeps its modules in a hidden folder such as .n2 and may run them with a bundled interpreter under a hidden .pyp folder. The search uses Sysmon for Linux process creation data mapped to the Endpoint data model and matches the interpreter (python, python2, python3, python3.N, or anything under /.pyp/), then a command line made of the interpreter, optional single-dash flags and one script path of the form /home/<user>/.<name> or /root/.<name>, or one level deeper inside such a hidden folder, with no extension. Python tool folders (.pyenv, .local, .venv, .virtualenvs, .cache, .vscode-server, .cursor-server, .nvm, .conda) and "-m" or "-c" runs are excluded. Raise the priority when the parent process is node, or a shell whose parent is node, or when the interpreter is under /.pyp/.
+description: The following analytic detects a Python interpreter started with a single hidden, extensionless script in a home directory, for example "python3 /home/<user>/.npl", "python3 /home/<user>/.sysinfo" or "python3 /home/<user>/.n2/pay". This is how the BeaverTail loader starts the InvisibleFerret Python backdoor in the DPRK "Contagious Interview" campaign, which targets developers and students with fake job-interview coding tasks and npm packages. On Linux the loader runs these scripts with the system python3; on Windows it uses a bundled interpreter under %USERPROFILE%\.pyp, so the search also accepts an interpreter under /.pyp/ in case a Linux build does the same, which has not been reported. It leverages Sysmon for Linux process creation data mapped to the Endpoint data model and matches a command line made of the interpreter, optional flags (single-dash flags such as -u or -Xutf8, and -W or -X followed by a value) and one script path of the form /home/<user>/.<name> or /root/.<name>, or one level deeper inside such a hidden folder, with no extension. Python tool folders (.pyenv, .local, .venv, .virtualenvs, .cache, .vscode-server, .cursor-server, .nvm, .conda) and "-m" or "-c" runs are excluded. If confirmed malicious, the host runs a backdoor that steals browser data, credentials and crypto wallets and gives the operator remote access.
 data_source:
     - Sysmon for Linux EventID 1
 search: |-
@@ -33,7 +33,7 @@ search: |-
     | `security_content_ctime(lastTime)`
     | `linux_python_hidden_extensionless_script_filter`
 how_to_implement: The detection is based on data that originates from Endpoint Detection and Response (EDR) agents. These agents are designed to provide security-related telemetry from the endpoints where the agent is installed. To implement this search, you must ingest logs that contain the process GUID, process name, process path, and parent process. Additionally, you must ingest complete command-line executions. These logs must be processed using the appropriate Splunk Technology Add-ons that are specific to the EDR product. The logs must also be mapped to the `Processes` node of the `Endpoint` data model. Use the Splunk Common Information Model (CIM) to normalize the field names and speed up the data modeling process.
-known_false_positives: Dotfile or bootstrap managers that run an extensionless hidden script with Python, users running a startup file such as ~/.pythonrc directly with Python, and personal scripts with a Python shebang kept one level deep in a hidden folder and run directly, such as ~/.bin/<tool>, ~/.scripts/<tool> or a global git hook ~/.githooks/pre-commit. Allow-list them by path in the filter macro.
+known_false_positives: Treat a result as more likely malicious when the parent process is node, or a shell whose parent is node. Dotfile or bootstrap managers that run an extensionless hidden script with Python, users running a startup file such as ~/.pythonrc directly with Python, and personal scripts with a Python shebang kept one level deep in a hidden folder and run directly, such as ~/.bin/<tool>, ~/.scripts/<tool> or a global git hook ~/.githooks/pre-commit. Allow-list them by path in the filter macro.
 references:
     - https://esentire.com/blog/bored-beavertail-invisibleferret-yacht-club-a-lazarus-lure-pt-2
     - https://any.run/cybersecurity-blog/invisibleferret-malware-analysis/
@@ -54,6 +54,11 @@ intermediate_findings:
           type: system
           score: 40
           message: Python ran the hidden extensionless script in $process$ on $dest$
+threat_objects:
+    - field: process_name
+      type: process_name
+    - field: parent_process_name
+      type: parent_process_name
 analytic_story:
     - Compromised Linux Host
 asset_type: Endpoint
