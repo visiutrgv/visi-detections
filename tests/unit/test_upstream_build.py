@@ -106,6 +106,15 @@ class Real(unittest.TestCase):
         self.assertIn(url.removeprefix(ub.MEDIA), paths)
         self.assertEqual(self.by[f"security_content/{XMRIG}"]["needs"], ["splunk_agreement", "attack_data_merged", "splunk_test"])
 
+    def test_the_windows_miner_rule_finds_its_splunk_version(self):
+        """Its file is named after the title, windows_..., as Splunk wants it."""
+        name = "win_xmrig_style_miner_execution"
+        x = self.by[f"security_content/{name}"]
+        self.assertEqual([f["path"] for f in x["files"]], ["detections/endpoint/windows_xmrig_style_miner_execution.yml"])
+        self.assertEqual(x["blocked"], [])
+        url = yaml.safe_load(self.text(x["id"], x["files"][0]["path"]))["tests"][0]["attack_data"][0]["data"]
+        self.assertIn(url.removeprefix(ub.MEDIA), [f["path"] for f in self.by[f"attack_data/{name}"]["files"]])
+
     def test_sentinelone_reports_the_tenant_test_and_drops_our_licence(self):
         x = self.by[f"ai-siem/{XMRIG}"]
         self.assertIn("The query was run on a SentinelOne tenant", x["body"])
@@ -116,7 +125,7 @@ class Real(unittest.TestCase):
 
     def test_a_rule_without_a_splunk_version_is_blocked(self):
         for x in self.m["submissions"]:
-            if x["target"] == "security_content" and not any((ROOT / "content" / "detections").rglob(f"{x['rule']}.yml")):
+            if x["target"] == "security_content" and ub.Rule(ROOT, x["rule"]).content is None:
                 self.assertTrue(any("no Splunk version" in b for b in x["blocked"]))
 
 

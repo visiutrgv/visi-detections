@@ -1,5 +1,6 @@
 # Test data for sigma/win_xmrig_style_miner_execution.yml, recorded with tools/record.py from emulation/win_xmrig_style_miner_execution.yaml.
 rule: win_xmrig_style_miner_execution
+splunk_detection: detections/endpoint/windows_xmrig_style_miner_execution.yml
 recorded: '2026-12-17T00:11:41Z'
 recorded_on: Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31 (tools/range/windows/recorder-setup.ps1)
 emulation: emulation/win_xmrig_style_miner_execution.yaml
