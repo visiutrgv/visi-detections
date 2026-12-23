@@ -34,3 +34,5 @@ s1_tenant_test:
     shell, whose command line listed the kill commands. The maintainer ran the query again
     after meminitsrv, hezb, bashirc and crypto-pool were added: it matched the same 13
     events, and nothing else on the lab tenant in the last 30 days.
+    After that test, the alias branch was widened on 2026-12-23 to also match a BusyBox
+    killall applet (command line "killall ..."), which this tenant test did not cover.
