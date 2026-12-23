@@ -1,14 +1,14 @@
 name: upstream submissions
-# Builds the pull requests that would offer our rules to SigmaHQ, Splunk, SentinelOne and Atomic Red Team
+# Builds the pull requests that would offer our rules to SigmaHQ, Splunk, SentinelOne, Elastic and Atomic Red Team
 # (tools/upstream_build.py) and puts them on the branch upstream-ready. This opens nothing:
 # VISI TIP reads that branch, and an officer approves each submission there before it is sent.
 # Weekly as well as on changes, because the overlap check depends on what upstream has by then.
 on:
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   pull_request:
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   schedule:
     - cron: "0 13 * * 2"
   workflow_dispatch:
@@ -22,6 +22,7 @@ jobs:
   build:
     name: Build the submissions
     runs-on: ubuntu-latest
+    timeout-minutes: 90  # Elastic's tests load and validate all of their rules: about 15 minutes, again after a rule that fails
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q "pyyaml>=6" sigma-cli "pySigma-validators-sigmahq==0.21.*" "pydantic>=2.14" ruamel.yaml typing_extensions
+      - run: pip install -q "pyyaml>=6" sigma-cli "pySigma-validators-sigmahq==0.21.*" "pydantic>=2.14" ruamel.yaml typing_extensions -r tools/requirements-elastic.txt
       - name: SigmaHQ's validator settings
         run: |
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/SigmaHQ/sigma.git /tmp/sigma
@@ -39,11 +40,27 @@ jobs:
         run: |
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/redcanaryco/atomic-red-team.git /tmp/atomic
           git -C /tmp/atomic sparse-checkout set atomic_red_team
+      - name: Elastic's own tests
+        run: |
+          git clone -q --depth 1 https://github.com/elastic/detection-rules.git /tmp/elastic
+          python -m venv /tmp/elastic/.venv
+          cd /tmp/elastic
+          .venv/bin/pip install -q '.[dev]'
+          .venv/bin/pip install -q lib/kibana lib/kql
+      - name: The Elastic rules on Elasticsearch
+        run: |
+          docker run -d --name es -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+            -e ES_JAVA_OPTS="-Xms1g -Xmx1g" docker.elastic.co/elasticsearch/elasticsearch:9.5.8
+          curl -s --retry 60 --retry-delay 2 --retry-all-errors --fail "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s"
+          # A rule that fails here is listed as not ready; the others go on.
+          python tools/elastic_test.py --url http://127.0.0.1:9200 --results /tmp/elastic.json || echo "::warning::not every Elastic rule passed on Elasticsearch"
+          test -s /tmp/elastic.json || echo '{}' > /tmp/elastic.json
+          docker rm -f es
       - name: Build
         run: |
           set -o pipefail
           python tools/upstream_build.py --out /tmp/upstream-ready --commit "$GITHUB_SHA" \
-            --dupes --cache /tmp/upstream --sigma-check /tmp/sigma --atomic-check /tmp/atomic | tee /tmp/list.txt
+            --dupes --cache /tmp/upstream --sigma-check /tmp/sigma --atomic-check /tmp/atomic --elastic-check /tmp/elastic --elastic-results /tmp/elastic.json | tee /tmp/list.txt
           test -s /tmp/upstream-ready/manifest.json
           { echo '```'; cat /tmp/list.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4

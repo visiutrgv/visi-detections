@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Find existing upstream detections that overlap one of our Sigma rules.
 
-Before offering a rule to SigmaHQ/sigma, splunk/security_content or
-Sentinel-One/ai-siem, check that it is not already there. This tool keeps a
+Before offering a rule to SigmaHQ/sigma, splunk/security_content,
+Sentinel-One/ai-siem or elastic/detection-rules, check that it is not already there. This tool keeps a
 shallow, sparse clone of each target in a cache directory, reads every
 detection in it, and scores each one against our rule:
 
@@ -59,11 +59,17 @@ TARGETS = {
         "branch": "main",
         "sparse": ["detections"],
     },
+    "elastic": {
+        "repo": "elastic/detection-rules",
+        "branch": "main",
+        "sparse": ["rules", "rules_building_block"],
+    },
 }
 ALIASES = {
     "sigmahq/sigma": "sigma", "sigmahq": "sigma",
     "splunk/security_content": "splunk", "security_content": "splunk",
     "sentinel-one/ai-siem": "s1", "ai-siem": "s1", "sentinelone": "s1",
+    "elastic/detection-rules": "elastic", "detection-rules": "elastic",
 }
 
 HIGH, MEDIUM, REPORT = 0.5, 0.3, 0.15
@@ -253,6 +259,51 @@ def read_s1(conf: Path, rel: str) -> Rule | None:
     return r
 
 
+EQL_REGEX = re.compile(r'\bregex~?\s*\(?\s*("""(?:.|\n)*?"""|"(?:[^"\\]|\\.)*")')
+EQL_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+KQL_WORD = re.compile(r"[\w.]\s*:\s*\(?\s*([\w*./\\-][^\s()\"]*)")
+ELASTIC_CATEGORY = re.compile(r"^\s*process where|event\.category\s*:\s*\"?process|logs-endpoint\.events\.process|\bprocess\.(?:args|command_line)\b", re.M)
+
+
+def read_elastic(path: Path, rel: str) -> Rule | None:
+    import tomllib  # Python 3.11 or later
+
+    try:
+        doc = tomllib.loads(path.read_text(encoding="utf-8")).get("rule") or {}
+    except Exception:
+        return None
+    query = str(doc.get("query") or "")
+    if not doc.get("name"):
+        return None
+    r = Rule(path=rel, title=str(doc["name"]), rid=str(doc.get("rule_id") or ""), stem=path.stem)
+    for threat in doc.get("threat") or []:
+        for t in threat.get("technique") or []:
+            subs = [str(s.get("id")).upper() for s in t.get("subtechnique") or []]
+            r.techniques |= set(subs) or {str(t.get("id")).upper()}
+    folder = path.parent.name
+    r.platform = folder if folder in ("linux", "windows", "macos") else ""
+    if not r.platform:  # building blocks, cross-platform and integration rules: what the query or the tags say
+        systems = set(re.findall(r'host\.os\.type\s*(?:==|:)\s*"?(linux|windows|macos)', query)) or {
+            str(t)[4:].lower() for t in doc.get("tags") or [] if str(t).startswith("OS: ")}
+        r.platform = systems.pop() if len(systems) == 1 else ""
+    if ELASTIC_CATEGORY.search(query):
+        r.category = "process_creation"
+    rest = query
+    for m in EQL_REGEX.finditer(query):
+        r.regexes.append(m.group(1).strip('"'))
+        rest = rest.replace(m.group(0), " ")
+    found = [m.group(1).replace("\\\\", "\\") for m in EQL_STRING.finditer(rest)]
+    if doc.get("language") == "kuery":
+        found += [m.group(1) for m in KQL_WORD.finditer(rest)]
+    # event.type == "start" and the like say what is read, not what is looked for.
+    plain = {"start", "exec", "exec_event", "processrollup2", "process", "linux", "windows", "macos"}
+    r.strings |= {n for n in map(norm, found) if len(n) >= 3 and n not in plain}
+    return r
+
+
+SERVICE_WORDS = {"systemctl", "service", "chkconfig", "update-rc.d", "start", "stop", "restart", "enable", "disable", "mask", "kill", "pkill", "killall", "sc", "net", "taskkill"}
+
+
 def load_target(name: str, root: Path) -> list[Rule]:
     rules = []
     if name == "sigma":
@@ -268,6 +319,11 @@ def load_target(name: str, root: Path) -> list[Rule]:
     elif name == "s1":
         for p in sorted(root.glob("detections/**/*.conf")):
             r = read_s1(p, p.relative_to(root).as_posix())
+            if r:
+                rules.append(r)
+    elif name == "elastic":
+        for p in sorted(root.glob("rules*/**/*.toml")):
+            r = read_elastic(p, p.relative_to(root).as_posix()) if "_deprecated" not in p.parts else None
             if r:
                 rules.append(r)
     return rules
@@ -413,9 +469,10 @@ def score(ours: Rule, theirs: Rule, corpus: Corpus) -> Hit:
     if theirs.platform and plat == 0:
         # Another platform: worth reading (the same strings may port), never a duplicate.
         s = min(s, HIGH - 0.01)
-    if len(shared) + len(rx_shared) >= 5 and tech > 0 and plat >= 1:
+    if len([x for x in shared + rx_shared if x not in SERVICE_WORDS]) >= 5 and tech > 0 and plat >= 1:
         # Five distinctive strings in common on the same platform and technique:
-        # the upstream rule already detects this; extend it.
+        # the upstream rule already detects this; extend it. The words every rule about
+        # stopping a service or process has are not distinctive.
         s = max(s, HIGH)
     return Hit(theirs, round(s, 3), tech, plat, round(jac, 3), round(ours_cov, 3), round(theirs_cov, 3), round(rx, 3),
                shared + [f"re:{x}" for x in rx_shared])
@@ -542,7 +599,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("rules", nargs="*", type=Path, help="Sigma rule files (default with --all: every rule in sigma/)")
     ap.add_argument("--all", action="store_true", help="check every rule in sigma/")
-    ap.add_argument("--target", action="append", default=[], help="sigma, splunk, s1 or all (repeatable; default all)")
+    ap.add_argument("--target", action="append", default=[], help="sigma, splunk, s1, elastic or all (repeatable; default all)")
     ap.add_argument("--cache", type=Path, default=Path(os.environ.get("VISI_UPSTREAM_CACHE", Path.home() / ".cache" / "visi-upstream")))
     ap.add_argument("--no-update", action="store_true", help="do not fetch; use the cached clones as they are")
     ap.add_argument("--top", type=int, default=10, help="candidates per target in the report")

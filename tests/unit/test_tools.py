@@ -187,7 +187,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_upstream_yml(self):
         entries = yaml.safe_load((ROOT / "upstream.yml").read_text(encoding="utf-8"))
-        targets = {"SigmaHQ/sigma", "splunk/security_content", "splunk/attack_data", "Sentinel-One/ai-siem", "redcanaryco/atomic-red-team"}
+        targets = {"SigmaHQ/sigma", "splunk/security_content", "splunk/attack_data", "Sentinel-One/ai-siem", "redcanaryco/atomic-red-team", "elastic/detection-rules"}
         rules = {p.stem for p in (ROOT / "sigma").glob("*.yml")}
         self.assertIsInstance(entries, list)
         for e in entries:
