@@ -22,3 +22,19 @@ benign:
 also_recorded:
 - tp-auditd.log
 - benign-auditd.log
+s1_tenant_test:
+  date: '2026-12-23'
+  result: pass
+  by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#182
+  notes: >-
+    Real-time Custom Detection rule on a SentinelOne lab site, from an Ubuntu 24.04 host
+    with the agent, using harmless stand-in scripts. It matched all 4 positive cases
+    (python3 ~/.<name>, python3 -u ~/.<dir>/pay, a copy of Python under ~/.pyp/ running
+    ~/.<name>, and python3 /root/.<name>) and none of the 4 negative cases (a .py script
+    in a hidden folder, a script under ~/.local/, python3 -c, and sh ~/.<name>). The
+    agent reports /usr/bin/python3 as /usr/bin/python3.12, which the interpreter check
+    matches. The four positive cases shared one parent and raised a single alert. Over the
+    30 days before the test the query matched nothing on the lab tenant (about 300 Linux
+    Python process starts). Since the test the query uses matches:matchcase for its
+    regexes, as the Sigma rule's regexes are case-sensitive, and also accepts -W and -X
+    with a value.

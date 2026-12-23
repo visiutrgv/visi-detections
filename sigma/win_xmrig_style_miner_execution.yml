@@ -4,31 +4,31 @@ status: experimental
 description: |
     Detects a Windows process started with the command line of an XMRig-style Monero miner,
     renamed or not. Any one of four branches fires:
-    (1) miner-only flags: a stratum+tcp/ssl/udp pool URL, --donate-level,
+    (1) miner-only flags: a stratum+tcp or stratum+ssl pool URL, --donate-level,
     --cpu-max-threads-hint, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm,
     or the RandomX huge-page and MSR options;
-    (2) a pool given as host:port on a common stratum port (3333, 4444, 5555, 7777, 14433,
-    14444, 45700) after -o or --url, together with -u or --user;
+    (2) a pool given as host:port on a common stratum port after -o or --url, together
+    with -u or --user: ports current Monero pools publish (3333, 5555, 7777, 9000, 10300,
+    10343, 13333, 14444, 15555, 17777, 19999, 33333) and ports seen in older miner logs
+    (4444, 14433, 45700);
     (3) a binary named xmrig.exe run from a JSON config file (-c or --config);
     (4) a renamed miner in a user-writable folder (%TEMP%, %APPDATA%, C:\Windows\Temp,
     C:\Users\Public, C:\ProgramData, C:\PerfLogs) given a pool as host:port on any port
     after -o or --url, together with -u or --user.
     It is the Windows counterpart of VISI's Linux XMRig-style miner rule, and extends
-    SigmaHQ's Windows crypto mining command-line indicators with the TLS and UDP stratum
-    schemes, IP:port pools, the thread-hint and RandomX flags, config-driven runs and
+    SigmaHQ's Windows crypto mining command-line indicators with the TLS stratum scheme,
+    IP:port pools, the thread-hint and RandomX flags, config-driven runs and
     pools on ordinary ports when the binary sits where droppers put it.
     Not covered by a single event: a renamed binary run with only '-c config.json' or with
     no arguments at all (the config holds the pool), and miners started through a service
     or scheduled task whose arguments live in the registry. Hunt for those as a process in
     a user-writable folder that then holds a CPU for minutes.
-    Tuning note: a host with this alert usually has more than one hit within minutes (the
-    miner, its cmd /c or PowerShell launcher, scheduled-task re-launches). Raising the
-    alert only when a host has two or more hits in 10 minutes cuts one-off analyst searches.
 references:
     - https://xmrig.com/docs/miner/command-line-options
     - https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-16
+modified: 2026-12-23
 tags:
     - attack.impact
     - attack.t1496.001
@@ -40,7 +40,6 @@ detection:
         CommandLine|contains:
             - 'stratum+tcp://'
             - 'stratum+ssl://'
-            - 'stratum+udp://'
             - '--donate-level'
             - '--cpu-max-threads-hint'
             - '--randomx-1gb-pages'
@@ -55,7 +54,7 @@ detection:
             - ' -a rx/0'
             - '--nicehash'
     selection_pool_url:
-        CommandLine|re: '\s(-o|--url)[= ]\x22?\S+:(3333|4444|5555|7777|14433|14444|45700)(\s|/|\x22|$)'
+        CommandLine|re: '\s(-o|--url)[= ]\x22?\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|\x22|$)'
     selection_pool_user:
         CommandLine|contains:
             - ' -u '
@@ -78,7 +77,7 @@ detection:
             - ':\ProgramData\'
             - ':\PerfLogs\'
     selection_writable_pool:
-        CommandLine|re: '\s(-o|--url)[= ]\x22?(stratum\+(tcp|ssl|udp)://)?[A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5}(\s|/|\x22|$)'
+        CommandLine|re: '\s(-o|--url)[= ]\x22?(stratum\+(tcp|ssl)://)?[A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5}(\s|/|\x22|$)'
     condition: >
         selection_flags
         or (selection_pool_url and selection_pool_user)
@@ -92,4 +91,11 @@ falsepositives:
     - Clients such as curl.exe given --url http://host:3333/ together with -u user:pass
 level: high
 x_expected_alert_scenario: A process on a Windows host was started with XMRig miner arguments (a stratum or IP:port pool with a wallet user, donate-level, thread-hint or RandomX flags, an xmrig.exe config file, or a pool and wallet from a binary in a user-writable folder).
+x_tuning: >-
+    A host with this alert usually has more than one hit within minutes: the miner, its
+    cmd /c or PowerShell launcher, whose command line carries the same arguments, and
+    scheduled-task re-launches. SentinelOne groups real-time alerts by source storyline; to
+    stop one host raising a burst, set a cool-off on the rule
+    (coolOffSettings.renotifyMinutes, for example 60). Counting two or more hits in 10
+    minutes needs a scheduled PowerQuery rule instead of a real-time one.
 x_performance_impact: Low - substring matching and two bounded regexes on the process command line.

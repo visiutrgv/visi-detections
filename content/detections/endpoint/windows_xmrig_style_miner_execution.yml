@@ -6,13 +6,13 @@ modification_date: '2026-12-23'
 author: Damian Villarreal, VISI
 status: experimental
 type: TTP
-description: The following analytic detects a Windows process started with the command line of an XMRig-style Monero miner, whether the binary is named xmrig.exe or renamed. It fires on any of four branches. First, miner-only flags in the command line, such as a stratum+tcp, stratum+ssl or stratum+udp pool URL, --donate-level, --cpu-max-threads-hint, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm, or the RandomX huge-page and MSR options (--randomx-1gb-pages, --randomx-wrmsr, --randomx-no-rdmsr, --huge-pages-jit). Second, a pool given as host:port on a common stratum port (3333, 4444, 5555, 7777, 14433, 14444, 45700) after -o or --url, together with -u or --user. Third, a binary named xmrig.exe run from a JSON config file with -c or --config. Fourth, a process in a user-writable folder (AppData\Local\Temp, AppData\Roaming, Windows\Temp, Users\Public, ProgramData, PerfLogs) given a pool as host:port on any port after -o or --url, together with -u or --user. If confirmed malicious, the host runs an attacker's program and its CPU time is being stolen, and the same access can be used for worse. A renamed binary run with only "-c config.json" or with no arguments, and a miner started through a service or scheduled task whose arguments live in the registry, are not caught by a single event; hunt for processes in a user-writable folder that keep a CPU busy. If the alert is too noisy, raise it only when a host has two or more hits within 10 minutes, since a real miner usually shows up with its launcher (cmd /c, PowerShell, scheduled task) and is relaunched.
+description: The following analytic detects a Windows process started with the command line of an XMRig-style Monero miner, whether the binary is named xmrig.exe or renamed. It fires on any of four branches. First, miner-only flags in the command line, such as a stratum+tcp or stratum+ssl pool URL, --donate-level, --cpu-max-threads-hint, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm, or the RandomX huge-page and MSR options (--randomx-1gb-pages, --randomx-wrmsr, --randomx-no-rdmsr, --huge-pages-jit). Second, a pool given as host:port on a common stratum port (3333, 5555, 7777, 9000, 10300, 10343, 13333, 14444, 15555, 17777, 19999 and 33333, which current Monero pools publish, and 4444, 14433 and 45700 from older miner logs) after -o or --url, together with -u or --user. Third, a binary named xmrig.exe run from a JSON config file with -c or --config. Fourth, a process in a user-writable folder (AppData\Local\Temp, AppData\Roaming, Windows\Temp, Users\Public, ProgramData, PerfLogs) given a pool as host:port on any port after -o or --url, together with -u or --user. If confirmed malicious, the host runs an attacker's program and its CPU time is being stolen, and the same access can be used for worse. A renamed binary run with only "-c config.json" or with no arguments, and a miner started through a service or scheduled task whose arguments live in the registry, are not caught by a single event; hunt for processes in a user-writable folder that keep a CPU busy. If the alert is too noisy, raise it only when a host has two or more hits within 10 minutes, since a real miner usually shows up with its launcher (cmd /c, PowerShell, scheduled task) and is relaunched.
 data_source:
     - Sysmon EventID 1
 search: |-
     | tstats `security_content_summariesonly` count min(_time) as firstTime max(_time) as lastTime FROM datamodel=Endpoint.Processes
       WHERE (
-            Processes.process IN ("*stratum+tcp://*", "*stratum+ssl://*", "*stratum+udp://*", "*--donate-level*", "*--cpu-max-threads-hint*", "*--randomx-*", "*--huge-pages-jit*", "*--cpu-priority*", "*--coin*monero*", "*--algo*rx/0*", "* -a rx/0*", "*--nicehash*", "*:3333*", "*:4444*", "*:5555*", "*:7777*", "*:14433*", "*:14444*", "*:45700*")
+            Processes.process IN ("*stratum+tcp://*", "*stratum+ssl://*", "*--donate-level*", "*--cpu-max-threads-hint*", "*--randomx-*", "*--huge-pages-jit*", "*--cpu-priority*", "*--coin*monero*", "*--algo*rx/0*", "* -a rx/0*", "*--nicehash*", "*:3333*", "*:4444*", "*:5555*", "*:7777*", "*:9000*", "*:10300*", "*:10343*", "*:13333*", "*:14433*", "*:14444*", "*:15555*", "*:17777*", "*:19999*", "*:45700*")
             OR
             Processes.process_path = "*\\xmrig.exe"
             OR
@@ -31,11 +31,11 @@ search: |-
          Processes.user_id Processes.vendor_product
     | `drop_dm_object_name(Processes)`
     | eval process_path = coalesce(process_path, "")
-    | where match(process, "(?i)(stratum\+(tcp|ssl|udp)://|--donate-level|--cpu-max-threads-hint|--randomx-(1gb-pages|wrmsr|no-rdmsr)|--huge-pages-jit|--cpu-priority|--coin[= ]monero|--algo[= ]rx/0| -a rx/0|--nicehash)")
-        OR (match(process, "\s(-o|--url)[= ]\S+:(3333|4444|5555|7777|14433|14444|45700)(\s|/|\x22|$)") AND match(process, "(?i)( -u | --user | --user=)"))
+    | where match(process, "(?i)(stratum\+(tcp|ssl)://|--donate-level|--cpu-max-threads-hint|--randomx-(1gb-pages|wrmsr|no-rdmsr)|--huge-pages-jit|--cpu-priority|--coin[= ]monero|--algo[= ]rx/0| -a rx/0|--nicehash)")
+        OR (match(process, "\s(-o|--url)[= ]\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|\x22|$)") AND match(process, "(?i)( -u | --user | --user=)"))
         OR (match(process_path, "(?i)\\\\xmrig\.exe$") AND match(process, "(?i)( -c | --config)") AND match(process, "(?i)\.json"))
         OR (match(process_path, "(?i)(\\\\AppData\\\\Local\\\\Temp\\\\|\\\\AppData\\\\Roaming\\\\|\\\\Windows\\\\Temp\\\\|:\\\\Users\\\\Public\\\\|:\\\\ProgramData\\\\|:\\\\PerfLogs\\\\)")
-            AND match(process, "\s(-o|--url)[= ]\x22?(stratum\+(tcp|ssl|udp)://)?[A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5}(\s|/|\x22|$)")
+            AND match(process, "\s(-o|--url)[= ]\x22?(stratum\+(tcp|ssl)://)?[A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5}(\s|/|\x22|$)")
             AND match(process, "(?i)( -u | --user | --user=)"))
     | `security_content_ctime(firstTime)`
     | `security_content_ctime(lastTime)`

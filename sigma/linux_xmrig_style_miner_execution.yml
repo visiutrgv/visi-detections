@@ -4,24 +4,23 @@ status: experimental
 description: |
     Detects a Linux process started with the command line of an XMRig-style Monero miner,
     renamed or not. Any one of four branches fires:
-    (1) miner-only flags: a stratum+tcp/ssl/udp pool URL, --donate-level, --cpu-priority,
+    (1) miner-only flags: a stratum+tcp or stratum+ssl pool URL, --donate-level, --cpu-priority,
     --nicehash, --coin monero, the rx/0 algorithm, the RandomX huge-page and MSR options,
     or the 'modprobe msr allow_writes=on' child XMRig spawns as root;
-    (2) a pool given as host:port on a common stratum port (3333, 4444, 5555, 7777, 14433,
-    14444, 45700) after -o or --url, together with -u or --user;
+    (2) a pool given as host:port on a common stratum port after -o or --url, together
+    with -u or --user: ports current Monero pools publish (3333, 5555, 7777, 9000, 10300,
+    10343, 13333, 14444, 15555, 17777, 19999, 33333) and ports seen in older miner logs
+    (4444, 14433, 45700);
     (3) a binary named xmrig run from a JSON config file (-c or --config);
     (4) the '-h ssh' process-name masquerade of the 2026 botnet build of XMRig 6.25.0 (-h
     followed by the bare word ssh, case-sensitive, so docker -H ssh://host and
     psql -h ssh-gw do not match), when the image is not the real ssh client.
-    It extends SigmaHQ's Linux Crypto Mining Indicators with the TLS and UDP stratum
-    schemes, IP:port pools, the RandomX and huge-page flags, config-driven runs and the
+    It extends SigmaHQ's Linux Crypto Mining Indicators with the TLS stratum scheme,
+    IP:port pools, the RandomX and huge-page flags, config-driven runs and the
     ssh masquerade.
     Not covered by a single event: a renamed binary run with only '-c config.json' or with
     no arguments at all (the config holds the pool). Hunt for those as a process started
     from /tmp, /var/tmp, /dev/shm or a hidden directory that then holds a CPU for minutes.
-    Tuning note: a host with this alert usually has more than one hit within minutes (the
-    miner, its nohup or runuser wrapper, cron re-launches every few minutes). Raising the
-    alert only when a host has two or more hits in 10 minutes cuts one-off analyst greps.
 references:
     - https://xmrig.com/docs/miner/command-line-options
     - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
@@ -29,6 +28,7 @@ references:
     - https://github.com/SigmaHQ/sigma/blob/master/rules/linux/process_creation/proc_creation_lnx_crypto_mining.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-15
+modified: 2026-12-23
 tags:
     - attack.impact
     - attack.t1496.001
@@ -40,7 +40,6 @@ detection:
         CommandLine|contains:
             - 'stratum+tcp://'
             - 'stratum+ssl://'
-            - 'stratum+udp://'
             - '--donate-level'
             - '--randomx-1gb-pages'
             - '--randomx-wrmsr'
@@ -56,7 +55,7 @@ detection:
             - '--nicehash'
             - 'modprobe msr allow_writes=on'
     selection_pool_url:
-        CommandLine|re: '\s(-o|--url)[= ]\S+:(3333|4444|5555|7777|14433|14444|45700)(\s|/|$)'
+        CommandLine|re: '\s(-o|--url)[= ]\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|$)'
     selection_pool_user:
         CommandLine|contains:
             - ' -u '
@@ -90,4 +89,13 @@ falsepositives:
     - curl or a similar client given --url http://host:3333/ together with -u user:pass
 level: high
 x_expected_alert_scenario: A process on a Linux host was started with XMRig miner arguments (a stratum or IP:port pool with a wallet user, donate-level, RandomX or MSR flags, an xmrig config file, or the -h ssh masquerade).
-x_performance_impact: Low - substring matching and one bounded regex on the process command line.
+x_tuning: >-
+    A host with this alert usually has more than one hit within minutes: the miner, the
+    wrapper that started it (sudo, systemd-run, nohup, runuser), whose command line carries
+    the same arguments, and cron re-launches. SentinelOne groups real-time alerts by source
+    storyline; to stop one host raising a burst, set a cool-off on the rule
+    (coolOffSettings.renotifyMinutes, for example 60). Counting two or more hits in 10
+    minutes needs a scheduled PowerQuery rule instead of a real-time one. On a host whose
+    agent is in protect mode, its own behavioral engine may also detect the miner, so this
+    alert can sit next to a native threat for the same activity.
+x_performance_impact: Low - substring matching and two bounded regexes on the process command line.
