@@ -44,6 +44,10 @@
   url: https://github.com/Sentinel-One/ai-siem/pull/182
   note: community STAR rule, not tested on a tenant; opened 2026-12-22
 - rule: win_xmrig_style_miner_execution
+  target: splunk/security_content
+  url: null
+  note: new detection, test reads the attack_data dataset; prepared, not opened
+- rule: win_xmrig_style_miner_execution
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/184
   note: community STAR rule, not tested on a tenant; opened 2026-12-22

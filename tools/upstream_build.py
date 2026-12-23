@@ -142,7 +142,10 @@ class Rule:
         self.author = str(self.sigma.get("author") or "")
         self.date = str(self.sigma.get("modified") or self.sigma.get("date") or "")
         self.ai = bool(self.sigma.get("x_visi_ai_drafted"))
-        self.content = next(iter(sorted((root / "content" / "detections").rglob(f"{name}.yml"))), None)
+        # Splunk names a file after its title, so ours can differ from the rule's name (win_ and windows_).
+        named = self.dataset.get("splunk_detection")
+        found = [root / "content" / named] if named else sorted((root / "content" / "detections").rglob(f"{name}.yml"))
+        self.content = next((p for p in found if p.is_file()), None)
         self.s1 = root / "sentinelone" / f"{name}-latest"
 
     @property

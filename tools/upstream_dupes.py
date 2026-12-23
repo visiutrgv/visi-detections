@@ -435,7 +435,9 @@ def our_ids(rule_path: Path, target: str) -> tuple[set[str], set[str]]:
     r = read_sigma(rule_path, rule_path.name)
     ids, names = {r.rid}, {norm(r.title), norm(r.stem)}
     if target == "splunk":
-        p = ROOT / "content" / "detections" / "endpoint" / f"{rule_path.stem}.yml"
+        about = ROOT / "datasets" / rule_path.stem / "dataset.yml"
+        named = (yaml.safe_load(about.read_text(encoding="utf-8")) or {}).get("splunk_detection") if about.exists() else None
+        p = ROOT / "content" / (named or f"detections/endpoint/{rule_path.stem}.yml")
         if p.exists():
             d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
             ids.add(str(d.get("id", "")))
