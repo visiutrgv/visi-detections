@@ -85,6 +85,24 @@ class ScoreTests(unittest.TestCase):
         """)
         self.assertLess(ud.score(OURS, theirs, self.corpus(OURS, theirs)).score, ud.HIGH)
 
+    def test_five_words_about_stopping_a_service_are_not_five_distinctive_strings(self):
+        def named(title, words):
+            return sigma(f"""
+                title: {title}
+                tags: [attack.t1489]
+                logsource: {{product: linux, category: process_creation}}
+                detection:
+                    s: {{CommandLine|contains: {words}}}
+                    condition: s
+            """)
+        stop = ["systemctl", "stop", "disable", "kill", "mask"]
+        keys = [".aws/credentials", ".azure/", "gcloud/", "access_key", "accesskeyid"]
+        more = [f"other{n}word" for n in range(12)]
+        for shared, high in ((stop, False), (keys, True)):
+            ours, theirs = named("A", shared + more), named("B", shared + ["something", "else", "entirely"])
+            crowd = [named(f"C{n}", shared) for n in range(6)]  # upstream uses these strings often
+            self.assertEqual(ud.score(ours, theirs, self.corpus(ours, theirs, *crowd)).score >= ud.HIGH, high, shared)
+
     def test_one_generic_string_is_low(self):
         theirs = sigma("""
             title: Config file

@@ -1,0 +1,175 @@
+"""tools/elastic_convert.py: how a Sigma rule reads as an Elastic one. That the queries find the same
+events is tested on a real Elasticsearch by tools/elastic_test.py."""
+
+from __future__ import annotations
+
+import re
+import sys
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import elastic_convert as ec  # noqa: E402
+import elastic_test as et  # noqa: E402
+
+HEAD = """title: A test rule
+id: 00000000-0000-4000-8000-000000000001
+status: experimental
+description: Detects a "thing" in C:\\Temp. More text.
+author: Someone Else (VISI)
+date: 2026-12-01
+tags:
+    - attack.execution
+    - attack.t1059.004
+logsource:
+    product: {product}
+    category: {category}
+detection:
+{detection}
+    condition: {condition}
+level: high
+"""
+
+
+def rule(detection: str, product="linux", category="process_creation", condition="s") -> str:
+    return HEAD.format(product=product, category=category, condition=condition, detection="\n".join("    " + x for x in detection.strip("\n").splitlines()))
+
+
+def query(detection: str, **more) -> str:
+    text = ec.query_of(ec.render(rule(detection, **more), "linux_a_test")[1])
+    return " ".join(text.split("ProcessRollup2\") and\n" if "ProcessRollup2" in text else "\"start\" and\n", 1)[1].split())
+
+
+class Values(unittest.TestCase):
+    def test_strings_ignore_case_and_an_image_ending_is_a_name(self):
+        self.assertEqual(query("s:\n    Image|endswith: '/pkill'"), 'process.name : "pkill"')
+        self.assertEqual(query("s:\n    Image|endswith: 'kill'"), 'process.executable : "*kill"')
+        self.assertEqual(query("s:\n    Image|endswith: '/a/b'"), 'process.executable : "*/a/b"')
+        self.assertEqual(query("s:\n    ParentImage|endswith: '\\cmd.exe'", product="windows"), 'process.parent.name : "cmd.exe"')
+        self.assertEqual(query("s:\n    CommandLine|contains: ' -u '"), 'process.command_line : "* -u *"')
+        self.assertEqual(query("s:\n    CommandLine|contains|cased: 'Ab'"), 'process.command_line like "*Ab*"')
+
+    def test_one_field_becomes_one_list(self):
+        self.assertEqual(query("s:\n    CommandLine|contains:\n        - 'a \"b'\n        - 'c\\d'"), r'process.command_line : ("*a \"b*", "*c\\d*")')
+
+    def test_a_literal_wildcard_becomes_a_regular_expression(self):
+        self.assertEqual(query("s:\n    CommandLine|contains: 'rm \\*.log'"), r'process.command_line regex~ """.*rm \*\.log.*"""')
+
+    def test_not_and_missing_fields(self):
+        q = query("s:\n    CommandLine: 'x'\nf:\n    ParentCommandLine|contains: 'y'\ng:\n    OriginalFileName: null", condition="s and not f and not g")
+        self.assertEqual(q, 'process.command_line : "x" and not ?process.parent.command_line : "*y*" and not ?process.pe.original_file_name == null')
+
+    def test_what_cannot_mean_the_same_is_refused(self):
+        for detection, more, why in (
+            ("s:\n    Hashes|contains: 'x'", {}, "no Elastic field for Hashes"),
+            ("s:\n    - 'word'", {}, "without a field"),
+            ("s:\n    CommandLine|re: 'a(?=b)'", {}, "egular expression"),
+            ("s:\n    CommandLine|re: '(a)\\1'", {}, "egular expression"),
+            ("s:\n    CommandLine|re: '\\bx'", {}, "regular expression with at"),
+            ("s:\n    CommandLine|re: 'a^b'", {}, "regular expression with at"),
+            ("s:\n    CommandLine|re: '(?i)a'", {}, "flags inside"),
+            ("s:\n    CommandLine|re|m: '^a'", {}, "m or s flag"),
+            ("s:\n    CommandLine: 'x'", {"category": "file_event"}, "only Linux and Windows process_creation"),
+            ("s:\n    CommandLine: 'x'", {"product": "macos"}, "only Linux and Windows process_creation"),
+            ("s:\n    CommandLine|re: 'rm[[:space:]]+-rf'", {}, "named class"),
+            ("s:\n    CommandLine|re: 'rm[^[:space:]]+x'", {}, "named class"),
+            ("s:\n    ParentCommandLine|re: '^-?$'", {}, "an empty value matches"),
+            ("s:\n    CommandLine|expand: '%admins%'", {}, "placeholder"),
+            ("s:\n    CommandLine|contains: \"'''\"", {}, "three single quotes"),
+            ("s:\n    CommandLine|contains: \"a\\\\*\\tb\"", {}, "control character"),
+        ):
+            with self.assertRaisesRegex(ec.ConvertError, why, msg=detection):
+                ec.render(rule(detection, **more), "linux_a_test")
+
+
+    def test_blank_values_numbers_and_the_other_systems_separator(self):
+        q = query("s:\n    CommandLine: 4\nf:\n    ParentCommandLine:\n        - ''\n        - 'y'", condition="s and not f")
+        self.assertEqual(q, 'process.command_line : "4" and not ( (?process.parent.command_line == null or ?process.parent.command_line : "") or ?process.parent.command_line : "y" )')
+        self.assertEqual(query("s:\n    Image|endswith: '\\foo'"), 'process.executable : "*\\\\foo"')
+
+    def test_a_rule_missing_a_part_is_refused_not_crashed_on(self):
+        good = rule("s:\n    CommandLine: 'x'")
+        for text, why in ((good.replace("id: 0", "x: 0"), "no id"), (good.replace("date: ", "x_date: "), "no date"), (good + "---\ntitle: two\n", "does not know this rule's form")):
+            with self.assertRaisesRegex(ec.ConvertError, why):
+                ec.render(text, "linux_a_test")
+
+    def test_the_description_keeps_abbreviations_and_quotes(self):
+        text = rule("s:\n    CommandLine: 'x'").replace("description: Detects a \"thing\" in C:\\Temp. More text.", "description: 'Detects \"x\" in C:\\Temp, e.g. PowerShell. More.'")
+        self.assertEqual(tomllib.loads(ec.render(text, "linux_a_test")[1])["rule"]["description"].strip(), 'Detects "x" in C:\\Temp, e.g. PowerShell.')
+        self.assertEqual(tomllib.loads("x = " + ec.toml_text('a\\t """b"""'))["x"].strip(), "a\\t ''b''")
+
+
+class Expressions(unittest.TestCase):
+    def test_anchors_become_open_or_closed_ends(self):
+        for python, lucene in ((r"a", ".*a.*"), (r"^a$", "a"), (r"^a", "a.*"), (r"a(\s|/|$)", r".*a(\s.*|/.*)?"), (r"(^|\s)x$", r"(.*\s)?x"),
+                               (r"^(a|b)c", "([ab])c.*"), (r"[\w-]+", r".*[\w\-]+.*"), (r"\x22~", r'.*\"\~.*'), (r"(?:ab)+?c", ".*(ab)+c.*"), (r"x{2,}", ".*x{2,}.*")):
+            self.assertEqual(ec.Regex(python).text, lucene, python)
+
+    def test_they_match_what_python_matches(self):
+        # Without the escapes only Lucene knows, the result is also a Python expression for the whole value.
+        for p in et.AWKWARD:
+            for nocase in (0, re.I):
+                rx = re.compile(ec.Regex(p, bool(nocase)).text, re.S | nocase)
+                for s in et.STRINGS:
+                    if not s.endswith("\n"):
+                        self.assertEqual(bool(rx.fullmatch(s)), bool(re.search(p, s, re.S | nocase)), (p, s))
+
+    def test_a_range_without_case_names_both_cases(self):
+        self.assertEqual(ec.Regex("^[a-c]$", True).text, "[a-cA-C]")
+        self.assertEqual(ec.Regex("^[X-c]$", True).text, "[X-cx-zA-C]")
+        self.assertEqual(ec.Regex("^[a-c0-9]$").text, "[a-c0-9]")
+        self.assertEqual(ec.Regex("^[^a_]$", True).text, "[^aA_]")
+
+    def test_a_bracket_in_a_class_is_no_named_class(self):
+        self.assertEqual(ec.Regex(r"^[[(]x$").text, r"[\[\(]x")
+        self.assertEqual(ec.Regex(r"^[]:[.]x$").text, r"[\]:\[\.]x")
+
+
+class File(unittest.TestCase):
+    def test_our_rules_are_complete_and_say_what_the_sigma_rule_says(self):
+        names = set()
+        for path in sorted((ROOT / "sigma").glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            try:
+                where, toml = ec.render(text, path.stem, ("A Person",))
+            except ec.ConvertError:
+                continue  # listed as blocked by upstream_build.py
+            sigma = ec.yaml.safe_load(text)
+            doc = tomllib.loads(toml)
+            r = doc["rule"]
+            names.add(where.split("/")[-1])
+            self.assertRegex(where, r"^rules/(linux|windows)/[a-z0-9_]+\.toml$")
+            self.assertEqual((r["author"], r["name"], r["severity"]), (["Elastic", "A Person"], sigma["title"], sigma["level"]))
+            self.assertEqual(r["references"], sigma["references"])
+            self.assertEqual(len(r["false_positives"]), len(sigma["falsepositives"]))
+            self.assertIn(f"### Investigating {r['name']}\n", r["note"])
+            self.assertNotIn("SentinelOne", r["note"])
+            self.assertLessEqual({str(t)[7:].upper() for t in sigma["tags"] if str(t).startswith("attack.t")},
+                                 {x["id"] for t in r["threat"] for q in t["technique"] for x in [q, *q.get("subtechnique", [])]})
+        self.assertGreaterEqual(len(names), 4)
+
+    def test_backslashes_and_quotes_survive(self):
+        _, toml = ec.render(rule("s:\n    CommandLine: 'x'"), "linux_a_test")
+        self.assertEqual(tomllib.loads(toml)["rule"]["description"].strip(), 'Detects a "thing" in C:\\Temp.')
+
+    def test_the_author_and_our_own_keys_change_nothing(self):
+        text = rule("s:\n    CommandLine: 'x'")
+        self.assertEqual(ec.render(text, "linux_a_test"), ec.render(text.replace("Someone Else", "Another") + "x_visi_ai_drafted: true\n", "linux_a_test"))
+
+    def test_a_technique_needs_one_of_the_rules_tactics(self):
+        with self.assertRaisesRegex(ec.ConvertError, "none of the rule's tactics"):
+            ec.render(rule("s:\n    CommandLine: 'x'").replace("attack.execution", "attack.impact"), "linux_a_test")
+
+
+class Events(unittest.TestCase):
+    def test_sysmon_becomes_a_process_event(self):
+        d = et.read_log(ROOT / "datasets" / "win_xmrig_style_miner_execution" / "tp-sysmon_windows.log")
+        doc = et.ecs(d[0], "windows")
+        self.assertEqual(doc["process"]["name"], doc["process"]["executable"].split("\\")[-1])
+        self.assertEqual((doc["host"]["os"]["type"], doc["event"]["type"]), ("windows", ["start"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

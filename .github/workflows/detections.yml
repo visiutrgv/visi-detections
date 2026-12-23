@@ -61,6 +61,32 @@ jobs:
             results-sigma.json
           if-no-files-found: ignore
 
+  elastic:
+    name: Elastic version on Elasticsearch ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [9.5.8, 8.19.26]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r tools/requirements-elastic.txt
+      - run: python -m unittest tests.unit.test_elastic_convert -v
+      - name: Start Elasticsearch
+        run: |
+          docker run -d --name es -p 127.0.0.1:9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false \
+            -e ES_JAVA_OPTS="-Xms1g -Xmx1g" docker.elastic.co/elasticsearch/elasticsearch:${{ matrix.version }}
+          curl -s --retry 60 --retry-delay 2 --retry-all-errors --fail "http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=60s"
+      - name: The Elastic rules find the same recorded events as the Sigma rules
+        run: python tools/elastic_test.py --url http://127.0.0.1:9200
+      - if: failure()
+        run: docker logs --tail 50 es
+
   upstream-dupes:
     name: Upstream duplicate check (SigmaHQ, warning only)
     if: github.event_name == 'pull_request'

@@ -26,7 +26,7 @@ class Real(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = Path(cls.tmp.name) / "out"
-        cls.m = ub.build(ROOT, cls.out, commit="abc")
+        cls.m = ub.build(ROOT, cls.out, commit="abc")  # without the Elasticsearch results and Elastic's tests
         cls.by = {x["id"]: x for x in cls.m["submissions"]}
 
     @classmethod
@@ -48,6 +48,18 @@ class Real(unittest.TestCase):
         self.assertEqual([(f["path"], f["mode"]) for f in x["files"]], [("atomics/T1496.001/T1496.001.yaml", "add")])
         self.assertEqual((x["repo"], x["blocked"], x["needs"]), ("redcanaryco/atomic-red-team", [], []))
         self.assertEqual(x["url"], "https://github.com/redcanaryco/atomic-red-team/pull/3543")
+
+    def test_every_rule_is_converted_for_elastic(self):
+        for x in self.m["submissions"]:
+            if x["target"] != "elastic" or not x["files"]:
+                continue
+            self.assertEqual(len(x["blocked"]), 2)  # nothing says it was tested
+            (f,) = x["files"]
+            self.assertRegex(f["path"], r"^rules/(linux|windows)/[a-z]+(_[a-z0-9]+)+\.toml$")
+            self.assertEqual(x["needs"], ["elastic_cla", "elastic_data"])
+            self.assertIn("I have not run the rule on Elastic Defend data", x["body"])
+        path = "rules/linux/impact_linux_xmrig_style_miner_execution.toml"
+        self.assertIn('author = ["Elastic", "Damian Villarreal"]', self.text(f"elastic/{XMRIG}", path))
 
     def test_files_match_their_hashes_and_the_build_repeats(self):
         for x in self.m["submissions"]:
@@ -287,6 +299,93 @@ class Changed(unittest.TestCase):
         self.assertIn("+", x["files"][0]["diff"])
         self.atomic()
         self.assertIn("changes or removes a test", self.build()["atomic"]["blocked"][0])
+
+    def test_a_rule_elastic_cannot_express_is_blocked_with_the_reason(self):
+        self.edit(f"sigma/{XMRIG}.yml", "selection_config_json:\n        CommandLine|contains", "selection_config_json:\n        Hashes|contains")
+        x = self.build()["elastic"]
+        self.assertEqual((x["files"], x["blocked"]), ([], ["there is no Elastic version of this rule: no Elastic field for Hashes"]))
+
+    def test_the_elastic_text_has_the_counts_of_the_run_and_nothing_else_makes_it_ready(self):
+        toml = ub.Path(self.tmp.name) / "e"
+        ub.build(self.root, toml)
+        import elastic_convert as ec
+        query = ec.query_of(next((toml / "files" / "elastic").rglob("*.toml")).read_text(encoding="utf-8")) if (toml / "files" / "elastic").exists() else ec.query_of(next(toml.rglob("impact_linux*.toml")).read_text(encoding="utf-8"))
+        good = {"ok": True, "query": hashlib.sha256(query.encode()).hexdigest(), "true_positive": 10, "benign": 0}
+
+        def built(result, clone=True):
+            out = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o"
+            check, ub.elastic_check = ub.elastic_check, lambda *a: {}
+            try:
+                return next(x for x in ub.build(self.root, out, elastic_clone=Path("x") if clone else None, elastic_results={XMRIG: result})["submissions"] if x["target"] == "elastic")
+            finally:
+                ub.elastic_check = check
+
+        x = built(good)
+        self.assertEqual(x["blocked"], [])
+        self.assertIn("gives 10 matches and the benign one gives none", x["body"])
+        self.assertIn("were not run", built(good, clone=False)["blocked"][0])
+        self.assertIn("fails the test", built({**good, "ok": False})["blocked"][0])
+        self.assertIn("was not run", built({**good, "query": "other"})["blocked"][0])
+
+    def elastic_clone(self, mode, rules):
+        """A stand-in for their repository whose pytest fails as mode says."""
+        clone = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        (clone / "rules" / "linux").mkdir(parents=True)
+        (clone / "detection_rules.py").write_text("import sys\nprint('Rule validation successful' if len(sys.argv) < 3 or 'INVALID' not in open(sys.argv[2], encoding='utf-8').read() else 'Bad field: x')\n", encoding="utf-8")
+        (clone / "pytest.py").write_text(f"mode = {mode!r}\n" + """
+import os, pathlib, sys
+have = {p.name: p.read_text(encoding='utf-8') for p in pathlib.Path('rules/linux').iterdir()}
+fails, first = [], 'test_all_rules' in ' '.join(sys.argv)
+loud = [n for n, t in have.items() if 'FAILS' in t]
+if first and loud:
+    text = 'Rule loader failure: ' if mode == 'loader' else 'AssertionError: '
+    fails.append(('test_one', text + sorted(loud)[0]))  # like many of theirs, it stops at the first
+if first and not (mode == 'loader' and loud):
+    if mode == 'red':
+        fails.append(('test_theirs', 'AssertionError: old'))
+    fails += [('test_two', f'AssertionError: two {n}') for n, t in have.items() if 'SECOND' in t]
+    if mode == 'count' and have:
+        fails.append(('test_count', 'AssertionError: too many rules'))
+for name, why in fails:
+    title = f' T.{name} [Test that the rule loader loaded with no validation or other failures.] '
+    width = int(os.environ.get('COLUMNS', 80))
+    print((title.center(width, '_') if len(title) < width else f'_{title}_') + f'\\n\\nE   {why}\\n')
+print('==== short test summary info ====')
+for name, why in fails:
+    print(f'SUBFAILED[a sub (test).] tests/test_all_rules.py::T::{name} - {why}')
+print('1 error in 1s' if mode == 'error' else '9 passed in 1s')
+sys.exit(1 if fails or mode == 'error' else 0)
+""", encoding="utf-8")
+        out, entries = clone / "out", []
+        for name, text in rules.items():
+            (out / name).mkdir(parents=True)
+            (out / name / "f").write_text(f'rule_id = "id-{name}"\n{text}', encoding="utf-8")
+            entries.append({"id": name, "files": [{"path": f"rules/linux/impact_{name}.toml", "src": f"{name}/f"}]})
+        got = ub.elastic_check(out, entries, clone)
+        self.assertEqual(list((clone / "rules" / "linux").iterdir()), [])
+        return got
+
+    def test_elastics_own_checks_block_only_the_rules_they_name(self):
+        got = self.elastic_clone("plain", {"fine": "", "bad": "INVALID", "loud": "FAILS"})
+        self.assertEqual(got, {"bad": "Elastic's validator rejects it: Bad field: x", "loud": "Elastic's tests fail with it: test_one (AssertionError: impact_loud.toml)"})
+
+    def test_after_a_rule_that_does_not_load_their_tests_run_again(self):
+        got = self.elastic_clone("loader", {"fine": "", "loud": "FAILS", "two": "SECOND"})
+        self.assertEqual(set(got), {"loud", "two"})
+        self.assertIn("test_two", got["two"])
+
+    def test_two_rules_with_the_same_fault_are_both_blocked(self):
+        got = self.elastic_clone("plain", {"a": "FAILS", "b": "FAILS", "fine": ""})
+        self.assertEqual(got, {k: f"Elastic's tests fail with it: test_one (AssertionError: impact_{k}.toml)" for k in "ab"})
+
+    def test_what_their_tests_do_not_vouch_for_is_blocked(self):
+        for mode, test in (("count", "test_count"), ("red", "test_theirs")):
+            self.assertEqual(self.elastic_clone(mode, {"fine": ""}), {"fine": f"Elastic's tests do not get as far as this rule now, because others fail: {test}"})
+        self.assertEqual(set(self.elastic_clone("plain", {k: "FAILS" for k in "abcd"})), set("abcd"))
+
+    def test_an_error_around_their_tests_stops_the_build(self):
+        with self.assertRaisesRegex(SystemExit, "Elastic's tests did not run"):
+            self.elastic_clone("error", {"fine": ""})
 
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")

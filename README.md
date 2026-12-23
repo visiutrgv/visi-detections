@@ -13,7 +13,7 @@ and recorded benign activity before it is published.
 | `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it. |
 | `tools/` | The converter, the test runners, the emulation lint, the weekly pack builder, `visi_replay.py` and the range recorder. |
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
-| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Atomic Red Team) and where that stands. |
+| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Elastic, Atomic Red Team) and where that stands. |
 | `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). `upstream/atomics/` holds our [Atomic Red Team tests](upstream/atomics/README.md). |
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
@@ -37,6 +37,9 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
 4. **Already upstream?** `tools/upstream_dupes.py` compares each changed rule with
    SigmaHQ's rules and open pull requests, and warns when one overlaps. It
    never fails the build. See [upstream/dupes/](upstream/dupes/README.md).
+5. **Elastic.** `tools/elastic_test.py` starts Elasticsearch, loads the recorded
+   data as Elastic process events and requires the Elastic version of each rule to
+   find exactly the events the Sigma rule finds.
 
 Step 1 also replays every rule against the shared [benign baseline](#benign-baseline),
 and writes per-rule evidence (the matched events, event counts and baseline
@@ -116,6 +119,22 @@ Their logic is tested through the Sigma rule; the query itself is marked "not ye
 tested on a SentinelOne tenant" until someone runs the emulation against a real
 agent and records the result. See [sentinelone/README.md](sentinelone/README.md).
 
+## Elastic
+
+The Elastic rules are not kept here. [tools/elastic_convert.py](tools/elastic_convert.py)
+writes them from the Sigma rules, as EQL, when they are tested and when they are
+offered to [elastic/detection-rules](https://github.com/elastic/detection-rules), so a
+new rule has an Elastic version with nothing more to do:
+
+```sh
+pip install -r tools/requirements-elastic.txt
+python tools/elastic_convert.py --all --out /tmp/elastic
+```
+
+A rule that cannot mean the same in EQL is refused with the reason. The queries are
+tested on our Sysmon recordings mapped to Elastic's field names, not on data from
+Elastic Defend.
+
 ## Drafted with AI
 
 Some rules start as drafts written by Claude, an AI model from Anthropic, inside
@@ -160,7 +179,7 @@ SentinelOne output does not change when the approver is filled in.
 ## Offered upstream
 
 Every change to main also builds the pull requests that would offer our rules to
-SigmaHQ, Splunk and SentinelOne ([tools/upstream_build.py](tools/upstream_build.py)):
+SigmaHQ, Splunk, SentinelOne and Elastic ([tools/upstream_build.py](tools/upstream_build.py)):
 the files in each project's layout, the description, and the reasons a rule is not
 ready for that project, such as an upstream rule that already covers it. The result is
 on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
