@@ -752,7 +752,10 @@ def elastic_check(out: Path, entries: list[dict], clone: Path) -> dict[str, str]
         with ThreadPoolExecutor(len(groups)) as pool:
             done = list(pool.map(lambda g: run(["pytest", "-q", "-vv", "--color=no", *g]), groups))
         for g, (code, said) in zip(groups, done):
-            if code not in (0, 1):
+            last = (said.strip().splitlines() or [""])[-1].strip("= ")
+            print(f"Elastic's tests, {' '.join(g)}: {last}")
+            # 1 without a failed test is an error around a test: nothing was tested, so nothing is vouched for.
+            if code not in (0, 1) or (code == 1 and not re.search(r"(?m)^(?:SUB)?FAILED", said)):
                 raise SystemExit(f"Elastic's tests did not run ({' '.join(g)}):\n{said[-1500:]}")
         return "\n".join(said.split("short test summary info")[0] for _, said in done), {
             x for _, said in done for x in re.findall(r"(?m)^(?:SUB)?FAILED(?:\[.*?\]|\(.*?\))*\s*(\S+::\w+)", said)}

@@ -353,7 +353,8 @@ for name, why in fails:
 print('==== short test summary info ====')
 for name, why in fails:
     print(f'SUBFAILED[a sub (test).] tests/test_all_rules.py::T::{name} - {why}')
-sys.exit(1 if fails else 0)
+print('1 error in 1s' if mode == 'error' else '9 passed in 1s')
+sys.exit(1 if fails or mode == 'error' else 0)
 """, encoding="utf-8")
         out, entries = clone / "out", []
         for name, text in rules.items():
@@ -381,6 +382,10 @@ sys.exit(1 if fails else 0)
         for mode, test in (("count", "test_count"), ("red", "test_theirs")):
             self.assertEqual(self.elastic_clone(mode, {"fine": ""}), {"fine": f"Elastic's tests do not get as far as this rule now, because others fail: {test}"})
         self.assertEqual(set(self.elastic_clone("plain", {k: "FAILS" for k in "abcd"})), set("abcd"))
+
+    def test_an_error_around_their_tests_stops_the_build(self):
+        with self.assertRaisesRegex(SystemExit, "Elastic's tests did not run"):
+            self.elastic_clone("error", {"fine": ""})
 
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")
