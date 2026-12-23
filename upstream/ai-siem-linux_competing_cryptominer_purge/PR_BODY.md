@@ -26,7 +26,7 @@ What it detects is in `purpose` in `metadata.yaml`. The query is converted with 
 
 ## How was this tested?
 
-The query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#181, 2026-12-22) and passed. Real-time Custom Detection rule on a SentinelOne lab site, from a Linux host with the agent (Ubuntu 24.04). This query in its anchored form, before meminitsrv, hezb, bashirc and crypto-pool were added, matched every positive test command (6 commands, 13 matching events, 3 of them from the test harness's own shell, whose command line listed the kill commands) (sh -c pkill, pkill -f, killall, busybox pkill, systemctl stop of a c3pool unit) and not a benign pgrep -a. It matched nothing in the 30 days of Linux process events on the lab tenant before the test.
+The query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#181, 2026-12-22) and passed. Real-time Custom Detection rule on a SentinelOne lab site, from a Linux host with the agent (Ubuntu 24.04). The query matched every positive test command (sh -c pkill, pkill -f, killall, busybox pkill, and systemctl stop of a c3pool unit) and not a benign pgrep -a: 6 commands gave 13 matching events, 3 of them from the test harness's own shell, whose command line listed the kill commands. The maintainer ran the query again after meminitsrv, hezb, bashirc and crypto-pool were added: it matched the same 13 events, and nothing else on the lab tenant in the last 30 days.
 
 The rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 37 matches and the benign recording none.
 

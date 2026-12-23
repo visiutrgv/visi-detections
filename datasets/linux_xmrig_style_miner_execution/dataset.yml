@@ -34,6 +34,6 @@ s1_tenant_test:
     xmrig -c config.json, -h ssh, modprobe msr allow_writes=on, and a stratum+ssl URL),
     and the sudo and systemd-run processes that launched them matched too. A curl run
     with -o and -u did not match. Over the 30 days before the test the query matched
-    nothing on the lab tenant (about 12,000 Linux process starts). Since then, -h ssh is
-    matched case-sensitively (matches:matchcase), stratum+udp is gone and the newer pool
-    ports were added.
+    nothing on the lab tenant (about 12,000 Linux process starts). Since the test the
+    query's regexes, the -h ssh branch and the pool host:port, use matches:matchcase, so
+    -H ssh no longer matches; stratum+udp is gone and the newer pool ports were added.

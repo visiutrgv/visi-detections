@@ -35,4 +35,6 @@ s1_tenant_test:
     agent reports /usr/bin/python3 as /usr/bin/python3.12, which the interpreter check
     matches. The four positive cases shared one parent and raised a single alert. Over the
     30 days before the test the query matched nothing on the lab tenant (about 300 Linux
-    Python process starts). The -W and -X value flags were added after this test.
+    Python process starts). Since the test the query uses matches:matchcase for its
+    regexes, as the Sigma rule's regexes are case-sensitive, and also accepts -W and -X
+    with a value.

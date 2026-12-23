@@ -16,15 +16,16 @@ tests (review of Sentinel-One/ai-siem#181):
 
 - The backend writes `endswith` as `contains`, so `Image|endswith: /sh` also
   matched /usr/bin/sha1sum. For Linux rules `endswith` becomes an anchored
-  `matches` regex ("(/pkill|/kill)$"). Linux paths are case-sensitive, so the
-  case-sensitive regex is exact there; Windows rules keep `contains`, whose
-  case-insensitive match the regex would lose.
+  `matches` regex ("(/pkill|/kill)$"). Plain `matches` ignores case, as a Sigma
+  `endswith` does. Windows rules keep `contains`.
 - Several `contains` on one field become the list form, field contains
   ("a", "b"), which the PowerQuery linter prefers.
 - A Sigma `re` is case-sensitive, but PowerQuery `matches` ignores case
   (review of Sentinel-One/ai-siem#183: `-h ssh` also matched `-H ssh`). For
-  Linux rules a Sigma `re` becomes `matches:matchcase`. Windows rules keep
-  `matches`, since Windows paths and most Windows command-line tools ignore case.
+  Linux rules a Sigma `re` becomes `matches:matchcase`, and `re|i` stays plain
+  `matches`. Windows rules keep `matches`, since Windows paths and most Windows
+  command-line tools ignore case. The backend has no way to write the `m` and
+  `s` flags, so a rule that uses them fails to convert instead of losing them.
 
 The .conf holds only the one-line query: the Custom Detection rules API
 rejects a query with newlines, so the title and Sigma id are in metadata.yaml.
@@ -46,7 +47,7 @@ import yaml
 from sigma.backends.sentinelone_pq import SentinelOnePQBackend
 from sigma.collection import SigmaCollection
 from sigma.conditions import ConditionFieldEqualsValueExpression, ConditionOR
-from sigma.types import SigmaString, SpecialChars
+from sigma.types import SigmaRegularExpressionFlag, SigmaString, SpecialChars
 
 ROOT = Path(__file__).resolve().parent.parent
 SIGMA = ROOT / "sigma"
@@ -127,9 +128,6 @@ class VisiPQ(SentinelOnePQBackend):
     def __init__(self, *args, anchor: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self.anchor = anchor
-        if anchor:
-            # Sigma `re` is case-sensitive; plain PowerQuery `matches` ignores case
-            self.re_expression = '{field} matches:matchcase "{regex}"'
 
     def _args(self, cond):
         if not isinstance(cond, ConditionOR) or len(cond.args) < 2:
@@ -167,6 +165,16 @@ class VisiPQ(SentinelOnePQBackend):
             alts = "|".join(self._re(_suffix(a.value)) for a in cond.args)
             return f'{field} matches "({alts})$"'
         return super().convert_condition_as_in_expression(cond, state)
+
+    def convert_condition_field_eq_val_re(self, cond, state):
+        flags = set(getattr(cond.value, "flags", ()) or ())
+        if flags - {SigmaRegularExpressionFlag.IGNORECASE}:
+            raise SystemExit(f"{cond.field}: the regex flags m and s cannot be written in PowerQuery")
+        field = self.escape_and_quote_field(cond.field)
+        regex = self.convert_value_re(cond.value, state)
+        # Sigma `re` is case-sensitive, plain PowerQuery `matches` is not (review of #183)
+        op = "matches:matchcase" if self.anchor and not flags else "matches"
+        return f'{field} {op} "{regex}"'
 
     def convert_condition_field_eq_val_str(self, cond, state):
         x = _suffix(cond.value) if self.anchor else None

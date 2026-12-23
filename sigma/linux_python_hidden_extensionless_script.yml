@@ -8,7 +8,7 @@ description: |
     BeaverTail loader starts the InvisibleFerret Python backdoor in the DPRK "Contagious
     Interview" campaign, which targets developers and students with fake job-interview
     coding tasks and npm packages: the loader saves the next stage as a hidden file in
-    the home directory (.npl in Unit 42's and Socket's reporting, .sysinfo in eSentire's)
+    the home directory (.npl in Unit 42's reporting, .sysinfo in eSentire's)
     and its modules in a hidden folder (.n2/pay, .n2/bow, and .n2/mlip in eSentire's).
     On Linux and macOS it runs them with the system python3. On Windows it downloads a
     bundled interpreter to %USERPROFILE%\.pyp\python.exe; the rule also accepts an
@@ -16,7 +16,7 @@ description: |
     reported.
     The rule matches the interpreter (python, python2, python3, python3.N, or anything
     under /.pyp/), then a command line made of the interpreter, optional flags (single-dash
-    flags, and -W or -X with their value) and one script path of the form
+    flags such as -u or -Xutf8, and -W or -X followed by a separate value) and one script path of the form
     /home/<user>/.<name> or /root/.<name>, or one level deeper inside such a hidden
     folder, with no dot in the name (no extension).
     Python tool folders (.pyenv, .local, .venv, .virtualenvs, .cache, .vscode-server,
@@ -40,7 +40,7 @@ detection:
         - Image|re: '/python[23]?(\.[0-9]+)?$'
         - Image|contains: '/.pyp/'
     selection_hidden_script:
-        CommandLine|re: '^\S+\s+((-[WX]\s+[^\s/]\S*|-[A-Za-z]+)\s+)*\x22?(/home/[^/\s]+|/root)/\.[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?\x22?\s*$'
+        CommandLine|re: '^\S+\s+((-[WX]\s+[^\s/-]\S*|-[A-Za-z][^\s/]*)\s+)*\x22?(/home/[^/\s]+|/root)/\.[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?\x22?\s*$'
     filter_main_tool_dirs:
         CommandLine|re: '(/home/[^/\s]+|/root)/\.(pyenv|local|venv|virtualenvs|cache|vscode-server|cursor-server|nvm|conda)/[A-Za-z0-9_-]+\x22?\s*$'
     filter_main_module_or_code:

@@ -28,6 +28,7 @@ jobs:
         run: |
           python -m venv /tmp/s1 && /tmp/s1/bin/pip install -q -r tools/requirements-s1.txt
           /tmp/s1/bin/python tools/s1_convert.py --check
+          /tmp/s1/bin/python -m unittest tests.unit.test_s1_convert tests.unit.test_s1_drafted_keys -v
       - name: Emulations pass the lint (tools/emulation_lint.py)
         run: |
           pip install -q "pyyaml>=6"
