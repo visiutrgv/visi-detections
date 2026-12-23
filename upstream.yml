@@ -9,8 +9,8 @@
   note: extends proc_creation_lnx_crypto_mining with a regression test; opened 2026-12-22
 - rule: linux_xmrig_style_miner_execution
   target: splunk/security_content
-  url: null
-  note: new detection in upstream/security_content-linux_xmrig_style_miner_execution/, test reads the attack_data dataset; prepared, not opened
+  url: https://github.com/splunk/security_content/pull/4539
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1318 is merged
 - rule: linux_xmrig_style_miner_execution
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1318
@@ -21,8 +21,8 @@
   note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and asked for changes; merged 2026-12-23
 - rule: linux_competing_cryptominer_purge
   target: splunk/security_content
-  url: null
-  note: new detection in upstream/security_content-linux_competing_cryptominer_purge/, test reads the attack_data dataset; prepared, not opened
+  url: https://github.com/splunk/security_content/pull/4537
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1316 is merged
 - rule: linux_competing_cryptominer_purge
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1316
@@ -33,8 +33,8 @@
   note: community STAR rule; a maintainer tested it on a SentinelOne lab tenant and asked for a one-line query and anchored paths; merged 2026-12-22
 - rule: linux_python_hidden_extensionless_script
   target: splunk/security_content
-  url: null
-  note: new detection in upstream/security_content-linux_python_hidden_extensionless_script/, test reads the attack_data dataset; prepared, not opened
+  url: https://github.com/splunk/security_content/pull/4538
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1317 is merged
 - rule: linux_python_hidden_extensionless_script
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1317
@@ -45,8 +45,8 @@
   note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and asked for changes; merged 2026-12-23
 - rule: win_xmrig_style_miner_execution
   target: splunk/security_content
-  url: null
-  note: new detection, test reads the attack_data dataset; prepared, not opened
+  url: https://github.com/splunk/security_content/pull/4540
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1319 is merged
 - rule: win_xmrig_style_miner_execution
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/184
