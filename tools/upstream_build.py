@@ -170,9 +170,37 @@ class Rule:
             "Benign look-alikes recorded:",
             *[f"- {t}" for t in self.tests("benign")],
             "",
-            "No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.",
+            "No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names."
+            if not self.sandbox_check() else
+            "No malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 "
+            "addresses or `.invalid` names.",
         ]
+        sb = self.sandbox_check()
+        if sb:
+            family = f" of the {sb['family']} family" if sb.get("family") else ""
+            sample = f" (MalwareBazaar sha256 `{sb['sha256']}`)" if sb.get("sha256") else ""
+            out += ["", f"The rule was also checked against real malware: it matched {sb['matches']} of the {sb['events']} Sysmon events of a sample{family}{sample} "
+                        "and its child processes, recorded when it ran in VISI's isolated malware sandbox (no internet access), and none of that run's "
+                        "other events. That telemetry is not published."]
         return "\n".join(out)
+
+    def sandbox_check(self) -> dict | None:
+        """datasets/<rule>/dataset.yml sandbox_check: the TIP range test also replayed the rule over the Sysmon telemetry of the real
+        sample it was drafted from. Only well-formed values are used."""
+        sb = self.dataset.get("sandbox_check")
+        if not isinstance(sb, dict):
+            return None
+        try:
+            matches, events = int(sb.get("matches")), int(sb.get("events"))
+        except (TypeError, ValueError):
+            return None
+        if matches <= 0 or events < matches:
+            return None
+        family = str(sb.get("family") or "")
+        sha = str(sb.get("malwarebazaar_sha256") or "")
+        return {"matches": matches, "events": events,
+                "family": family if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}", family) else None,
+                "sha256": sha if re.fullmatch(r"[0-9a-f]{64}", sha) else None}
 
     def credit(self) -> str:
         ai = " The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person." if self.ai else ""
