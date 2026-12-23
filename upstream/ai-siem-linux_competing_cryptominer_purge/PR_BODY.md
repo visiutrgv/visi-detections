@@ -47,4 +47,4 @@ Benign look-alikes recorded:
 
 No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.
 
-Prepared by VISI's detection tooling and reviewed by a VISI officer before it was opened.
+Prepared by VISI's detection tooling.
