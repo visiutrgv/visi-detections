@@ -5,7 +5,8 @@ contentctl-ng only checks that a detection finds its attack data. This script
 replays each rule's benign files into the same test Splunk, runs the
 detection's search over them and fails if it returns more than `max_matches`
 (default 0). As a control, the rule's attack file is replayed the same way and
-must give a result. It then deletes the replayed events, so each file is judged alone.
+must give at least its `min_matches` results, as many as the Sigma rule finds.
+The index is emptied before each file, so each one is judged alone.
 
     python tools/splunk_fp_test.py [--datasets DIR] [name ...]
 
@@ -98,9 +99,6 @@ def main() -> int:
     sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http", name=f"visi-fp-test-{token[:8]}", token=token,
             index=INDEX, indexes=INDEX)
 
-    # Whatever contentctl-ng left behind would match the searches below.
-    sp.search(f"search index={INDEX} | delete")
-
     names = a.names or sorted(p.name for p in a.datasets.iterdir() if (p / "dataset.yml").exists())
     failed = 0
     out = Results("splunk")
@@ -117,17 +115,20 @@ def main() -> int:
                  if t.get("sourcetype") and (a.datasets / name / t["path"]).exists()]
         files += [("benign", b) for b in ds.get("benign", []) if b.get("sourcetype")]
         for case, b in files:
-            run = uuid.uuid4().hex[:10]
-            source = f"{b.get('source', 'visi_benign')}#{run}"
+            # Each file is judged alone: what contentctl-ng or the file before it left would match too.
+            sp.search(f"search index={INDEX} | delete")
+            # The source must be exact: Splunk's Windows add-ons pick the field extractions by it, and
+            # with any other source a rule finds nothing.
             lines = [l for l in (a.datasets / name / b["path"]).read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
-            body = "\n".join(json.dumps({"event": l, "sourcetype": b["sourcetype"], "source": source, "index": INDEX}) for l in lines)
+            body = "\n".join(json.dumps({"event": l, "sourcetype": b["sourcetype"], "source": b.get("source", "visi_benign"), "index": INDEX}) for l in lines)
+            count_spl = f"search index={INDEX} | stats count"
+            before = int(sp.search(count_spl)[0]["count"])
             r = requests.post(f"{a.hec}/services/collector/event", data=body.encode(), verify=False, timeout=300,
                               headers={"Authorization": f"Splunk {token}"})
             r.raise_for_status()
-            count_spl = f'search index={INDEX} source="{source}" | stats count'
             for _ in range(60):
                 got = sp.search(count_spl)
-                if got and int(got[0]["count"]) >= len(lines):
+                if got and int(got[0]["count"]) >= before + len(lines):
                     break
                 time.sleep(5)
             else:
@@ -135,11 +136,11 @@ def main() -> int:
                 failed += 1
                 continue
             n = len(sp.search(as_search(search)))
-            want = ">= 1" if case == "true positive" else f"<= {b.get('max_matches', 0)}"
-            ok = n >= 1 if case == "true positive" else n <= b.get("max_matches", 0)
+            limit = b.get("min_matches", 1) if case == "true positive" else b.get("max_matches", 0)
+            want = f"{'>=' if case == 'true positive' else '<='} {limit}"
+            ok = n >= limit if case == "true positive" else n <= limit
             out.line(f"{'PASS' if ok else 'FAIL'} {name} {case} {b['path']}: {n} results (want {want})")
             failed += 0 if ok else 1
-            sp.search(f'search index={INDEX} source="{source}" | delete')
     out.publish()
     print("all passed" if not failed else f"{failed} failed")
     return 1 if failed else 0
