@@ -173,7 +173,7 @@ class Rule:
 
     def credit(self) -> str:
         ai = " The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person." if self.ai else ""
-        return f"Prepared by VISI's detection tooling and reviewed by a VISI officer before it was opened.{ai}"
+        return f"Prepared by VISI's detection tooling.{ai}"
 
 
 class Submission:
