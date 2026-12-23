@@ -91,11 +91,14 @@ def main() -> int:
     a = ap.parse_args()
     sp = Splunk(a.splunk, a.user, os.environ.get("SPLUNK_PASSWORD", "Chang3d!"))
 
-    sp.post(f"/services/authorization/users/{a.user}", roles=["admin", "can_delete"])
+    sp.post(f"/services/authentication/users/{a.user}", roles=["admin", "can_delete"])
     token = str(uuid.uuid4())
     sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http/http", disabled="0")
     sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http", name="visi-fp-test", token=token,
             index=INDEX, indexes=INDEX)
+
+    # Whatever contentctl-ng left behind would match the searches below.
+    sp.search(f"search index={INDEX} | delete")
 
     names = a.names or sorted(p.name for p in a.datasets.iterdir() if (p / "dataset.yml").exists())
     failed = 0
