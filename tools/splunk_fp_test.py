@@ -4,7 +4,8 @@
 contentctl-ng only checks that a detection finds its attack data. This script
 replays each rule's benign files into the same test Splunk, runs the
 detection's search over them and fails if it returns more than `max_matches`
-(default 0). It then deletes the replayed events, so each file is judged alone.
+(default 0). As a control, the rule's attack file is replayed the same way and
+must give a result. It then deletes the replayed events, so each file is judged alone.
 
     python tools/splunk_fp_test.py [--datasets DIR] [name ...]
 
@@ -91,11 +92,14 @@ def main() -> int:
     a = ap.parse_args()
     sp = Splunk(a.splunk, a.user, os.environ.get("SPLUNK_PASSWORD", "Chang3d!"))
 
-    sp.post(f"/services/authorization/users/{a.user}", roles=["admin", "can_delete"])
+    sp.post(f"/services/authentication/users/{a.user}", roles=["admin", "can_delete"])
     token = str(uuid.uuid4())
     sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http/http", disabled="0")
-    sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http", name="visi-fp-test", token=token,
+    sp.post("/servicesNS/nobody/splunk_httpinput/data/inputs/http", name=f"visi-fp-test-{token[:8]}", token=token,
             index=INDEX, indexes=INDEX)
+
+    # Whatever contentctl-ng left behind would match the searches below.
+    sp.search(f"search index={INDEX} | delete")
 
     names = a.names or sorted(p.name for p in a.datasets.iterdir() if (p / "dataset.yml").exists())
     failed = 0
@@ -107,9 +111,12 @@ def main() -> int:
             out.line(f"SKIP {name}: no Splunk detection")
             continue
         search = yaml.safe_load(det.read_text(encoding="utf-8"))["search"]
-        for b in ds.get("benign", []):
-            if not b.get("sourcetype"):
-                continue
+        # The attack file goes through the same path first: no result there means that a quiet benign
+        # file proves nothing. Files that are only a URL (the harness fixture) are not on disk.
+        files = [("true positive", t) for t in ds.get("true_positive", [])
+                 if t.get("sourcetype") and (a.datasets / name / t["path"]).exists()]
+        files += [("benign", b) for b in ds.get("benign", []) if b.get("sourcetype")]
+        for case, b in files:
             run = uuid.uuid4().hex[:10]
             source = f"{b.get('source', 'visi_benign')}#{run}"
             lines = [l for l in (a.datasets / name / b["path"]).read_text(encoding="utf-8", errors="replace").splitlines() if l.strip()]
@@ -124,13 +131,13 @@ def main() -> int:
                     break
                 time.sleep(5)
             else:
-                out.line(f"FAIL {name} benign {b['path']}: only some of {len(lines)} events were indexed")
+                out.line(f"FAIL {name} {case} {b['path']}: only some of {len(lines)} events were indexed")
                 failed += 1
                 continue
             n = len(sp.search(as_search(search)))
-            hi = b.get("max_matches", 0)
-            ok = n <= hi
-            out.line(f"{'PASS' if ok else 'FAIL'} {name} benign {b['path']}: {n} results (want <= {hi})")
+            want = ">= 1" if case == "true positive" else f"<= {b.get('max_matches', 0)}"
+            ok = n >= 1 if case == "true positive" else n <= b.get("max_matches", 0)
+            out.line(f"{'PASS' if ok else 'FAIL'} {name} {case} {b['path']}: {n} results (want {want})")
             failed += 0 if ok else 1
             sp.search(f'search index={INDEX} source="{source}" | delete')
     out.publish()

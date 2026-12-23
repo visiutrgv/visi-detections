@@ -106,9 +106,15 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -q "$CONTENTCTL_NG" -r tools/requirements-splunk.txt
+      # contentctl-ng leaves anything that is not status: production out of a test plan without an
+      # error, and upstream_build.py submits our rules as production, so that is what is tested.
+      - name: Our rules as they would be submitted (status production)
+        run: |
+          cp -r content content-test
+          find content-test/detections -name '*.yml' -exec sed -i 's/^status: experimental$/status: production/' {} +
       - name: Build Splunk's content with ours added
         working-directory: .upstream
-        run: contentctl-ng build --content-dirs '[".", "../content"]'
+        run: contentctl-ng build --content-dirs '[".", "../content-test"]'
       - name: Which detections to test
         id: pick
         run: |
@@ -118,23 +124,38 @@ jobs:
       - name: Plan unit tests
         working-directory: .upstream
         run: |
-          contentctl-ng test plan --content-dirs '[".", "../content"]' --test-type detection.unit \
+          contentctl-ng test plan --content-dirs '[".", "../content-test"]' --test-type detection.unit \
             --mode SELECTED --detection-paths '${{ steps.pick.outputs.paths }}' --plan-output ../plan.yml
+      - name: Every detection is in the plan
+        run: |
+          python - "${{ steps.pick.outputs.paths }}" <<'PY'
+          import sys, yaml
+          name = lambda p: p.replace("\\", "/").split("/")[-1]  # our paths start with ../content-test/
+          planned = {name(j["content_path"]) for j in yaml.safe_load(open("plan.yml", encoding="utf-8"))["jobs"]}
+          missing = sorted({name(p) for p in sys.argv[1].split(",")} - planned)
+          print(f"{len(planned)} planned")
+          if missing:
+              sys.exit("::error::contentctl-ng left these out of the test plan: " + ", ".join(missing))
+          PY
       - name: Start a test Splunk and install the content
+        id: install
         if: env.SPLUNKBASE_USERNAME != ''
         working-directory: .upstream
         run: |
-          contentctl-ng install --content-dirs '[".", "../content"]' --provision --splunkbase-unrestricted-only \
+          contentctl-ng install --content-dirs '[".", "../content-test"]' --provision --splunkbase-unrestricted-only \
             --splunkbase-username "$SPLUNKBASE_USERNAME" --splunkbase-password "$SPLUNKBASE_PASSWORD"
       - name: Run the plan (true positives)
         if: env.SPLUNKBASE_USERNAME != ''
         working-directory: .upstream
         run: contentctl-ng test run --plan-input ../plan.yml --post-test-behavior NEVER_PAUSE
+      # Also after a failed plan, so that one run shows everything that is wrong.
       - name: Benign data (false positives)
-        if: env.SPLUNKBASE_USERNAME != ''
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
-          python tools/splunk_fp_test.py --datasets tests/harness/datasets
-          python tools/splunk_fp_test.py
+          rc=0
+          python tools/splunk_fp_test.py --datasets tests/harness/datasets || rc=1
+          python tools/splunk_fp_test.py || rc=1
+          exit $rc
       - name: No Splunkbase login
         if: env.SPLUNKBASE_USERNAME == ''
         run: echo "::warning::SPLUNKBASE_USERNAME and SPLUNKBASE_PASSWORD are not set, so Splunk was not started; build and plan only."
