@@ -305,22 +305,25 @@ def attack_data(r: Rule) -> Submission:
 def security_content(r: Rule) -> Submission:
     s = Submission("security_content", r, f"New detection: {r.title}")
     s.needs = ["splunk_agreement", "attack_data_merged", "splunk_test"]
+    data_url_pr = recorded_urls(r.root).get((r.name, "splunk/attack_data"))
+    data_pr = re.sub(r"^https://github\.com/([^/]+/[^/]+)/pull/(\d+)$", r"\1#\2", data_url_pr) if data_url_pr else None
     if not r.content:
         s.blocked.append("there is no Splunk version of this rule yet (content/detections/)")
         s.body = "No Splunk version of this rule yet."
         return s
     text = r.content.read_text(encoding="utf-8")
     doc = yaml.safe_load(text)
-    label = "Sysmon Linux" if r.platform == "linux" else "Sysmon"
 
     def data_url(m: re.Match) -> str:
         stem = Path(m.group(2)).name.removeprefix("tp-")
         return f"{m.group(1)}{MEDIA}{attack_data_dir(r)}/{stem}"
 
     text, n_status = re.subn(r"(?m)^status: experimental$", "status: production", text)
-    text = re.sub(r"(?m)^(\s*- name: True Positive Test)$", rf"\1 - {label}", text)
+    # A new file upstream starts at version 1, created and last changed on the same day; our own history stays here.
+    text, n_version = re.subn(r"(?m)^version: \d+$", "version: 1", text)
+    text, n_created = re.subn(r"(?m)^creation_date: .*$", f"creation_date: '{doc.get('modification_date')}'", text)
     text, n_data = re.subn(r"(?m)^(\s*- data: )(\.\./datasets/\S+)$", data_url, text)
-    if not n_data or (not n_status and doc.get("status") != "production"):
+    if not n_data or n_version != 1 or n_created != 1 or not doc.get("modification_date") or (not n_status and doc.get("status") != "production"):
         s.blocked.append("the Splunk file is not in the form the builder expects (status, or the test's data path)")
     path = r.content.relative_to(r.root / "content").as_posix()
     s.add(path, text)
@@ -331,11 +334,13 @@ def security_content(r: Rule) -> Submission:
         "",
         plain(doc.get("description")),
         "",
-        f"Test data: `{attack_data_dir(r)}/` in splunk/attack_data.",
+        f"Test data: `{attack_data_dir(r)}/` in splunk/attack_data"
+        + (f", added in {data_pr}. This PR's test downloads it from attack_data's master branch, so the test can pass only once that PR is merged." if data_pr else "."),
         "",
         r.tested(),
         "",
-        "Our CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not.",
+        "Our CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. "
+        f"The benign recordings are in {REPO_URL}/tree/main/datasets/{r.name}.",
         "",
         "### Checklist",
         "",
@@ -344,7 +349,7 @@ def security_content(r: Rule) -> Submission:
         "- [x] Validated SPL logic.",
         "- [x] Validated tags, description, and how to implement.",
         "- [x] Verified references match analytic.",
-        "- [x] Confirm updates to lookups are handled properly.",
+        "- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)",
         "",
         r.credit(),
     ])
