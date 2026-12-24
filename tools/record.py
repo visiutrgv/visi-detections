@@ -18,6 +18,7 @@ It writes, in datasets/<rule>/:
 
     linux:   tp-sysmon_linux.log    benign-sysmon_linux.log     Sysmon for Linux events, one XML event per line
              tp-auditd.log          benign-auditd.log           auditd records
+             tp-dns.log             benign-dns.log              DNS queries the VM's resolver got, one JSON object per line
     windows: tp-sysmon_windows.log  benign-sysmon_windows.log   Sysmon for Windows events, one XML event per line
     both:    recording.json         when, on what, and which test wrote which lines
 
@@ -79,7 +80,7 @@ class Remote:
 
     platform = "linux"
     vm = "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)"
-    logs = (("sysmon", "sysmon_linux"), ("audit", "auditd"))
+    logs = (("sysmon", "sysmon_linux"), ("audit", "auditd"), ("dns", "dns"))
 
     def __init__(self, prefix: str):
         self.prefix = shlex.split(prefix)
@@ -97,12 +98,12 @@ class Remote:
         self.run("sync")
 
     def sizes(self) -> tuple[int, ...]:
-        s, a = self.run("sudo -n /usr/local/sbin/visi-rec sizes").split()
-        return int(s), int(a)
+        # two sizes from a recorder built before the DNS log, three since
+        return tuple(int(x) for x in self.run("sudo -n /usr/local/sbin/visi-rec sizes").split())
 
     def since(self, offsets: tuple[int, ...]) -> tuple[str, ...]:
-        return (self.run(f"sudo -n /usr/local/sbin/visi-rec slice sysmon {offsets[0]}"),
-                self.run(f"sudo -n /usr/local/sbin/visi-rec slice audit {offsets[1]}"))
+        return tuple(self.run(f"sudo -n /usr/local/sbin/visi-rec slice {log} {at}")
+                     for log, at in zip(("sysmon", "audit", "dns"), offsets))
 
     def execute(self, command: str, timeout: int = 300) -> subprocess.CompletedProcess:
         return subprocess.run(self.prefix + ["sudo -n bash -s"], input=command.encode(), capture_output=True, timeout=timeout)
@@ -111,10 +112,11 @@ class Remote:
         return lambda text: scrub(text, SCRUB)
 
     def events(self, raw: tuple[str, ...]) -> dict[str, list[str]]:
-        sysmon, audit = raw
+        sysmon, audit, dns = (*raw, "")[:3]
         scrub_ = self.scrubber()
         return {"sysmon": [scrub_(SYSLOG_HEAD.sub("", l)) for l in sysmon.splitlines() if "<Event>" in l],
-                "audit": [scrub_(l) for l in audit.splitlines() if l.strip()]}
+                "audit": [scrub_(l) for l in audit.splitlines() if l.strip()],
+                "dns": [scrub_(l) for l in dns.splitlines() if l.startswith("{")]}
 
 
 def ps_stdin(script: str) -> str:
@@ -216,6 +218,8 @@ def record(emu: dict, vm: Remote, out: Path, settle: float = 3.0, sleep=time.sle
             res = vm.execute(test["command"])
             sleep(settle)
             got = vm.events(vm.since(before))
+            if vm.platform == "linux":
+                vm.sizes()  # fails when the test left a logging service stopped
             for key in collected:
                 collected[key] += got[key]
             entry = {"kind": kind, "n": i, "name": test["name"], "exit": res.returncode,
@@ -224,6 +228,9 @@ def record(emu: dict, vm: Remote, out: Path, settle: float = 3.0, sleep=time.sle
             if "audit" in got:
                 entry["audit_records"] = len(got["audit"])
                 counts += f", {len(got['audit'])} audit records"
+            if "dns" in got:
+                entry["dns_queries"] = len(got["dns"])
+                counts += f", {len(got['dns'])} DNS queries"
             manifest["tests"].append(entry)
             print(f"{prefix} {i} {test['name']}: exit {res.returncode}, {counts}")
             if res.returncode != 0:

@@ -6,7 +6,9 @@
                                          our rules over your own Sysmon (Linux or Windows) logs (one XML
                                          event per line, plain or .gz); prints what fired. Each rule sees
                                          only the events of its category (process creation, network
-                                         connection or DNS query). Nothing leaves your machine:
+                                         connection or DNS query); a `category: dns` rule reads
+                                         the DNS log the tests record, not Sysmon, so scan
+                                         skips it. Nothing leaves your machine:
                                          Zircolite runs locally and nothing is uploaded.
     visi-replay list                     the rules, their level and ATT&CK techniques
 
@@ -202,7 +204,11 @@ def cmd_scan(args) -> int:
     event_ids: dict[str, int] = {}
     for name in names:
         try:
-            event_ids[name] = sigma_test.rule_event_id(sigma / f"{name}.yml")
+            event_id = sigma_test.rule_event_id(sigma / f"{name}.yml")
+            if event_id == sigma_test.DNS_LOG:
+                print(f"{name}: skipped, it reads a DNS query log, not Sysmon events")
+                continue
+            event_ids[name] = event_id
         except sigma_test.UnsupportedLogsource as e:
             print(f"{name}: error: {e}")
             errors += 1

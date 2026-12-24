@@ -212,21 +212,30 @@ class WindowsRecordTests(unittest.TestCase):
 class LinuxRecordTests(unittest.TestCase):
     """The Linux path keeps its files, commands and scrub."""
 
-    def test_linux_recording_unchanged(self):
-        sysmon_log, audit_log = [], []
+    def test_linux_recording(self):
+        self.linux_recording(dns=True)
+
+    def test_a_recorder_without_the_dns_log_still_records(self):
+        self.linux_recording(dns=False)
+
+    def linux_recording(self, dns):
+        sysmon_log, audit_log, dns_log = [], [], []
 
         def fake(argv, input=b"", capture_output=True, timeout=None):
             command = argv[-1]
             if command == "sudo -n /usr/local/sbin/visi-rec sizes":
-                return FakeWindowsVM.done(f"{len(''.join(sysmon_log))} {len(''.join(audit_log))}\n")
-            m = re.match(r"sudo -n /usr/local/sbin/visi-rec slice (sysmon|audit) (\d+)$", command)
+                logs = [sysmon_log, audit_log] + ([dns_log] if dns else [])
+                return FakeWindowsVM.done("\n".join(str(len("".join(x))) for x in logs) + "\n")
+            m = re.match(r"sudo -n /usr/local/sbin/visi-rec slice (sysmon|audit|dns) (\d+)$", command)
             if m:
-                text = "".join(sysmon_log if m.group(1) == "sysmon" else audit_log)
+                self.assertTrue(dns or m.group(1) != "dns")
+                text = "".join({"sysmon": sysmon_log, "audit": audit_log, "dns": dns_log}[m.group(1)])
                 return FakeWindowsVM.done(text[int(m.group(2)):])
             if command == "sudo -n bash -s":
                 sysmon_log.append("Dec 16 01:00:00 visi-detect-recorder sysmon[1]: <Event><System><EventRecordID>1"
                                   "</EventRecordID><Computer>visi-detect-recorder</Computer></System></Event>\n")
                 audit_log.append("type=EXECVE msg=audit(1:1): a0=\"labrunner\" addr=10.66.0.179\n")
+                dns_log.append('{"id": %d, "query": "visi-detect-recorder.example.test"}\n' % (len(dns_log) + 1))
                 return FakeWindowsVM.done("")
             return FakeWindowsVM.done("6.12\n")
         emu = {"rule": "linux_fake", "true_positive": [{"name": "t", "command": "true\n"}], "benign": [{"name": "b", "command": "true\n"}]}
@@ -235,7 +244,11 @@ class LinuxRecordTests(unittest.TestCase):
             out = Path(tmp)
             m = record.record(emu, record.Remote(PREFIX), out, settle=0, sleep=lambda s: None)
             self.assertEqual(sorted(p.name for p in out.iterdir()),
-                             ["benign-auditd.log", "benign-sysmon_linux.log", "recording.json", "tp-auditd.log", "tp-sysmon_linux.log"])
+                             ["benign-auditd.log", "benign-dns.log", "benign-sysmon_linux.log", "recording.json",
+                              "tp-auditd.log", "tp-dns.log", "tp-sysmon_linux.log"])
+            self.assertEqual([t["dns_queries"] for t in m["tests"]], [1, 1] if dns else [0, 0])
+            self.assertEqual((out / "tp-dns.log").read_text(encoding="utf-8"),
+                             '{"id": 1, "query": "lab-linux-01.example.test"}\n' if dns else "\n")
             self.assertEqual(m["platform"], "linux")
             self.assertEqual(m["tests"][0]["sysmon_events"], 1)
             self.assertEqual(m["tests"][0]["audit_records"], 1)

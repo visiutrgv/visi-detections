@@ -30,7 +30,7 @@ tests (review of Sentinel-One/ai-siem#181):
   `s` flags, so a rule that uses them fails to convert instead of losing them.
 
 Log sources: process_creation (linux, windows), network_connection (linux,
-windows) and dns_query (windows only). Anything else fails. In network and DNS
+windows), dns_query (windows only) and dns (no product, field query). Anything else fails. In network and DNS
 rules only the fields the drafter allows are converted (FIELDS); any other,
 such as Protocol, which the backend maps to a field EDR events do not have,
 fails with its name. `Initiated: 'true'` becomes event.network.direction =
@@ -83,16 +83,19 @@ TACTICS = {
 }
 
 # The supported log sources: category -> products (README.md has the same table)
-LOGSOURCES = {"process_creation": ("linux", "windows"), "network_connection": ("linux", "windows"), "dns_query": ("windows",)}
+LOGSOURCES = {"process_creation": ("linux", "windows"), "network_connection": ("linux", "windows"), "dns_query": ("windows",),
+              "dns": ("",)}  # dns: the query alone, on any system, so no product
 # Fields a network or DNS rule may test; process rules are not limited here
 FIELDS = {
     "network_connection": ("Image", "User", "Initiated", "DestinationIp", "DestinationPort", "SourcePort"),
     "dns_query": ("Image", "User", "QueryName"),
+    "dns": ("query",),
 }
 PERFORMANCE = {
     "process_creation": "Low - string matching on process events.",
     "network_connection": "Low - matching on network connection events.",
     "dns_query": "Low - matching on DNS query events.",
+    "dns": "Low - matching on DNS query events.",
 }
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
 
@@ -310,7 +313,7 @@ def check_logsource(name: str, raw: dict) -> str:
     # exact case: the backend's OS filter matches only lowercase products
     category, product = str(ls.get("category") or ""), str(ls.get("product") or "")
     if product not in LOGSOURCES.get(category, ()):
-        pairs = "; ".join(f"{c} ({', '.join(p)})" for c, p in LOGSOURCES.items())
+        pairs = "; ".join(f"{c} ({', '.join(p) or 'no product'})" for c, p in LOGSOURCES.items())
         raise SystemExit(f"{name}: logsource {product or 'no product'} / {category or 'no category'} is not supported; supported: {pairs}")
     if category in FIELDS:
         for key, det in (raw.get("detection") or {}).items():
@@ -326,7 +329,7 @@ def check_logsource(name: str, raw: dict) -> str:
 def render(rule_path: Path) -> dict[str, str]:
     raw = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
     category = check_logsource(rule_path.name, raw)
-    linux = raw["logsource"]["product"] == "linux"
+    linux = raw["logsource"].get("product") == "linux"
     query = VisiPQ(anchor=linux or category in FIELDS, matchcase=linux,
                    anchor_start=category in FIELDS).convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
     if len(query) != 1:

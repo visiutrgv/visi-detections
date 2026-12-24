@@ -68,6 +68,87 @@ DNS_RULE = textwrap.dedent("""\
     """)
 
 
+QUERY_RULE = textwrap.dedent("""\
+    title: Fake dynamic DNS query, any system
+    id: 00000000-0000-0000-0000-000000000006
+    level: low
+    logsource: {category: dns}
+    detection:
+        selection:
+            query|contains: '.duckdns.org'
+        condition: selection
+    """)
+
+
+class DnsLogTests(unittest.TestCase):
+    """A category: dns rule reads the DNS query log, and only it."""
+
+    LINES = ('{"timestamp": "t", "id": 7, "query": "a.duckdns.org.test", "record_type": "A", "src_ip": "127.0.0.1"}\n'
+             '{"timestamp": "t", "id": 8, "query": "www.example.test", "record_type": "A", "src_ip": "127.0.0.1"}\n')
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+
+    def test_only_query_lines_are_kept(self):
+        src, dest = self.dir / "in.log", self.dir / "out.log"
+        noise = '<Event><System><EventID>1</EventID></System></Event>\n{"id": 9}\n{"query": 3}\n{broken\n["query"]\n'
+        src.write_text(noise + self.LINES, encoding="utf-8")
+        self.assertEqual(sigma_test.filter_events(src, dest, sigma_test.DNS_LOG), 2)
+        self.assertEqual(dest.read_text(encoding="utf-8"), self.LINES)
+        self.assertEqual(sigma_test.filter_events(src, dest, 1), 1, "a Sysmon rule never sees the DNS lines")
+
+    def test_json_lines_whatever_the_dataset_says(self):
+        rule, src = self.dir / "r.yml", self.dir / "tp-dns.log"
+        rule.write_text(QUERY_RULE, encoding="utf-8")
+        src.write_text(self.LINES, encoding="utf-8")
+        seen = []
+        real = sigma_test.zircolite_run
+        self.addCleanup(setattr, sigma_test, "zircolite_run", real)
+        sigma_test.zircolite_run = lambda z, r, e, p, extra: seen.append(extra) or []
+        for given in (["--xml-input"], ["--jsonl"], []):
+            sigma_test.category_run(Path("z"), rule, src, sigma_test.DNS_LOG, [], given)
+        self.assertEqual(seen, [["--jsonl"]] * 3)
+
+    def test_matches_are_tied_to_the_tests(self):
+        src = self.dir / "tp-dns.log"
+        src.write_text(self.LINES, encoding="utf-8")
+        tests = [{"n": 1, "name": "a", "kind": "true_positive", "dns_queries": 1, "sysmon_events": 40},
+                 {"n": 2, "name": "b", "kind": "true_positive", "dns_queries": 1, "sysmon_events": 50}]
+        (self.dir / "recording.json").write_text(json.dumps({"tests": tests}), encoding="utf-8")
+        scen = sigma_test.scenario_of(src, self.dir, "true positive")
+        self.assertEqual([x["ids"] for x in scen], [{"7"}, {"8"}])
+        got = sigma_test.by_scenario(scen, [{"id": 7, "query": "a.duckdns.org.test"}])
+        self.assertEqual([x["matches"] for x in got], [1, 0])
+        tests[1]["dns_queries"] = 5
+        (self.dir / "recording.json").write_text(json.dumps({"tests": tests}), encoding="utf-8")
+        self.assertIsNone(sigma_test.scenario_of(src, self.dir, "true positive"))
+
+
+class SilentDnsTests(unittest.TestCase):
+    """A test that logged no query tested nothing, so its file fails; two tests never share an id."""
+
+    def test_a_silent_test_fails_the_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            tests = [{"n": 1, "name": "a", "kind": "benign", "dns_queries": 1}, {"n": 2, "name": "b", "kind": "benign", "dns_queries": 0},
+                     {"n": 1, "name": "c", "kind": "true_positive", "dns_queries": 0}]
+            (d / "recording.json").write_text(json.dumps({"tests": tests}), encoding="utf-8")
+            self.assertEqual(sigma_test.silent_dns_tests(d / "benign-dns.log", d, "benign"), ["2 'b'"])
+            self.assertEqual(sigma_test.silent_dns_tests(d / "tp-dns.log", d, "true positive"), ["1 'c'"])
+            self.assertEqual(sigma_test.silent_dns_tests(d / "other-dns.log", d, "benign"), [])
+            self.assertEqual(sigma_test.silent_dns_tests(d / "benign-sysmon_linux.log", d, "benign"), [])
+
+    def test_a_shared_id_is_not_attributed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "tp-dns.log").write_text('{"id": 1, "query": "a"}\n{"id": 1, "query": "b"}\n', encoding="utf-8")
+            tests = [{"n": n, "name": "t", "kind": "true_positive", "dns_queries": 1} for n in (1, 2)]
+            (d / "recording.json").write_text(json.dumps({"tests": tests}), encoding="utf-8")
+            self.assertIsNone(sigma_test.scenario_of(d / "tp-dns.log", d, "true positive"))
+
+
 def rule_text(product: str | None, category: str | None) -> str:
     ls = {k: v for k, v in (("product", product), ("category", category)) if v}
     return yaml.safe_dump({"title": "t", "logsource": ls,
@@ -98,7 +179,7 @@ class LogsourceTests(unittest.TestCase):
         self.assertEqual(sigma_test.CATEGORY_EVENTIDS, {"process_creation": 1, "network_connection": 3, "dns_query": 22})
         want = {("linux", "process_creation"): 1, ("windows", "process_creation"): 1,
                 ("linux", "network_connection"): 3, ("windows", "network_connection"): 3,
-                ("windows", "dns_query"): 22}
+                ("windows", "dns_query"): 22, (None, "dns"): sigma_test.DNS_LOG}
         self.assertEqual(sigma_test.SUPPORTED, set(want))
         for (product, category), eid in want.items():
             with self.subTest(product=product, category=category):
@@ -107,6 +188,7 @@ class LogsourceTests(unittest.TestCase):
 
     def test_unsupported_pairs_are_refused(self):
         cases = {("linux", "dns_query"): "Sysmon for Linux has no DNS event",
+                 ("linux", "dns"): "category dns", ("windows", "dns"): "category dns",
                  ("linux", "file_event"): "category file_event",
                  ("windows", None): "category (none)",
                  (None, "process_creation"): "product (none)",

@@ -24,7 +24,15 @@ starts from the same state.
   `127.0.0.1:9` (see [Network emulations](#network-emulations)). `visi-net`
   and `visi-sink` are systemd units, so this survives a reboot; the setup
   curls `192.0.2.10` and fails unless Sysmon logs it as an outbound event 3.
-  Its very last step, after the setup folder is removed, empties
+- **DNS query log**: `visi-dns`, a small resolver on `127.0.0.1:53`, writes each
+  query to `/var/log/visi-dns/dns.log` (JSON lines: `timestamp`, `id`, `query`,
+  `record_type`, `src_ip`) and always answers NXDOMAIN, so a name never leads to
+  a connection. `record.py` saves its slice as `tp-dns.log` and `benign-dns.log`,
+  for `category: dns` rules. A lookup through glibc usually logs A and AAAA;
+  `getent ahostsv4 NAME` logs A alone. A VM made before this still records, with
+  no DNS queries.
+
+  The setup's very last step, after its folder is removed, empties the DNS log and
   `/var/log/sysmon.log` so its own events never reach a recording or a
   baseline chunk (`baseline/baseline-setup.sh` empties it again at its end).
   A VM made before this needs `pve-recorder.sh create` again (the baseline
@@ -97,7 +105,7 @@ the recorder:
 - **Targets** are only `192.0.2.0/24`, `203.0.113.0/24`, or a name under
   `.invalid`, `.example` or `.test`. `198.51.100.0/24` is not a target: the
   recorder's own `10.66.0.x` addresses are scrubbed to it, so a connection
-  there would look like lab traffic. The VM has no resolver, so names never
+  there would look like lab traffic. The VM's resolver answers NXDOMAIN, so names never
   connect; a connecting test uses an IP literal, for example a copy of curl
   (`cp /usr/bin/curl /tmp/.x/<name>`) with `--max-time`.
 - **The sink.** Both target ranges are local routes on `lo`, and iptables

@@ -385,6 +385,8 @@ def tech_score(ours: set[str], theirs: set[str]) -> float:
 
 
 def platform_score(ours: Rule, theirs: Rule) -> float:
+    if ours.category == "dns":  # a query on any system: every DNS rule reads the same thing
+        return 1.0 if theirs.category in ("dns", "dns_query") else 0.0
     if not theirs.platform:
         return 0.25 if theirs.category == ours.category and ours.category else 0.0
     if theirs.platform != ours.platform:

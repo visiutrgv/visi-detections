@@ -24,6 +24,9 @@ Zircolite does not tie a rule's logsource category to a Sysmon event, so before
 it runs a rule over a file, only the events of the rule's category are kept, in
 a temp copy (CATEGORY_EVENTIDS; the supported product and category pairs are in
 SUPPORTED). A rule with any other logsource fails; it never runs unfiltered.
+`category: dns` (no product, field `query`) is the one source that is not
+Sysmon: it runs over the recorded DNS query log (dns.log, one JSON object per
+line), and never over a Sysmon file.
 Event counts in the evidence count only those events.
 """
 
@@ -52,6 +55,7 @@ MANIFEST = ROOT / "baseline" / "manifest.yml"
 SAMPLE = 25  # matched baseline events kept in the evidence
 TP_SAMPLE = 200  # matched events kept per true-positive or benign file (all of them, normally)
 RECORD_ID = re.compile(r"<EventRecordID>(\d+)</EventRecordID>")
+DNS_ID = re.compile(r'"id": (\d+)')  # the DNS query log's own number for each query
 CHUNK_KEYS = ("path", "url", "sha256", "host", "format", "start", "end", "events")
 FORMATS = ("sysmon_linux", "auditd")
 # Zircolite's own bookkeeping fields, not part of the event.
@@ -60,8 +64,12 @@ INTERNAL_FIELDS = {"row_id", "OriginalLogfile"}
 FORMAT_ARGS = {"sysmon_linux": ["--xml-input"]}
 # The Sysmon EventID of each supported Sigma logsource category.
 CATEGORY_EVENTIDS = {"process_creation": 1, "network_connection": 3, "dns_query": 22}
-# (product, category) pairs the harness tests. Sysmon for Linux has no DNS event.
+# The DNS query log's stand-in for an EventID: tools/record.py's *-dns.log, JSON lines with a `query`.
+DNS_LOG = "dns"
+# (product, category) pairs the harness tests. Sysmon for Linux has no DNS event; a `dns` rule is about the
+# query alone, on any system, so it names no product (as SigmaHQ's rules/network/dns).
 SUPPORTED = {
+    (None, "dns"),
     ("linux", "process_creation"), ("windows", "process_creation"),
     ("linux", "network_connection"), ("windows", "network_connection"),
     ("windows", "dns_query"),
@@ -95,7 +103,7 @@ class UnsupportedLogsource(ValueError):
 
 def supported_text() -> str:
     return ("linux or windows process_creation (EventID 1), linux or windows network_connection (EventID 3), "
-            "windows dns_query (EventID 22)")
+            "windows dns_query (EventID 22), dns with no product (the DNS query log)")
 
 
 def rule_logsource(rule: Path) -> tuple[str | None, str | None]:
@@ -109,30 +117,46 @@ def rule_logsource(rule: Path) -> tuple[str | None, str | None]:
     return (str(product).lower() if product else None, str(category).lower() if category else None)
 
 
-def rule_event_id(rule: Path) -> int:
-    """The Sysmon EventID the rule is tested on; UnsupportedLogsource for a pair not in SUPPORTED."""
+def rule_event_id(rule: Path) -> int | str:
+    """The Sysmon EventID the rule is tested on, or DNS_LOG; UnsupportedLogsource for a pair not in SUPPORTED."""
     product, category = rule_logsource(rule)
     if (product, category) not in SUPPORTED:
-        why = " (Sysmon for Linux has no DNS event)" if (product, category) == ("linux", "dns_query") else ""
+        why = " (Sysmon for Linux has no DNS event; use category: dns with no product)" if (product, category) == ("linux", "dns_query") else ""
         raise UnsupportedLogsource(f"logsource product {product or '(none)'} with category {category or '(none)'} "
                                    f"is not supported{why}; supported: {supported_text()}")
-    return CATEGORY_EVENTIDS[category]
+    return DNS_LOG if category == "dns" else CATEGORY_EVENTIDS[category]
 
 
-def filter_events(src: Path, dest: Path, event_id: int) -> int:
-    """Copy the lines of `src` (plain or .gz) whose EventID is `event_id` to `dest`; returns how many."""
+def dns_line(line: bytes) -> bool:
+    """True for a line of the DNS query log: a JSON object with a string `query`."""
+    if not line.lstrip().startswith(b"{"):
+        return False
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return False
+    return isinstance(obj, dict) and isinstance(obj.get("query"), str)
+
+
+def filter_events(src: Path, dest: Path, event_id: int | str) -> int:
+    """Copy the lines of `src` (plain or .gz) whose EventID is `event_id` (DNS_LOG: the DNS queries) to `dest`;
+    returns how many."""
     opener = gzip.open if src.suffix == ".gz" else open
     n = 0
     with opener(src, "rb") as a, open(dest, "wb") as b:
         for line in a:
-            m = EVENT_ID.search(line)
-            if m and int(m.group(1)) == event_id:
+            if event_id == DNS_LOG:
+                keep = dns_line(line)
+            else:
+                m = EVENT_ID.search(line)
+                keep = bool(m) and int(m.group(1)) == event_id
+            if keep:
                 b.write(line if line.endswith(b"\n") else line + b"\n")
                 n += 1
     return n
 
 
-def category_run(zircolite: Path, rule: Path, events: Path, event_id: int, pipelines: list[str],
+def category_run(zircolite: Path, rule: Path, events: Path, event_id: int | str, pipelines: list[str],
                  extra: list[str]) -> tuple[list[dict], int]:
     """Run one rule over the `event_id` events of one file; returns (detections, events kept).
 
@@ -142,6 +166,8 @@ def category_run(zircolite: Path, rule: Path, events: Path, event_id: int, pipel
         n = filter_events(events, kept, event_id)
         if not n:
             return [], 0
+        if event_id == DNS_LOG:  # JSON lines whatever the dataset says
+            extra = ["--jsonl", *(a for a in extra if a not in ("--xml-input", "--jsonl"))]
         return zircolite_run(zircolite, rule, kept, pipelines, extra), n
 
 
@@ -194,26 +220,42 @@ def scenario_of(events: Path, ds_dir: Path, kind: str) -> list[dict] | None:
     """
     prefix = "tp" if kind == "true positive" else "benign"
     rec_file = ds_dir / "recording.json"
-    if events.name not in (f"{prefix}-sysmon_linux.log", f"{prefix}-sysmon_windows.log") or not rec_file.exists():
+    dns = events.name == f"{prefix}-dns.log"
+    if not (dns or events.name in (f"{prefix}-sysmon_linux.log", f"{prefix}-sysmon_windows.log")) or not rec_file.exists():
         return None
+    count = "dns_queries" if dns else "sysmon_events"
     try:
         rec = json.loads(rec_file.read_text(encoding="utf-8"))
         tests = [t for t in rec.get("tests") or [] if t.get("kind") == ("true_positive" if prefix == "tp" else "benign")]
-        lines = [l for l in events.read_text(encoding="utf-8").splitlines() if l.lstrip().startswith("<Event")]
+        lines = [l for l in events.read_text(encoding="utf-8").splitlines() if l.lstrip().startswith("{" if dns else "<Event")]
     except (OSError, ValueError):
         return None
-    if not tests or sum(int(t.get("sysmon_events") or 0) for t in tests) != len(lines):
+    if not tests or sum(int(t.get(count) or 0) for t in tests) != len(lines):
         return None
     out, at = [], 0
     for t in tests:
-        n = int(t.get("sysmon_events") or 0)
-        ids = {m.group(1) for l in lines[at:at + n] if (m := RECORD_ID.search(l))}
+        n = int(t.get(count) or 0)
+        ids = {m.group(1) for l in lines[at:at + n] if (m := (DNS_ID if dns else RECORD_ID).search(l))}
         out.append({"n": t.get("n"), "name": t.get("name"), "ids": ids})
         at += n
-    # EventRecordID must name one line, or attribution would guess.
-    if sum(len(x["ids"]) for x in out) != len(lines):
+    # An id must name one line of the whole file, or attribution would guess.
+    if len(set().union(*(x["ids"] for x in out))) != len(lines):
         return None
     return out
+
+
+def silent_dns_tests(events: Path, ds_dir: Path, kind: str) -> list[str]:
+    """The recorded tests that logged no DNS query. A dns rule was not tested by them: the lookup was missing,
+    or the resolver was down."""
+    prefix = "tp" if kind == "true positive" else "benign"
+    if events.name != f"{prefix}-dns.log":
+        return []
+    try:
+        tests = json.loads((ds_dir / "recording.json").read_text(encoding="utf-8")).get("tests") or []
+    except (OSError, ValueError):
+        return []
+    want = "true_positive" if prefix == "tp" else "benign"
+    return [f"{t.get('n')} '{t.get('name')}'" for t in tests if t.get("kind") == want and not int(t.get("dns_queries") or 0)]
 
 
 def by_scenario(scenarios: list[dict] | None, events: list[dict]) -> list[dict] | None:
@@ -222,7 +264,7 @@ def by_scenario(scenarios: list[dict] | None, events: list[dict]) -> list[dict] 
         return None
     counts = {x["n"]: 0 for x in scenarios}
     for e in events:
-        rid = str(e.get("EventRecordID", ""))
+        rid = str(e.get("EventRecordID") or e.get("id") or "")
         for x in scenarios:
             if rid in x["ids"]:
                 counts[x["n"]] += 1
@@ -452,9 +494,18 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
                 item.update(passed=False, error=str(e)[:500])
                 ev["files"].append(item)
                 continue
+            silent = silent_dns_tests(events, ds_file.parent, kind) if event_id == DNS_LOG else []
+            if total and silent:
+                why = f"no DNS query from test {', '.join(silent)}"
+                out.line(f"FAIL {name} {kind} {d['path']}: {why}")
+                failed += 1
+                rs["failures"] += 1
+                item.update(passed=False, matches=0, events_total=total, error=why)
+                ev["files"].append(item)
+                continue
             if not total:
                 # nothing of the category to test (or another format): never a vacuous pass
-                why = f"no EventID {event_id} events ({category}) in the file"
+                why = "no DNS queries in the file" if event_id == DNS_LOG else f"no EventID {event_id} events ({category}) in the file"
                 out.line(f"FAIL {name} {kind} {d['path']}: {why}")
                 failed += 1
                 rs["failures"] += 1
@@ -520,6 +571,12 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
         out.line(f"FAIL {name} baseline {label}: {e}")
         block["status"] = "fail"
         return 1, block
+    if event_id == DNS_LOG:
+        # the baseline hosts log Sysmon and auditd, not DNS queries
+        why = "no DNS baseline yet"
+        out.line(f"SKIP {name} baseline {label}: {why}")
+        block.update(status="skip", skip_reason=why, chunks=0, events=0, matches=None)
+        return 0, block
     if rule_logsource(rule)[0] != "linux":
         # the baseline is Linux hosts only: replaying a Windows rule over it proves nothing
         why = "no Windows baseline yet"

@@ -40,7 +40,8 @@ class Build(unittest.TestCase):
         s = (ROOT / "sigma" / f"{XMRIG}.yml").read_text(encoding="utf-8")
         old = "logsource:\n    product: linux\n    category: process_creation\n"
         self.assertIn(old, s)
-        p.write_text(s.replace(old, f"logsource:\n    product: {product}\n    category: {category}\n"), encoding="utf-8", newline="\n")
+        product = f"    product: {product}\n" if product else ""
+        p.write_text(s.replace(old, f"logsource:\n{product}    category: {category}\n"), encoding="utf-8", newline="\n")
         self.out = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o"
         return {x["target"]: x for x in ub.build(self.root, self.out)["submissions"]}
 
@@ -52,6 +53,7 @@ class Build(unittest.TestCase):
             ("linux", "network_connection", f"rules/linux/network_connection/net_connection_lnx_{stem}.yml"),
             ("windows", "network_connection", f"rules/windows/network_connection/net_connection_win_{stem}.yml"),
             ("windows", "dns_query", f"rules/windows/dns_query/dns_query_win_{stem}.yml"),
+            (None, "dns", f"rules/network/dns/net_dns_{stem}.yml"),
         ]:
             with self.subTest(product=product, category=category):
                 x = self.build(product, category)["sigma"]
@@ -105,6 +107,21 @@ def write(d: str, name: str, text: str) -> Path:
     return p
 
 
+class DnsAnySystem(Build):
+    test_sigmahq_paths_by_log_source = test_linux_dns_and_other_categories_are_blocked = None
+    test_ai_siem_words_the_events_by_category = test_existing_rules_keep_the_old_wording = None
+    test_endpoint_wording_names_example_and_test_only_when_used = None
+
+    def test_attack_data_is_blocked(self):
+        x = self.build(None, "dns")["attack_data"]
+        self.assertTrue(any("no source type for the recorder's DNS query log" in b for b in x["blocked"]))
+
+    def test_sigmahq_has_no_product(self):
+        x = self.build(None, "dns")["sigma"]
+        text = next(self.out.rglob(Path(x["files"][0]["path"]).name)).read_text(encoding="utf-8")
+        self.assertEqual(yaml.safe_load(text)["logsource"], {"category": "dns"})
+
+
 class DupesCategory(unittest.TestCase):
     def splunk(self, search: str, source: str) -> ud.Rule:
         with tempfile.TemporaryDirectory() as d:
@@ -147,6 +164,20 @@ class DupesCategory(unittest.TestCase):
         self.assertEqual((r.platform, r.category), ("windows", "dns_query"))
         r = self.s1('event.type="Process Creation" and endpoint.os="linux" and tgt.process.cmdline contains "xmrig"')
         self.assertEqual(r.category, "process_creation")
+
+    def test_a_dns_rule_of_ours_meets_dns_rules_of_any_system(self):
+        with tempfile.TemporaryDirectory() as d:
+            ours = ud.read_sigma(write(d, "r.yml", """
+                title: Dynamic DNS
+                tags: [attack.t1568]
+                logsource: {category: dns}
+                detection:
+                    s: {query|contains: '.duckdns.org'}
+                    condition: s
+            """), "r.yml")
+        dns = self.s1('event.category="dns" and (endpoint.os="windows" and event.dns.request matches "duckdns")')
+        proc = self.s1('event.type="Process Creation" and endpoint.os="linux" and tgt.process.cmdline contains "duckdns"')
+        self.assertEqual((ud.platform_score(ours, dns), ud.platform_score(ours, proc)), (1.0, 0.0))
 
     def test_a_network_rule_of_ours_scores_the_same_category_higher(self):
         with tempfile.TemporaryDirectory() as d:
