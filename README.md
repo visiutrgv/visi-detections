@@ -29,6 +29,7 @@ rule is never run unfiltered.
 | `category: process_creation` | 1 | linux, windows |
 | `category: network_connection` | 3 | linux, windows |
 | `category: dns_query` | 22 | windows only (Sysmon for Linux has no DNS event) |
+| `category: dns` | none: a DNS query log | no `product` key; the query alone, on any system |
 
 Network rules may test `Image`, `User`, `Initiated` (the quoted strings `'true'`
 or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
@@ -41,6 +42,22 @@ or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
 | SigmaHQ (`tools/upstream_build.py`) | `rules/{linux,windows}/process_creation/proc_creation_{lnx,win}_*.yml` | `rules/{linux,windows}/network_connection/net_connection_{lnx,win}_*.yml` | `rules/windows/dns_query/dns_query_win_*.yml` |
 | ai-siem pull request | "process events" | "network connection events" | "DNS query events" |
 | Overlap check (`tools/upstream_dupes.py`) | Splunk `Endpoint.Processes` or EventCode 1; S1 `tgt.process` | Splunk `Network_Traffic` or EventCode 3; S1 `dst.ip`, `dst.port` or event.category "ip" | Splunk `Network_Resolution` or EventCode 22; S1 `event.dns` or event.category "dns" |
+
+A `category: dns` rule is SigmaHQ's generic DNS source. It has one field,
+`query`, and no program or user, so it suits names that are the behavior (a
+dynamic-DNS or tunneling suffix). Its file name starts with `linux_` because the
+Linux recorder tests it, on the query log that VM's own resolver keeps:
+
+- Every test, benign ones too, must look a name up: a test with no logged query fails.
+- Test names end in `.test`, `.example` or `.invalid`, so match a service suffix with
+  `query|contains: '.duckdns.org'` (tested by `x.duckdns.org.test`), not `endswith`.
+- Sigma tests run it over `tp-dns.log` and `benign-dns.log` (JSON lines, with
+  `zircolite_args: [--jsonl]` in `dataset.yml`), never over a Sysmon file.
+- SentinelOne: `event.category="dns"` and `event.dns.request`, on any system.
+- SigmaHQ: `rules/network/dns/net_dns_*.yml`.
+- Splunk's attack_data has no source type for the log, so that one is blocked.
+- `visi_replay.py scan` reads Sysmon events, so it skips these rules, and there
+  is no DNS baseline yet.
 
 The benign baseline is Linux only for now: a Windows rule skips it with the
 reason "no Windows baseline yet".

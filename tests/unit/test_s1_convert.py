@@ -67,7 +67,7 @@ class Convert(unittest.TestCase):
 
 def full_rule(product: str, category: str, detection: str) -> str:
     return (f"title: t\nid: 00000000-0000-4000-8000-000000000000\ndescription: d\nlevel: medium\n"
-            f"tags: [attack.t1496.001]\nlogsource:\n    product: {product}\n    category: {category}\n"
+            f"tags: [attack.t1496.001]\nlogsource:\n{f'    product: {product}{chr(10)}' if product else ''}    category: {category}\n"
             f"detection:\n{detection}    condition: s\n")
 
 
@@ -146,6 +146,14 @@ class NetworkAndDns(unittest.TestCase):
         # dns and url events carry the process but no direction or port
         q, _ = self.render("windows", "network_connection", "    s:\n        User|contains: 'svc'\n")
         self.assertEqual(q, 'event.category="ip" and (endpoint.os="windows" and src.process.user contains "svc")')
+
+    def test_dns_rule_with_no_product(self):
+        q, meta = self.render(None, "dns", "    s:\n        query|contains: ['.duckdns.org', '.ddns.net']\n")
+        self.assertIn('event.category="dns"', q)
+        self.assertIn("event.dns.request", q)
+        self.assertNotIn("endpoint.os", q)
+        self.assertIn("record_type", self.refused(None, "dns", "    s:\n        record_type: 'TXT'\n"))
+        self.assertIn("dns (no product)", self.refused("linux", "dns", "    s:\n        query|contains: '.ddns.net'\n"))
 
     def test_dns_rule_user_is_mapped(self):
         q, _ = self.render("windows", "dns_query",

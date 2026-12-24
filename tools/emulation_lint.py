@@ -45,9 +45,12 @@ Denied commands (by the basename of the command word, so /usr/bin/curl counts):
     connection there would look like lab traffic); it stays fine in plain text and in the
     arguments of stand-ins. Their output is never piped into a shell. A true positive that
     connects runs a copy of curl (cp /usr/bin/curl /tmp/.x/<name>) with --max-time to an IP
-    literal in those two ranges; names never connect (the recorder has no resolver). A URL
+    literal in those two ranges; names never connect (the recorder's resolver logs each
+    lookup and answers NXDOMAIN). A URL
     has no scheme or http:// or https:// (no file, smb, ldap, dict, gopher, ftp, ...), and
     curl -T/--upload-file is denied.
+  - getent hosts, ahosts, ahostsv4 and ahostsv6 (the lookup a DNS rule's test makes): only names
+    under .invalid, .example or .test, localhost and the addresses text may hold.
   - ssh: allowed ONLY with -o BatchMode=yes and -o ConnectTimeout=N, no -i identity
     file, no ProxyCommand, and every destination and jump host a network target as for curl.
   - packages: apt apt-get aptitude pip pip3 npm gem, "python -m pip"/"ensurepip",
@@ -382,6 +385,9 @@ WIN_TARGETS_MSG = ("on Windows an IP target must be 192.0.2.10-192.0.2.29 or 203
 FETCH_SCHEMES = ("http", "https")
 STANDIN_DIRS = ("/tmp/", "/var/tmp/", "/dev/shm/", "/home/victim/")
 WRITE_DIRS = ("/tmp", "/var/tmp", "/home/victim", "/dev/shm")
+# the recorder's own units, which the visi-* glob below would otherwise allow
+RECORDER_UNITS = tuple(f"visi-{u}.service{d}" for u in ("dns", "sink", "net")
+                       for d in ("", ".d", ".wants", ".requires", ".upholds")) + ("visi-.service.d",)
 WRITE_GLOBS = ("/etc/cron.d/visi-*", "/etc/systemd/system/visi-*", "/root/.visi-*")
 WRITE_DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
 PROTECTED_DOTFILES = {".bashrc", ".profile", ".bash_profile", ".bash_login", ".bash_logout", ".bash_history",
@@ -433,18 +439,27 @@ DENY = {
                     "scripting interpreter the lint cannot check (use python3, or a stand-in copy of /bin/true)"),
     "chattr": "changes file attributes", "setenforce": "changes SELinux enforcement",
 }
-PROTECTED_UNITS = re.compile(r"^(ssh|sshd|auditd|rsyslog|sysmon|syslog|systemd-journald|systemd-journald-dev-log)"
+PROTECTED_UNITS = re.compile(r"^(ssh|sshd|auditd|rsyslog|sysmon|syslog|systemd-journald|systemd-journald-dev-log|visi-dns|visi-sink|visi-net)"
                              r"(\.service|\.socket)?$")
-PROTECTED_PROCS = ["sysmon", "auditd", "rsyslogd", "sshd", "systemd-journald"]
+# the same names, to try a systemctl glob on
+PROTECTED_UNIT_NAMES = tuple(n + s for n in ("ssh", "sshd", "auditd", "rsyslog", "sysmon", "syslog", "systemd-journald", "systemd-journald-dev-log",
+                   "visi-dns", "visi-sink", "visi-net")
+                             for s in (".service", ".socket")) + ("system.slice", "sysinit.target", "basic.target", "multi-user.target")
+PROTECTED_PROCS = ["sysmon", "auditd", "rsyslogd", "sshd", "systemd-journald", "visi-dns", "visi-sink"]
 PROTECTED_CMDLINES = ["/opt/sysmon/sysmon -i /opt/sysmon/config.xml", "/sbin/auditd", "/usr/sbin/rsyslogd -n -iNONE",
-                      "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", "/usr/sbin/sshd -D"]
-PROTECTED_WORD = re.compile(r"\b(sysmon|auditd|rsyslogd?|sshd|journald)\b")
+                      "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", "/usr/sbin/sshd -D",
+                      "/usr/bin/python3 /usr/local/sbin/visi-dns", "/usr/bin/python3 /usr/local/sbin/visi-sink"]
+PROTECTED_WORD = re.compile(r"\b(sysmon|auditd|rsyslogd?|sshd|journald|visi-dns|visi-sink)\b")
 # The recorder's plumbing: no rm, chmod, chown or write of these or of anything above them.
 PROTECTED_PATHS = ("/var/log", "/etc/rsyslog.conf", "/etc/rsyslog.d", "/etc/audit", "/opt/sysmon",
                    "/etc/visi-sysmon.xml", "/usr/local/sbin/visi-rec", "/etc/sudoers", "/etc/sudoers.d", "/etc/ssh",
                    "/etc/systemd/journald.conf", "/etc/systemd/journald.conf.d", "/run/systemd/journal", "/dev/log",
                    "/usr/sbin/rsyslogd", "/sbin/auditd", "/usr/sbin/auditd", "/sbin/auditctl", "/usr/sbin/auditctl",
-                   "/usr/sbin/sshd", "/usr/bin/sysmon")
+                   "/usr/sbin/sshd", "/usr/bin/sysmon", "/etc/resolv.conf", "/etc/nsswitch.conf", "/etc/hosts",
+                   "/usr/local/sbin/visi-dns", "/usr/local/sbin/visi-sink", "/usr/local/sbin/visi-net",
+                   "/etc/systemd/system/visi-dns.service", "/etc/systemd/system/visi-sink.service",
+                   "/etc/systemd/system/visi-net.service")
+GETENT_HOSTS = {"hosts", "ahosts", "ahostsv4", "ahostsv6"}
 RELOAD_SIGNALS = {"HUP", "SIGHUP", "1", "USR1", "SIGUSR1", "10", "USR2", "SIGUSR2", "12", "0"}
 WRAPPERS = {"sudo", "nohup", "nice", "timeout", "env", "setsid", "stdbuf", "ionice", "taskset", "exec", "command",
             "builtin", "time", "xargs", "busybox", "runuser", "chrt"}
@@ -458,6 +473,7 @@ RAW_DENY = [
     (re.compile(r"\b(base64\s+(-\w*d\w*|--decode)|xxd\s+(-\w*r\w*)|openssl\s+(base64|enc)\b[^\n|]*-d)[^\n|]*\|\s*"
                 r"(sudo\s+)?(\S*/)?(sh|bash|dash|zsh|ksh)\b"), "decode-exec", "pipes decoded data into a shell"),
     (re.compile(r"\beval\b[^\n]*\b(base64|xxd|openssl)\b"), "decode-exec", "evals decoded data"),
+    (re.compile(r"(Conflicts|PropagatesStopTo)[ \t]*="), "deny-command", "a unit with Conflicts= or PropagatesStopTo= can stop the recorder's own services"),
 ]
 IPV4 = re.compile(r"(?<![\w.])(\d{1,3}(?:\.\d{1,3}){3})(?!\.?\w)")
 URL_HOST = re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://(?:[^/\s'\"@]*@)?(\[[^\]\s]*\]|[^/\s:'\"?#)]+)")
@@ -1457,6 +1473,8 @@ class Linter:
             self.check_fetch(base, args, ctx)
         elif base == "ssh":
             self.check_ssh(flat)
+        elif base == "getent":
+            self.check_getent(flat)
         elif base == "openssl":
             self.check_openssl(args)
         elif base == "logrotate":
@@ -1795,7 +1813,9 @@ class Linter:
                 self.err("network", f"ssh destination {d!r}: {TARGETS_MSG}")
 
     def check_systemctl(self, base: str, flat: list[str]) -> None:
-        words = [w for w in flat if not w.startswith("-")]
+        # -s and -t take the next word; set-property's words after the unit are values
+        words = [w for i, w in enumerate(flat) if not w.startswith("-") and (base == "service" or flat[i - 1:i] not in (
+            ["-s"], ["--signal"], ["-t"], ["--type"], ["-p"], ["--property"], ["-H"], ["--host"], ["-n"], ["--lines"], ["-o"], ["--output"]))]
         if base == "service":
             unit, verb = (words + ["", ""])[:2]
             units = [unit]
@@ -1810,8 +1830,11 @@ class Linter:
                 if u.endswith(".target"):
                     self.err("deny-command", f"{base} {verb} {u}: starting a systemd target is not allowed")
         if verb in ("stop", "disable", "mask", "kill", "freeze", "set-property", "edit", "revert", "clean"):
-            for u in units:
-                if PROTECTED_UNITS.match(u):
+            for u in units[:1] if verb == "set-property" else units:
+                # systemctl expands * ? [ ] itself, and the part only known at run time could be anything
+                glob = re.sub(r"\[.*", "*", u.replace(UNRESOLVED, "*"))
+                if PROTECTED_UNITS.match(u) or u in PROTECTED_UNIT_NAMES or (
+                        re.search(r"[*?]", glob) and any(fnmatch.fnmatchcase(x, glob) for x in PROTECTED_UNIT_NAMES)):
                     self.err("deny-command", f"{base} {verb} {u}: the recorder's logging and access must keep running")
 
     def check_kill(self, base: str, args: list[str], exp_args: list[list[str]]) -> None:
@@ -1858,7 +1881,23 @@ class Linter:
                 self.warn("kill", f"{base} pattern {p.replace(UNRESOLVED, '?')!r} is only known at run time")
                 continue
             if self.protected_match(p, exact=exact, full=full, regex=regex):
-                self.err("deny-command", f"{base} {p}: matches a protected process (sysmon, auditd, rsyslogd, sshd)")
+                self.err("deny-command", f"{base} {p}: matches a protected process (sysmon, auditd, rsyslogd, sshd, visi-dns, visi-sink)")
+
+    def check_getent(self, args: list[str]) -> None:
+        """getent hosts NAME is a DNS lookup, so its names end up in a recorded DNS log."""
+        at = next((i for i, a in enumerate(args) if a in GETENT_HOSTS), None)
+        if at is None:
+            words = [a for a in args if not a.startswith("-")]
+            # an option's own word (-s files) may come first, so the database is one of the first two
+            if not words or UNRESOLVED in words[0] or (len(words) > 1 and args[0].startswith("-") and UNRESOLVED in words[1]):
+                self.err("network", "getent: the database must be written out")
+            return
+        names = [a for a in args[at + 1:] if not a.startswith("-")]
+        if not names:
+            self.err("network", f"getent {args[at]}: write the name to look up")
+        for h in names:
+            if not host_allowed(h):
+                self.err("network", f"getent name {h.replace(UNRESOLVED, '?')!r}: only names under .invalid, .example or .test")
 
     def protected_match(self, p: str, exact: bool, full: bool, regex: bool) -> bool:
         if not regex:  # killall NAME: exact process names
@@ -1887,7 +1926,8 @@ class Linter:
                 opts = "".join(w[1:] for w in words[1:] if w.startswith("-") and not w.startswith("--"))
                 hit = hit or any(self.protected_match(p, exact="x" in opts, full="f" in opts, regex=True) for p in pats)
             elif name == "pidof":
-                hit = hit or any(fnmatch.fnmatchcase(proc, p) for p in pats for proc in PROTECTED_PROCS)
+                hit = hit or any(fnmatch.fnmatchcase(proc, p) for p in pats
+                                 for proc in [*PROTECTED_PROCS, "python3", "python3.13"])  # the daemons are python3 scripts
         if hit:
             self.err("deny-command", f"{base} aimed at a protected process ({body.strip()})")
 
@@ -2083,6 +2123,9 @@ class Linter:
             return True
         if any(path == d or path.startswith(d + "/") for d in WRITE_DIRS):
             return True
+        unit = path.removeprefix("/etc/systemd/system/").split("/")[0] if path.startswith("/etc/systemd/system/") else ""
+        if unit and any(fnmatch.fnmatchcase(u, unit) for u in RECORDER_UNITS):
+            return False
         for g in WRITE_GLOBS:  # /etc/cron.d/visi-* : the entry right under the folder, and anything below it
             folder, pattern = g.rsplit("/", 1)
             if path.startswith(folder + "/") and fnmatch.fnmatchcase(path[len(folder) + 1:].split("/")[0], pattern):

@@ -277,6 +277,8 @@ def attack_data(r: Rule) -> Submission:
     env, env_text = ENVIRONMENTS[r.platform]
     sets, base = [], r.root / "datasets" / r.name
     logs = [(d["path"], d.get("sourcetype"), d.get("source")) for d in r.dataset.get("true_positive") or []]
+    if r.category == "dns":
+        s.blocked.append("Splunk has no source type for the recorder's DNS query log")
     if "tp-auditd.log" in (r.dataset.get("also_recorded") or []):
         logs.append(("tp-auditd.log", "auditd", "auditd"))
     for name, sourcetype, source in logs:
@@ -387,8 +389,10 @@ SIGMA_PLACES = {
     ("linux", "network_connection"): ("rules/linux/network_connection", "net_connection_lnx"),
     ("windows", "network_connection"): ("rules/windows/network_connection", "net_connection_win"),
     ("windows", "dns_query"): ("rules/windows/dns_query", "dns_query_win"),
+    ("", "dns"): ("rules/network/dns", "net_dns"),  # any system: no product
 }
-EVENTS = {"process_creation": "process events", "network_connection": "network connection events", "dns_query": "DNS query events"}
+EVENTS = {"process_creation": "process events", "network_connection": "network connection events", "dns_query": "DNS query events",
+          "dns": "DNS query events"}
 
 
 def ai_siem(r: Rule) -> Submission:
@@ -477,13 +481,15 @@ def sigmahq(r: Rule) -> Submission:
     if folder.is_dir():
         return sigmahq_update(r, folder)
     s = Submission("sigma", r, f"New rule: {r.title}")
-    place = SIGMA_PLACES.get((r.platform, r.category))
+    place = SIGMA_PLACES.get(("" if r.category == "dns" else r.platform, r.category))
     if not place:
         why = ": Sysmon for Linux has no DNS event" if r.category == "dns_query" else ""
         s.blocked.append(f"the builder does not place {r.platform} {r.category or 'no category'} rules{why}")
         place = ("rules/unplaced", "unplaced")
     where, prefix = place
     stem = r.name.split("_", 1)[1]
+    if r.category == "dns":
+        stem = stem.removeprefix("dns_")  # net_dns_ already says it
     doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_")}
     text = r.sigma_text
     # Take our own keys out as text, so the author's layout and comments stay.
