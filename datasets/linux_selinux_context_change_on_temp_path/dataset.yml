@@ -1,0 +1,25 @@
+# Test data for sigma/linux_selinux_context_change_on_temp_path.yml, recorded with tools/record.py from emulation/linux_selinux_context_change_on_temp_path.yaml.
+# Drafted in VISI TIP and recorded on the VISI range by tip-runner (draft.evaluate).
+rule: linux_selinux_context_change_on_temp_path
+recorded: '2026-12-24T18:00:10Z'
+recorded_on: Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)
+emulation: emulation/linux_selinux_context_change_on_temp_path.yaml
+true_positive:
+- path: tp-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 4
+  source: Syslog:Linux-Sysmon/Operational
+  sourcetype: sysmon:linux
+benign:
+- path: benign-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: Syslog:Linux-Sysmon/Operational
+  sourcetype: sysmon:linux
+also_recorded:
+- tp-auditd.log
+- benign-auditd.log

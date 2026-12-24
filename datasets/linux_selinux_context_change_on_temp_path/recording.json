@@ -1,0 +1,81 @@
+{
+ "rule": "linux_selinux_context_change_on_temp_path",
+ "platform": "linux",
+ "recorded": "2026-12-24T18:00:10Z",
+ "vm": "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)",
+ "about": "6.12.105+deb13-cloud-amd64 -s Print configuration schema definition of the specified version.",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "chcon relabels a dropped binary in /tmp as bin_t",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 103,
+   "audit_records": 688
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "chcon copies the sshd label onto a file in /var/tmp",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 102,
+   "audit_records": 688
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "runcon starts a /dev/shm payload unconfined",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 103,
+   "audit_records": 688
+  },
+  {
+   "kind": "true_positive",
+   "n": 4,
+   "name": "setfattr writes security.selinux on a dropped file",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 102,
+   "audit_records": 688
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "admin labels web content under /srv",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 103,
+   "audit_records": 688
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "CI labels a build cache in /tmp for a container volume",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 104,
+   "audit_records": 688
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "setfattr writes a user attribute on a temp file",
+   "exit": 0,
+   "seconds": 7.2,
+   "sysmon_events": 102,
+   "audit_records": 688
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "chcon help and context listing",
+   "exit": 0,
+   "seconds": 7.1,
+   "sysmon_events": 98,
+   "audit_records": 673
+  }
+ ]
+}
