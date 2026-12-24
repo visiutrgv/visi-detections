@@ -23,6 +23,7 @@ publish = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(publish)
 
 MANIFEST = (ROOT / "baseline" / "manifest.yml").read_text(encoding="utf-8")
+MANIFEST = MANIFEST[: MANIFEST.rindex("\nchunks:") + 1] + "chunks: []\n"  # the real header, before anything is published
 HOSTS = {"base-web-01", "base-build-01", "base-admin-01"}
 
 CLEAN_SYSMON = ('<Event><System><EventID>1</EventID><Computer>base-web-01</Computer></System><EventData>'

@@ -22,4 +22,132 @@ hosts:
 #     start: '2026-12-16T00:00:00Z'
 #     end: '2026-12-17T00:00:00Z'
 #     events: 51234
-chunks: []
+chunks:
+  - path: 2026-12-16/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-16_base-admin-01-sysmon_linux.log.gz
+    sha256: 14e8e1095a60f657be5621bc0655bbe525d2f50dfd0741515e32f6500adee575
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-16T03:00:01Z'
+    end: '2026-12-17T00:00:00Z'
+    events: 31224
+  - path: 2026-12-16/base-build-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-16_base-build-01-sysmon_linux.log.gz
+    sha256: c338a9df989e4c0298eaf073cf459ccd50c7388194244ddc636adf6d62bfb7b9
+    host: base-build-01
+    format: sysmon_linux
+    start: '2026-12-16T03:00:01Z'
+    end: '2026-12-17T00:00:00Z'
+    events: 880435
+  - path: 2026-12-16/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-16_base-web-01-sysmon_linux.log.gz
+    sha256: 8e271f84c08e11bf431899b4b27c10ea8d7571a01b0e8e7ab8ff41fd57b24584
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-16T03:00:01Z'
+    end: '2026-12-17T00:00:00Z'
+    events: 139626
+  - path: 2026-12-17/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-17_base-admin-01-sysmon_linux.log.gz
+    sha256: 0339c7a8633a6f67126cf9a5553513cfed14b064e3028f24957ab65bf59a060f
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-17T00:00:01Z'
+    end: '2026-12-18T00:00:00Z'
+    events: 35717
+  - path: 2026-12-17/base-build-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-17_base-build-01-sysmon_linux.log.gz
+    sha256: 04d27b3f636a4786081ae018f8c70c493a185ebe5d67bf8b75f330153e8369fe
+    host: base-build-01
+    format: sysmon_linux
+    start: '2026-12-17T00:00:01Z'
+    end: '2026-12-17T17:00:01Z'
+    events: 581728
+  - path: 2026-12-17/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-17_base-web-01-sysmon_linux.log.gz
+    sha256: dfb17feea54679a69d84565b7445de56767155a2c8c134aa456f775f00ffdbfd
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-17T00:00:01Z'
+    end: '2026-12-18T00:00:00Z'
+    events: 161359
+  - path: 2026-12-18/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-18_base-admin-01-sysmon_linux.log.gz
+    sha256: cbda103540e6bb00705709232176a84f3d5d6b6eb7f2add4accb6d6d5d3c0c59
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-18T00:00:01Z'
+    end: '2026-12-19T00:00:00Z'
+    events: 36557
+  - path: 2026-12-18/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-18_base-web-01-sysmon_linux.log.gz
+    sha256: f99a2e4aafeb37e5dd29d5677458e68e90a6fae5c4f35417fb10c5cecb5be80e
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-18T00:00:01Z'
+    end: '2026-12-19T00:00:00Z'
+    events: 166109
+  - path: 2026-12-19/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-19_base-admin-01-sysmon_linux.log.gz
+    sha256: ce1f658c0291eab4f4074e4d332059d0785a243f65600a4db66f1e8d735efe81
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-19T00:00:01Z'
+    end: '2026-12-20T00:00:00Z'
+    events: 36058
+  - path: 2026-12-19/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-19_base-web-01-sysmon_linux.log.gz
+    sha256: 7cb9b0f51d8ff426b0c0a2cab141b472d5ae927f3fdd80df71a43b051481c6ab
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-19T00:00:01Z'
+    end: '2026-12-20T00:00:00Z'
+    events: 162460
+  - path: 2026-12-20/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-20_base-admin-01-sysmon_linux.log.gz
+    sha256: 61a46bc45a76ce666f6d3f4ac8feca91768e79cb0e27e404af27ed937a3389e2
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-20T00:00:01Z'
+    end: '2026-12-21T00:00:00Z'
+    events: 34937
+  - path: 2026-12-20/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-20_base-web-01-sysmon_linux.log.gz
+    sha256: 895d82879db82d116f0e469ad9bd54b3d00f76e63213729f60e3c83e80fcd741
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-20T00:00:01Z'
+    end: '2026-12-21T00:00:00Z'
+    events: 164111
+  - path: 2026-12-21/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-21_base-admin-01-sysmon_linux.log.gz
+    sha256: cf7a344c96747899e0f7e3258dfd1cf36a40bbe8c4a83e0c6c33ad14c47c61d2
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-21T00:00:01Z'
+    end: '2026-12-22T00:00:00Z'
+    events: 36130
+  - path: 2026-12-21/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-21_base-web-01-sysmon_linux.log.gz
+    sha256: 09535f510c45931a3953ee8c0e50d80a58f3d0dabe7d94a68d3d4532bf8012f2
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-21T00:00:01Z'
+    end: '2026-12-22T00:00:00Z'
+    events: 159518
+  - path: 2026-12-22/base-admin-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-22_base-admin-01-sysmon_linux.log.gz
+    sha256: dc119b9955f1179692dbb2a5595540b0b2dec863fd40ba4fb5cf05eb01ea51f4
+    host: base-admin-01
+    format: sysmon_linux
+    start: '2026-12-22T00:00:01Z'
+    end: '2026-12-23T00:00:00Z'
+    events: 34752
+  - path: 2026-12-22/base-web-01-sysmon_linux.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-22_base-web-01-sysmon_linux.log.gz
+    sha256: 1f1d90cf654ad4a54e7f6955e681e7ea7a2e3d387c5b00e0780e99a367dcb169
+    host: base-web-01
+    format: sysmon_linux
+    start: '2026-12-22T00:00:01Z'
+    end: '2026-12-23T00:00:00Z'
+    events: 162054

@@ -225,7 +225,7 @@ class ManifestTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def test_repo_manifest_parses_and_starts_empty(self):
+    def test_repo_manifest_parses(self):
         m = sigma_test.load_manifest(ROOT / "baseline" / "manifest.yml")
         self.assertEqual(m["max_matches"], 0)
         self.assertTrue(m["hosts"])

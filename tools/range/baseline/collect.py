@@ -33,6 +33,9 @@ SCRUB = [
 SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event>)")
 NAME = re.compile(r"^(sysmon|audit)-(\d{8}T\d{6}Z)\.log\.gz$")
 FORMAT = {"sysmon": "sysmon_linux", "audit": "auditd"}
+# The hosts were installed and checked by hand until 02:32:42 that day. That is not ordinary activity, so the hourly
+# files up to 03:00 are left out.
+SETUP_END = dt.datetime(2026, 12, 16, 3, 5, tzinfo=dt.timezone.utc)
 
 
 def scrub(text: str) -> str:
@@ -73,6 +76,8 @@ def main() -> int:
             if not m:
                 continue
             end = dt.datetime.strptime(m.group(2), "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.timezone.utc)
+            if end <= SETUP_END:
+                continue
             day = (end - dt.timedelta(minutes=30)).date().isoformat()  # the hour it covers
             by_day.setdefault((day, m.group(1)), []).append((end, f))
         for (day, kind), files in sorted(by_day.items()):
