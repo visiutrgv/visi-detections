@@ -301,7 +301,7 @@ class Changed(unittest.TestCase):
         self.assertIn("changes or removes a test", self.build()["atomic"]["blocked"][0])
 
     def test_a_rule_elastic_cannot_express_is_blocked_with_the_reason(self):
-        self.edit(f"sigma/{XMRIG}.yml", "selection_config_json:\n        CommandLine|contains", "selection_config_json:\n        Hashes|contains")
+        self.edit(f"sigma/{XMRIG}.yml", "selection_config_flag:\n        CommandLine|contains", "selection_config_flag:\n        Hashes|contains")
         x = self.build()["elastic"]
         self.assertEqual((x["files"], x["blocked"]), ([], ["there is no Elastic version of this rule: no Elastic field for Hashes"]))
 
