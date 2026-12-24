@@ -9,7 +9,8 @@ detection in it, and scores each one against our rule:
   technique  ATT&CK techniques shared (a sub-technique counts fully, the parent
              technique counts 0.6)
   platform   same log source / platform (Sigma: product + category; Splunk:
-             Linux data source on Endpoint.Processes; S1: Linux process events)
+             data source and data model, Endpoint.Processes, Network_Traffic
+             or Network_Resolution; S1: endpoint.os and the event's fields)
   strings    the key strings of our rule (command-line, image and regex
              literals, normalized) against the strings of theirs: Jaccard of
              the two sets, and how much of each side the other covers
@@ -205,6 +206,10 @@ def read_splunk(path: Path, rel: str) -> Rule | None:
     r.platform = splunk_platform(ds) or splunk_platform(r.title.split(" ")[0])
     if "Endpoint.Processes" in search or re.search(r"EventCode\s*=\s*1\b|EventID 1\b|ProcessRollup|4688", search + ds):
         r.category = "process_creation"
+    elif "Network_Traffic" in search or re.search(r"EventCode\s*=\s*3\b|EventID 3\b", search + ds):
+        r.category = "network_connection"
+    elif "Network_Resolution" in search or re.search(r"EventCode\s*=\s*22\b|EventID 22\b", search + ds):
+        r.category = "dns_query"
     regex_spans = []
     for m in SPL_MATCH.finditer(search):
         if m.group(0).lower().startswith(("match", "rex", "replace")):
@@ -243,12 +248,16 @@ def read_s1(conf: Path, rel: str) -> Rule | None:
         "windows" if re.search(r'endpoint\.os\s*=\s*"windows"|\.exe\b', low) else "")
     if "process creation" in low or "tgt.process" in low:
         r.category = "process_creation"
+    elif re.search(r'dst\.ip|dst\.port|event\.category\s*(=\s*"ip"|in\s*\([^)]*"ip")', low):
+        r.category = "network_connection"
+    elif re.search(r'event\.dns|event\.category\s*=\s*"dns"', low):
+        r.category = "dns_query"
     for m in S1_REGEX.finditer(text):
         r.regexes.append(m.group(1).replace("\\\\", "\\"))
     for m in S1_STRING.finditer(text):
         s = m.group(1) if m.group(1) is not None else m.group(2)
         n = norm(s.replace("\\\\", "\\"))
-        if len(n) >= 3 and n not in ("process creation", "linux", "windows"):
+        if len(n) >= 3 and n not in ("process creation", "linux", "windows", "dns", "url", "outgoing", "incoming"):
             r.strings.add(n)
     return r
 

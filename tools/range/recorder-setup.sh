@@ -8,6 +8,9 @@
 #     $!exe property) land there: `logger -t sysmon '<Event>...'` from a test
 #     cannot forge an event.
 #   - auditd with execve rules (the same rules as the VISI Detection Lab target)
+#   - network emulation targets: 192.0.2.0/24 and 203.0.113.0/24 are local
+#     routes, TCP to them is redirected to visi-sink on 127.0.0.1:9 (accept and
+#     close), so a test's connection is a real outbound Sysmon event 3
 #   - `victim`, an ordinary user for user-context steps
 #   - /usr/local/sbin/visi-rec, the recorder's helper: log sizes and slices
 #
@@ -20,7 +23,7 @@ export DEBIAN_FRONTEND=noninteractive
 if ls debs/*.deb >/dev/null 2>&1; then
   apt-get install -y -qq --no-download -o Dir::Cache::archives="$PWD/debs" ./debs/*.deb >/dev/null
 fi
-for tool in auditctl rsyslogd sysmon python3 pkill killall curl wget; do
+for tool in auditctl rsyslogd sysmon python3 pkill killall curl wget ip iptables; do
   command -v "$tool" >/dev/null || { echo "  missing: $tool"; exit 1; }
 done
 echo "  packages: ok"
@@ -67,6 +70,81 @@ if grep -q 'visi-forgery-check' /var/log/sysmon.log; then
   echo "  sysmon: a logger line tagged sysmon reached /var/log/sysmon.log"; exit 1
 fi
 echo "  sysmon: process events in /var/log/sysmon.log; other senders tagged sysmon are dropped"
+
+# ---- network emulation targets: 192.0.2.0/24 and 203.0.113.0/24 stay on this box
+# Both ranges are local routes on lo, and TCP to them is redirected to the sink
+# on 127.0.0.1:9, which accepts and closes. Sysmon still logs the test's
+# outbound event 3 with the original DestinationIp and DestinationPort.
+cat > /usr/local/sbin/visi-net <<'EOF'
+#!/bin/sh
+# VISI recorder: local routes and the redirect to visi-sink. Safe to re-run.
+set -eu
+for net in 192.0.2.0/24 203.0.113.0/24; do
+  ip route replace local "$net" dev lo
+  iptables -t nat -C OUTPUT -p tcp -d "$net" -j REDIRECT --to-ports 9 2>/dev/null \
+    || iptables -t nat -A OUTPUT -p tcp -d "$net" -j REDIRECT --to-ports 9
+done
+EOF
+chmod 755 /usr/local/sbin/visi-net
+cat > /usr/local/sbin/visi-sink <<'EOF'
+#!/usr/bin/python3
+# VISI recorder sink: accept on 127.0.0.1:9 and close at once. Nothing is read or sent.
+import socket
+
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", 9))
+s.listen(64)
+while True:
+    try:
+        c, _ = s.accept()
+        c.close()
+    except OSError:
+        pass
+EOF
+chmod 755 /usr/local/sbin/visi-sink
+cat > /etc/systemd/system/visi-net.service <<'EOF'
+[Unit]
+Description=VISI recorder: local routes and redirect for the emulation target ranges
+After=network.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/visi-net
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/visi-sink.service <<'EOF'
+[Unit]
+Description=VISI recorder: sink for emulated connections (127.0.0.1:9)
+After=visi-net.service
+Wants=visi-net.service
+[Service]
+ExecStart=/usr/local/sbin/visi-sink
+User=nobody
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable visi-net.service visi-sink.service >/dev/null 2>&1
+systemctl restart visi-net.service
+systemctl restart visi-sink.service
+sleep 1
+systemctl is-active --quiet visi-sink.service || { echo "  visi-sink: not running"; exit 1; }
+before=$(stat -c %s /var/log/sysmon.log)
+curl -s -m 2 -o /dev/null http://192.0.2.10/ || true
+sleep 3
+hits=$(tail -c +"$(( before + 1 ))" /var/log/sysmon.log | grep '<EventID>3</EventID>' \
+  | grep '<Data Name="Initiated">true</Data>' | grep -c '<Data Name="DestinationIp">192.0.2.10</Data>' || true)
+if [ "${hits:-0}" -lt 1 ]; then
+  echo "  network: no outbound Sysmon event 3 to 192.0.2.10 after curl"; exit 1
+fi
+echo "  network: test ranges stay local; curl to 192.0.2.10 logged as outbound event 3"
 
 # ---- auditd (as the VISI Detection Lab target)
 cat > /etc/audit/rules.d/50-visi-lab.rules <<'EOF'
@@ -122,4 +200,7 @@ visudo -cq
 systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer man-db.timer 2>/dev/null || true
 touch /etc/cloud/cloud-init.disabled
 rm -rf "$PWD"
+# Last step: the setup's own events (the checks above included) must not reach
+# a recording or a baseline chunk.
+: > /var/log/sysmon.log
 echo "  recorder ready"

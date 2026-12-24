@@ -22,7 +22,7 @@ STATE=/var/lib/visi-baseline
 HOSTS="175 base-web-01 web 10.66.0.175
 176 base-build-01 build 10.66.0.176
 177 base-admin-01 admin 10.66.0.177"
-PKGS="sysmonforlinux sysinternalsebpf auditd rsyslog psmisc procps curl wget python3 cron
+PKGS="sysmonforlinux sysinternalsebpf auditd rsyslog psmisc procps curl wget python3 cron iptables
 nginx postgresql postgresql-client build-essential git make cmake autoconf automake libtool pkg-config
 python3-venv rsync vim-nox jq lsof strace iputils-ping openssh-client"
 # Real open-source projects the build host compiles (fetched once in the lab LXC).

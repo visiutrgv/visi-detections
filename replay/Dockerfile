@@ -1,4 +1,4 @@
-# visi-replay: rerun VISI's detection tests, or run the rules over your own Sysmon for Linux logs.
+# visi-replay: rerun VISI's detection tests, or run the rules over your own Sysmon (Linux or Windows) logs.
 #
 #   docker run --rm ghcr.io/visiutrgv/visi-replay test
 #   docker run --rm -v "$PWD:/logs:ro" ghcr.io/visiutrgv/visi-replay scan /logs/sysmon.log
@@ -31,7 +31,7 @@ LABEL org.opencontainers.image.source="https://github.com/visiutrgv/visi-detecti
       org.opencontainers.image.revision="${VISI_COMMIT}" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="visi-replay" \
-      org.opencontainers.image.description="Rerun VISI's detection tests, or run the rules over your own Sysmon for Linux logs."
+      org.opencontainers.image.description="Rerun VISI's detection tests, or run the rules over your own Sysmon (Linux or Windows) logs."
 
 RUN useradd --create-home --uid 10001 visi
 COPY --from=zircolite /opt/zv /opt/zv

@@ -140,6 +140,7 @@ class Rule:
         self.sigma_text = (root / "sigma" / f"{name}.yml").read_text(encoding="utf-8")
         self.sigma = yaml.safe_load(self.sigma_text)
         self.platform = "windows" if (self.sigma.get("logsource") or {}).get("product") == "windows" else "linux"
+        self.category = str((self.sigma.get("logsource") or {}).get("category") or "")
         self.dataset = read_yaml(root / "datasets" / name / "dataset.yml") or {}
         self.emulation = read_yaml(root / "emulation" / f"{name}.yaml") or {}
         self.title = plain(self.sigma.get("title") or name)
@@ -161,6 +162,15 @@ class Rule:
     def tests(self, kind: str) -> list[str]:
         return [plain(t.get("name")) for t in self.emulation.get(kind) or [] if t.get("name")]
 
+    def endpoints(self) -> str:
+        """What the emulation's network endpoints are. The names under .example and .test are
+        named only when a command uses one, so the older bodies stay byte for byte the same."""
+        commands = " ".join(str(t.get("command") or "") for kind in ("true_positive", "benign")
+                            for t in self.emulation.get(kind) or [] if isinstance(t, dict))
+        if re.search(r"[\w-]\.(?:example|test)(?![\w.-])", commands, re.I):
+            return "RFC 5737 addresses or reserved names under `.invalid`, `.example` or `.test`"
+        return "RFC 5737 addresses or `.invalid` names"
+
     def matches(self) -> int:
         return sum(int(d.get("min_matches") or 1) for d in self.dataset.get("true_positive") or [])
 
@@ -175,10 +185,10 @@ class Rule:
             "Benign look-alikes recorded:",
             *[f"- {t}" for t in self.tests("benign")],
             "",
-            "No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names."
+            f"No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are {self.endpoints()}."
             if not self.sandbox_check() else
-            "No malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 "
-            "addresses or `.invalid` names.",
+            f"No malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are "
+            f"{self.endpoints()}.",
         ]
         sb = self.sandbox_check()
         if sb:
@@ -297,7 +307,7 @@ def attack_data(r: Rule) -> Submission:
         "Attack scenarios recorded:",
         *[f"- {t}" for t in r.tests("true_positive")],
         "",
-        "No malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. "
+        f"No malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are {r.endpoints()}, and the lab VM had no internet access. "
         "The logs cover the whole recording window, so the VM's own background events are in them too.",
         "",
         f"`environments/{env}.md` describes the VM. The `.log` files are stored with Git LFS.",
@@ -361,8 +371,20 @@ def security_content(r: Rule) -> Submission:
     return s
 
 
+# SigmaHQ folder and file prefix by log source; Sysmon for Linux has no DNS event
+SIGMA_PLACES = {
+    ("linux", "process_creation"): ("rules/linux/process_creation", "proc_creation_lnx"),
+    ("windows", "process_creation"): ("rules/windows/process_creation", "proc_creation_win"),
+    ("linux", "network_connection"): ("rules/linux/network_connection", "net_connection_lnx"),
+    ("windows", "network_connection"): ("rules/windows/network_connection", "net_connection_win"),
+    ("windows", "dns_query"): ("rules/windows/dns_query", "dns_query_win"),
+}
+EVENTS = {"process_creation": "process events", "network_connection": "network connection events", "dns_query": "DNS query events"}
+
+
 def ai_siem(r: Rule) -> Submission:
     s = Submission("ai-siem", r, f"Add community detection: {r.title}")
+    events = EVENTS.get(r.category, "process events")
     s.needs = ["agpl", "s1_tenant"]
     conf, meta = r.s1 / f"{r.name}.conf", r.s1 / "metadata.yaml"
     if not conf.is_file() or not meta.is_file():
@@ -379,7 +401,7 @@ def ai_siem(r: Rule) -> Submission:
     if (yaml.safe_load(text).get("metadata_details") or {}).get("author") != (details.get("author") or r.author):
         s.blocked.append("metadata.yaml is not in the form the builder expects")
     s.add(f"{folder}/metadata.yaml", text)
-    s.add("CHANGELOG.md", f"### Added - community detection: {r.title}\n\n- `{folder}/`: STAR rule for SentinelOne EDR process events ({', '.join(r.attack)}). "
+    s.add("CHANGELOG.md", f"### Added - community detection: {r.title}\n\n- `{folder}/`: STAR rule for SentinelOne EDR {events} ({', '.join(r.attack)}). "
           "Converted from a Sigma rule that is tested against recorded attack and benign data.\n", "changelog")
     tenant = r.dataset.get("s1_tenant_test") or {}
     ran = tenant.get("result") == "pass"
@@ -388,7 +410,7 @@ def ai_siem(r: Rule) -> Submission:
     s.body = "\n".join([
         "## Summary",
         "",
-        f"Adds the community detection `{folder}/` (**{r.title}**, {', '.join(r.attack)}), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.",
+        f"Adds the community detection `{folder}/` (**{r.title}**, {', '.join(r.attack)}), a STAR rule in PowerQuery for SentinelOne EDR {events}. It is read-only: it raises alerts and takes no action.",
         "",
         f"What it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in {REPO_URL}.",
         "",
@@ -446,10 +468,12 @@ def sigmahq(r: Rule) -> Submission:
     if folder.is_dir():
         return sigmahq_update(r, folder)
     s = Submission("sigma", r, f"New rule: {r.title}")
-    category = (r.sigma.get("logsource") or {}).get("category")
-    if category != "process_creation":
-        s.blocked.append(f"the builder only places process_creation rules, not {category}")
-    short = {"linux": "lnx", "windows": "win"}[r.platform]
+    place = SIGMA_PLACES.get((r.platform, r.category))
+    if not place:
+        why = ": Sysmon for Linux has no DNS event" if r.category == "dns_query" else ""
+        s.blocked.append(f"the builder does not place {r.platform} {r.category or 'no category'} rules{why}")
+        place = ("rules/unplaced", "unplaced")
+    where, prefix = place
     stem = r.name.split("_", 1)[1]
     doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_")}
     text = r.sigma_text
@@ -457,7 +481,7 @@ def sigmahq(r: Rule) -> Submission:
     text = re.sub(r"(?m)^x_[a-z0-9_]+:.*\n(?:[ \t]+.*\n|\n(?=[ \t]))*", "", text if text.endswith("\n") else text + "\n")
     if yaml.safe_load(text) != doc:
         s.blocked.append("the rule's VISI-only keys could not be removed cleanly")
-    s.add(f"rules/{r.platform}/process_creation/proc_creation_{short}_{stem}.yml", text)
+    s.add(f"{where}/{prefix}_{stem}.yml", text)
     s.body = "\n".join([
         "### Summary of the Pull Request",
         "",

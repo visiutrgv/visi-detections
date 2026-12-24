@@ -19,7 +19,7 @@ LAB=${LAB:-170}
 KEY=/opt/visi-detect/secrets/driver/range_key
 HERE=$(cd "$(dirname "$0")" && pwd)
 SSH="ssh -i $KEY -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=8 labrunner@$IP"
-PKGS="sysmonforlinux sysinternalsebpf auditd rsyslog psmisc procps curl wget python3 cron"
+PKGS="sysmonforlinux sysinternalsebpf auditd rsyslog psmisc procps curl wget python3 cron iptables"
 
 lab() { pct exec "$LAB" -- "$@"; }
 wait_ssh() {

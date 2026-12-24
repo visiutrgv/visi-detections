@@ -29,9 +29,14 @@ import ci_results  # noqa: E402
 import sigma_test  # noqa: E402
 import visi_replay  # noqa: E402
 
-# A stand-in for zircolite.py: it reads the rule's `selection: {CommandLine|contains: [...]}` and
-# reports every one-XML-event-per-line event whose CommandLine contains one of the strings, in
-# Zircolite's output shape ([{title, id, count, matches: [{row_id, OriginalLogfile, field: value}]}]).
+# A stand-in for zircolite.py. Like the real one with no pipeline, it does not look at the
+# EventID, so a rule sees whatever events the harness hands it. It reads every one-XML-event-per-line
+# event (Data names in single or double quotes, as Sysmon for Windows and Linux write them, plus
+# EventID and EventRecordID) and matches the rule's detection: every `selection*` item must match and
+# no `filter*` item may (the condition itself is not parsed). A selection is a map of
+# Field|contains, Field|endswith, Field|startswith or plain Field (equals), each with one value or a
+# list (any of them), case-insensitive; a list of maps is any of them. Output is in Zircolite's shape
+# ([{title, id, count, matches: [{row_id, OriginalLogfile, field: value}]}]).
 FAKE_ZIRCOLITE = r'''
 import argparse, json, re, sys, yaml
 ap = argparse.ArgumentParser()
@@ -44,15 +49,49 @@ if not a.xml_input:
 rule = yaml.safe_load(open(a.ruleset, encoding="utf-8"))
 if rule.get("x_fake_crash"):
     sys.exit("boom")
-needles = rule["detection"]["selection"]["CommandLine|contains"]
-needles = [needles] if isinstance(needles, str) else needles
+detection = rule["detection"]
+DATA = re.compile(r"<Data Name=([\"'])([^\"']+)\1>([^<]*)</Data>")
+
+
+def item_matches(key, want, fields):
+    field, _, mod = key.partition("|")
+    got = fields.get(field)
+    if got is None:
+        return False
+    got = got.lower()
+    for w in (want if isinstance(want, list) else [want]):
+        w = str(w).lower()
+        if mod == "contains":
+            hit = w in got
+        elif mod == "endswith":
+            hit = got.endswith(w)
+        elif mod == "startswith":
+            hit = got.startswith(w)
+        elif mod == "":
+            hit = got == w
+        else:
+            sys.exit("fake zircolite: unsupported modifier " + mod)
+        if hit:
+            return True
+    return False
+
+
+def sel_matches(sel, fields):
+    if isinstance(sel, list):
+        return any(sel_matches(x, fields) for x in sel)
+    return all(item_matches(k, v, fields) for k, v in sel.items())
+
+
+sels = [v for k, v in detection.items() if k.startswith("selection")]
+filters = [v for k, v in detection.items() if k.startswith("filter")]
 hits = []
 for n, line in enumerate(open(a.events, encoding="utf-8"), 1):
-    fields = dict(re.findall(r'<Data Name="([^"]+)">([^<]*)</Data>', line))
-    rid = re.search(r"<EventRecordID>(\d+)</EventRecordID>", line)
-    if rid:
-        fields["EventRecordID"] = rid.group(1)
-    if any(s in fields.get("CommandLine", "") for s in needles):
+    fields = {m[1]: m[2] for m in DATA.findall(line)}
+    for tag in ("EventID", "EventRecordID"):
+        m = re.search("<" + tag + r">(\d+)</" + tag + ">", line)
+        if m:
+            fields[tag] = m.group(1)
+    if all(sel_matches(x, fields) for x in sels) and not any(sel_matches(x, fields) for x in filters):
         hits.append(dict(row_id=n, OriginalLogfile=a.events, **fields))
 out = [{"title": rule["title"], "id": rule.get("id"), "rule_level": rule.get("level"),
         "count": len(hits), "matches": hits}] if hits else []
@@ -66,6 +105,45 @@ def event(cmd: str, image: str = "/usr/bin/true", host: str = "lab-linux-01", ri
             f'<Data Name="UtcTime">2026-12-16 01:00:00.000</Data><Data Name="Image">{image}</Data>'
             f'<Data Name="CommandLine">{cmd}</Data><Data Name="User">root</Data>'
             f'<Data Name="ParentImage">/usr/bin/bash</Data></EventData></Event>')
+
+
+def _xml_event(eid: int, data: list[tuple[str, str]], host: str, rid: int | None, windows: bool) -> str:
+    # Sysmon for Linux writes double quotes and no namespace; Sysmon for Windows (as recorded) single quotes.
+    q = "'" if windows else '"'
+    head = ("<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>"
+            "<Provider Name='Microsoft-Windows-Sysmon' Guid='{5770385f-c22a-43e0-bf4c-06f5698ffbd9}'/>"
+            if windows else
+            '<Event><System><Provider Name="Linux-Sysmon" Guid="{ff032593-a8d3-4f13-b0d6-01fc615a0f97}"/>')
+    rec = f"<EventRecordID>{rid}</EventRecordID>" if rid is not None else ""
+    channel = "Microsoft-Windows-Sysmon/Operational" if windows else "Linux-Sysmon/Operational"
+    body = "".join(f"<Data Name={q}{k}{q}>{v}</Data>" for k, v in data)
+    return (f"{head}<EventID>{eid}</EventID><Version>5</Version>{rec}<Channel>{channel}</Channel>"
+            f"<Computer>{host}</Computer></System><EventData>{body}</EventData></Event>")
+
+
+def net_event(image: str, dest_ip: str = "192.0.2.10", dest_port: int = 80, initiated: str = "true",
+              user: str = "root", src_ip: str = "198.51.100.170", src_port: int = 40000,
+              host: str = "lab-linux-01", rid: int | None = None, windows: bool = False) -> str:
+    """A Sysmon event 3 (network connection), in the field order Sysmon writes."""
+    return _xml_event(3, [
+        ("RuleName", "-"), ("UtcTime", "2026-12-16 01:00:00.000"),
+        ("ProcessGuid", "{2cf96d03-c3c1-6b21-2d2b-2e6fc3550000}"), ("ProcessId", "578"),
+        ("Image", image), ("User", user), ("Protocol", "tcp"), ("Initiated", initiated),
+        ("SourceIsIpv6", "false"), ("SourceIp", src_ip), ("SourceHostname", "-"), ("SourcePort", str(src_port)),
+        ("SourcePortName", "-"), ("DestinationIsIpv6", "false"), ("DestinationIp", dest_ip),
+        ("DestinationHostname", "-"), ("DestinationPort", str(dest_port)), ("DestinationPortName", "-"),
+    ], host, rid, windows)
+
+
+def dns_event(image: str, query: str, user: str = "lab-win-01\\labadmin", host: str = "lab-win-01",
+              rid: int | None = None) -> str:
+    """A Sysmon for Windows event 22 (DNS query); Sysmon for Linux has none."""
+    return _xml_event(22, [
+        ("RuleName", "-"), ("UtcTime", "2026-12-16 01:00:00.000"),
+        ("ProcessGuid", "{d1df533a-d469-6b22-5f00-000000000300}"), ("ProcessId", "3916"),
+        ("QueryName", query), ("QueryStatus", "0"), ("QueryResults", "::ffff:192.0.2.10;"),
+        ("Image", image), ("User", user),
+    ], host, rid, True)
 
 
 RULE = textwrap.dedent("""\
@@ -536,7 +614,7 @@ class ReplayCliTests(unittest.TestCase):
         log.write_text("Dec 16 01:00:00 host-a sshd[1]: Accepted publickey\n", encoding="utf-8")
         code, out, err = self.cli("scan", *self.common, str(log))
         self.assertEqual(code, 2)
-        self.assertIn(f"no Sysmon for Linux events found in {log}", err)
+        self.assertIn(f"no Sysmon (Linux or Windows) events found in {log}", err)
         self.assertNotIn("rules matched", out)
 
     def test_scan_unreadable_file_is_a_usage_error(self):
@@ -582,6 +660,6 @@ class BaselinePlatform(unittest.TestCase):
         (bad, block), lines = self.run_check("windows")
         self.assertEqual(bad, 0)
         self.assertEqual(block["status"], "skip")
-        self.assertIn("Linux only", block["skip_reason"])
+        self.assertEqual(block["skip_reason"], "no Windows baseline yet")
         self.assertIsNone(block["matches"])
         self.assertTrue(lines[0].startswith("SKIP r baseline"), lines)

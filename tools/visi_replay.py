@@ -3,17 +3,19 @@
 
     visi-replay test [rule ...]          every rule over its recorded data and the benign baseline
     visi-replay scan FILE ... [--rule NAME]
-                                         our rules over your own Sysmon for Linux logs (one XML event
-                                         per line, plain or .gz); prints what fired. Nothing leaves
-                                         your machine: Zircolite runs locally and nothing is uploaded.
+                                         our rules over your own Sysmon (Linux or Windows) logs (one XML
+                                         event per line, plain or .gz); prints what fired. Each rule sees
+                                         only the events of its category (process creation, network
+                                         connection or DNS query). Nothing leaves your machine:
+                                         Zircolite runs locally and nothing is uploaded.
     visi-replay list                     the rules, their level and ATT&CK techniques
 
 Zircolite is found at --zircolite, else $VISI_ZIRCOLITE, else /opt/zircolite/zircolite.py (where the
 container has it). Run this with a Python that has Zircolite's requirements and PyYAML installed.
 
 Exit codes: 0 all tests passed (for scan: the scan ran, whether or not anything matched),
-1 a test failed or Zircolite failed, 2 usage error (unknown rule, missing or unreadable file, a file
-with no Sysmon for Linux events, no Zircolite).
+1 a test failed, Zircolite failed or a rule's logsource is not supported, 2 usage error (unknown rule,
+missing or unreadable file, a file with no Sysmon events, no Zircolite).
 """
 
 from __future__ import annotations
@@ -34,12 +36,18 @@ from ci_results import Results  # noqa: E402
 
 ROOT = sigma_test.ROOT
 DEFAULT_ZIRCOLITE = Path("/opt/zircolite/zircolite.py")
-# Fields printed for every matched event when present, before the fields the rule itself tests.
-KEY_FIELDS = ["UtcTime", "Computer", "User", "Image", "CommandLine", "ParentImage", "ParentCommandLine"]
+# Fields printed for every matched event when present, by the rule's category, before the fields
+# the rule itself tests.
+KEY_FIELDS = {
+    "process_creation": ["UtcTime", "Computer", "User", "Image", "CommandLine", "ParentImage", "ParentCommandLine"],
+    "network_connection": ["UtcTime", "Computer", "User", "Image", "Protocol", "Initiated", "SourceIp", "SourcePort",
+                           "DestinationIp", "DestinationPort", "DestinationHostname"],
+    "dns_query": ["UtcTime", "Computer", "User", "Image", "QueryName", "QueryStatus", "QueryResults"],
+}
 CASES = [("true positive", "True positive"), ("benign", "Benign"), ("baseline", "Baseline")]
 # Sysmon for Linux logs to syslog by default: "<date> <host> sysmon[123]: <Event>...". Same pattern as
-# tools/range/baseline/collect.py uses to strip that prefix.
-SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event>)")
+# tools/range/baseline/collect.py uses to strip that prefix (also before a Windows "<Event xmlns=...>").
+SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event[ >])")
 
 
 class UsageError(Exception):
@@ -49,7 +57,7 @@ class UsageError(Exception):
 # ---------------------------------------------------------------- helpers
 
 def sysmon_events(src: Path, dest: Path) -> int:
-    """Copy the Sysmon for Linux events in `src` (plain or .gz, raw XML or syslog lines) to `dest`,
+    """Copy the Sysmon (Linux or Windows) events in `src` (plain or .gz, raw XML or syslog lines) to `dest`,
     one XML event per line. Lines that are not Sysmon events are dropped. Returns the event count."""
     opener = gzip.open if src.suffix == ".gz" else open
     n = 0
@@ -191,18 +199,28 @@ def cmd_scan(args) -> int:
     rules = {n: load_rule(sigma / f"{n}.yml") for n in names}
     fired: set[str] = set()
     errors = 0
+    event_ids: dict[str, int] = {}
+    for name in names:
+        try:
+            event_ids[name] = sigma_test.rule_event_id(sigma / f"{name}.yml")
+        except sigma_test.UnsupportedLogsource as e:
+            print(f"{name}: error: {e}")
+            errors += 1
     with tempfile.TemporaryDirectory(prefix="visi-scan-") as tmp:
         for i, f in enumerate(files):
             src = Path(tmp) / f"{i:04d}.log"
             n_events = sysmon_events(f, src)
             if not n_events:
-                raise UsageError(f"no Sysmon for Linux events found in {f} (want one <Event> XML record per line, "
-                                 "plain or after a syslog 'sysmon[pid]: ' prefix)")
+                raise UsageError(f"no Sysmon (Linux or Windows) events found in {f} (want one <Event> XML record "
+                                 "per line, plain or after a syslog 'sysmon[pid]: ' prefix)")
             print(f"{f}: {n_events} events")
             for name in names:
+                if name not in event_ids:
+                    continue
                 try:
-                    det = sigma_test.zircolite_run(zircolite, sigma / f"{name}.yml", src, [], ["--xml-input"])
-                except RuntimeError as e:
+                    det, _ = sigma_test.category_run(zircolite, sigma / f"{name}.yml", src, event_ids[name], [],
+                                                     ["--xml-input"])
+                except (RuntimeError, OSError) as e:
                     print(f"  {name}: error: {e}")
                     errors += 1
                     continue
@@ -214,7 +232,9 @@ def cmd_scan(args) -> int:
                     continue
                 fired.add(name)
                 print(f"  {name} ({level}): {n} matches")
-                fields = KEY_FIELDS + [x for x in rule_fields(rules[name]) if x not in KEY_FIELDS]
+                category = str((rules[name].get("logsource") or {}).get("category") or "").lower()
+                keys = KEY_FIELDS.get(category, KEY_FIELDS["process_creation"])
+                fields = keys + [x for x in rule_fields(rules[name]) if x not in keys]
                 for ev in sigma_test.matched_events(det, args.max_events):
                     print("    -")
                     for k in fields:
@@ -265,8 +285,9 @@ def parser() -> argparse.ArgumentParser:
     t.add_argument("--results", type=Path, help="write results-sigma.json into this folder")
     t.set_defaults(func=cmd_test)
 
-    s = sub.add_parser("scan", parents=[common], help="our rules over your own Sysmon for Linux logs")
-    s.add_argument("files", nargs="+", metavar="FILE", help="Sysmon for Linux log, one XML event per line (.gz is fine)")
+    s = sub.add_parser("scan", parents=[common], help="our rules over your own Sysmon (Linux or Windows) logs")
+    s.add_argument("files", nargs="+", metavar="FILE",
+                   help="Sysmon (Linux or Windows) log, one XML event per line (.gz is fine)")
     s.add_argument("--rule", action="append", help="only this rule (repeat for more)")
     s.add_argument("--max-events", type=int, default=10, help="matched events printed per rule and file (default 10)")
     s.add_argument("-v", "--verbose", action="store_true", help="also list rules with no matches")

@@ -8,8 +8,10 @@
 #     its shell, reachable on TCP 22 from the lab container only
 #   - labrunner, a local administrator that logs in with the range key
 #   - victim, an ordinary user
-#   - Sysmon (process create and terminate, network connect, file create and
-#     delete detected) with visi-sysmon.xml
+#   - Sysmon (process create and terminate, network connect, DNS query, file
+#     create and delete detected) with visi-sysmon.xml
+#   - visi-net.ps1 at every boot: a few RFC 5737 addresses made local, with a
+#     listener, so a test's connections complete and Sysmon logs them
 #   - C:\visi-tmp, where tests put their stand-in binaries
 #   - C:\ProgramData\visi\visi-rec.ps1, the recorder helper (sizes and slices)
 #   - Windows Update off; Defender real-time protection stays on
@@ -130,6 +132,33 @@ try {
   $seen = Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath '*[System[EventID=1]]' -MaxEvents 1 -ErrorAction SilentlyContinue
   if (-not $seen) { throw 'Sysmon logged no process creation' }
   Write-Output '  process creation events in Microsoft-Windows-Sysmon/Operational'
+
+  Step 'test network'
+  Copy-Item -Force "$src\visi-net.ps1" "$visi\visi-net.ps1"
+  $ps = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+  $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -ExecutionPolicy Bypass -File $visi\visi-net.ps1"
+  Register-ScheduledTask -TaskName 'VISI test network' -Force -User 'SYSTEM' -RunLevel Highest -Action $action `
+    -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+    -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries `
+      -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)) | Out-Null
+  Start-ScheduledTask -TaskName 'VISI test network'
+  $ok = $false
+  for ($i = 0; $i -lt 40 -and -not $ok; $i++) {
+    Start-Sleep -Seconds 2
+    $c = New-Object Net.Sockets.TcpClient
+    try { $c.ConnectAsync('192.0.2.10', 4444).Wait(2000) | Out-Null; $ok = $c.Connected } catch { } finally { $c.Close() }
+  }
+  if (-not $ok) { throw 'the test network listener did not answer on 192.0.2.10:4444' }
+  & "$env:SystemRoot\System32\curl.exe" -q -s -m 3 http://192.0.2.11:8080/ | Out-Null
+  Resolve-DnsName -Name visi-setup-check.invalid -DnsOnly -QuickTimeout -ErrorAction SilentlyContinue | Out-Null
+  Start-Sleep -Seconds 3
+  $net = Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath '*[System[EventID=3]]' -MaxEvents 50 -ErrorAction SilentlyContinue |
+    Where-Object { $_.Message -match 'Image: .*\\curl\.exe' -and $_.Message -match 'DestinationIp: 192\.0\.2\.11' -and $_.Message -match 'Initiated: true' }
+  if (-not $net) { throw 'Sysmon logged no outbound connection to 192.0.2.11' }
+  $dns = Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath '*[System[EventID=22]]' -MaxEvents 50 -ErrorAction SilentlyContinue |
+    Where-Object { $_.Message -match 'visi-setup-check\.invalid' }
+  if (-not $dns) { throw 'Sysmon logged no DNS query' }
+  Write-Output '  connections to 192.0.2.10-29 and 203.0.113.10-29 complete and are logged; DNS queries are logged'
 
   Step 'recorder helper and test folder'
   Copy-Item -Force "$src\visi-rec.ps1" "$visi\visi-rec.ps1"
