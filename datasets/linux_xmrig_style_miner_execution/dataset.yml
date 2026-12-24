@@ -37,3 +37,5 @@ s1_tenant_test:
     nothing on the lab tenant (about 12,000 Linux process starts). Since the test the
     query's regexes, the -h ssh branch and the pool host:port, use matches:matchcase, so
     -H ssh no longer matches; stratum+udp is gone and the newer pool ports were added.
+    The query changed again on 2026-12-23, also after that test: xmrig's config file may have
+    any name, and more than one space may follow -o, --url and -h.

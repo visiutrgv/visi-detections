@@ -36,3 +36,5 @@ s1_tenant_test:
     events, and nothing else on the lab tenant in the last 30 days.
     After that test, the alias branch was widened on 2026-12-23 to also match a BusyBox
     killall applet (command line "killall ..."), which this tenant test did not cover.
+    The query changed again on 2026-12-23, also after that test: the kill command must stand
+    where a shell runs one, and the shell's own kill counts.

@@ -76,7 +76,7 @@ PLATFORMS = {
         "integration": ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"],
         "sources": ["Elastic Defend", "Elastic Endgame", "Crowdstrike", "SentinelOne"],
         "where": ['process where host.os.type == "linux" and event.type == "start" and',
-                  '  event.action in ("exec", "exec_event", "start", "ProcessRollup2") and'],
+                  '  event.action in ("exec", "exec_event", "start", "ProcessRollup2", "executed", "process_started") and'],
         "setup": """## Setup
 
 This rule requires data coming in from Elastic Defend.

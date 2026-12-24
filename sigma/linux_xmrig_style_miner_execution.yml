@@ -11,7 +11,7 @@ description: |
     with -u or --user: ports current Monero pools publish (3333, 5555, 7777, 9000, 10300,
     10343, 13333, 14444, 15555, 17777, 19999, 33333) and ports seen in older miner logs
     (4444, 14433, 45700);
-    (3) a binary named xmrig run from a JSON config file (-c or --config);
+    (3) a binary named xmrig run from a config file (-c or --config, any file name);
     (4) the '-h ssh' process-name masquerade of the 2026 botnet build of XMRig 6.25.0 (-h
     followed by the bare word ssh, case-sensitive, so docker -H ssh://host and
     psql -h ssh-gw do not match), when the image is not the real ssh client.
@@ -55,7 +55,7 @@ detection:
             - '--nicehash'
             - 'modprobe msr allow_writes=on'
     selection_pool_url:
-        CommandLine|re: '\s(-o|--url)[= ]\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|$)'
+        CommandLine|re: '\s(-o|--url)(=|\s+)\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|$)'
     selection_pool_user:
         CommandLine|contains:
             - ' -u '
@@ -67,10 +67,8 @@ detection:
         CommandLine|contains:
             - ' -c '
             - ' --config'
-    selection_config_json:
-        CommandLine|contains: '.json'
     selection_masquerade:
-        CommandLine|re: '\s-h ssh(\s|$)'
+        CommandLine|re: '\s-h\s+ssh(\s|$)'
     filter_masquerade_real_ssh:
         Image:
             - '/usr/bin/ssh'
@@ -78,7 +76,7 @@ detection:
     condition: >
         selection_flags
         or (selection_pool_url and selection_pool_user)
-        or (selection_config_image and selection_config_flag and selection_config_json)
+        or (selection_config_image and selection_config_flag)
         or (selection_masquerade and not filter_masquerade_real_ssh)
 falsepositives:
     - Sanctioned mining or benchmarking hosts, and researchers running XMRig; allow-list them by host

@@ -186,9 +186,10 @@ class PythonFlagsRegex(unittest.TestCase):
 
     def test_flags_with_values(self):
         for cmd in ("python3 /home/dev/.npl", "python3 -u /home/dev/.n2/pay", "python3 -W ignore /home/dev/.sysinfo",
-                    "python3 -X utf8 /home/dev/.npl", "python3 -Xutf8 -u /home/dev/.npl", "python3 -W /root/.npl"):
+                    "python3 -X utf8 /home/dev/.npl", "python3 -Xutf8 -u /home/dev/.npl"):
             self.assertTrue(self.rx.search(cmd), cmd)
-        for cmd in ("python3 -X utf8 /home/dev/.x.py", "python3 -W ignore x /home/dev/.npl", "python3 /home/dev/.a/b/c"):
+        # -W takes the path as its value there, so no script runs
+        for cmd in ("python3 -W /root/.npl", "python3 -X utf8 /home/dev/.x.py", "python3 -W ignore x /home/dev/.npl", "python3 /home/dev/.a/b/c"):
             self.assertFalse(self.rx.search(cmd), cmd)
 
     def test_a_long_crafted_command_line_is_fast(self):

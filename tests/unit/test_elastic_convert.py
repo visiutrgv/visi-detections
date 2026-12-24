@@ -39,7 +39,7 @@ def rule(detection: str, product="linux", category="process_creation", condition
 
 def query(detection: str, **more) -> str:
     text = ec.query_of(ec.render(rule(detection, **more), "linux_a_test")[1])
-    return " ".join(text.split("ProcessRollup2\") and\n" if "ProcessRollup2" in text else "\"start\" and\n", 1)[1].split())
+    return " ".join(text.split("process_started\") and\n" if "process_started" in text else "\"start\" and\n", 1)[1].split())
 
 
 class Values(unittest.TestCase):

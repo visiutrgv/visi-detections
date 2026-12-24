@@ -8,12 +8,13 @@
 For each rule the recordings of datasets/<rule>/ are indexed as Elastic process
 events (ECS fields with the types Elastic Defend gives them) and the converted
 query runs over them as EQL: the attack must give at least min_matches, the
-benign recording no more than max_matches. Two more checks look at what the
+benign recording no more than max_matches. Three more checks look at what the
 recordings alone would not show (--results FILE keeps the outcome per rule, which
 tools/upstream_build.py needs before it says that a query was run):
 
 - every regular expression of the rules, and a list of awkward ones, must match
   the same command lines as Python's re does
+- the command lines of tests/command_lines.yml must match, or not, as written there
 - every rule must select the same events as pySigma's reading of it (evaluated
   here in Python) over all recordings of its platform together
 
@@ -173,6 +174,14 @@ def sigma_matches(c, d: dict) -> bool:
     return have.lower() == str(v).lower()
 
 
+def command_lines(root: Path) -> dict[str, list[tuple[dict, bool]]]:
+    """tests/command_lines.yml: {rule: [(event, whether it must match)]}."""
+    path = root / "tests" / "command_lines.yml"
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {name: [({"Image": image, "CommandLine": line, "UtcTime": "2026-01-01 00:00:00.000"}, kind == "match")
+                   for kind in ("match", "no_match") for image, line in x.get(kind) or []] for name, x in (doc or {}).items()}
+
+
 def expressions(c) -> set[tuple[str, bool]]:
     if isinstance(c, ec.ConditionFieldEqualsValueExpression):
         return {(str(c.value.regexp), bool(c.value.flags))} if isinstance(c.value, ec.SigmaRegularExpression) else set()
@@ -230,6 +239,17 @@ def main() -> int:
             for d in meta.get(kind) or []:
                 logs.setdefault(platform, {})[f"{name}/{d['path']}"] = read_log(args.root / "datasets" / name / d["path"])
 
+    unsaid: dict[str, list[str]] = {}
+    for name, cases in command_lines(args.root).items():
+        if name not in rules:
+            continue
+        platform, query = rules[name][:2]
+        es.index("visi-command-lines", [ecs(e, platform) for e, _ in cases])
+        got = es.eql("visi-command-lines", query)
+        unsaid[name] = [f"{name}: {e['CommandLine']!r} {'does not match' if want else 'matches'}" for n, (e, want) in enumerate(cases) if (n in got) != want]
+        problems += unsaid[name]
+        print(f"{name}: {len(cases)} command lines: {'ok' if not unsaid[name] else 'WRONG'}")
+
     for platform, files in logs.items():
         events, where = [], {}
         for f, found in files.items():
@@ -268,7 +288,7 @@ def main() -> int:
             if got != want:
                 n = min(got ^ want)
                 problems.append(f"{name}: {len(got - want)} events only Elastic finds and {len(want - got)} only Sigma finds, such as {events[n].get('CommandLine')!r}")
-            result["ok"] = len(problems) == before and not expressions(tree) & set(shared)
+            result["ok"] = len(problems) == before and not unsaid.get(name) and not expressions(tree) & set(shared)
             print(f"  {name}: {', '.join(said)}; {len(got)} in all, Sigma {len(want)}")
     if not rules:
         problems.append("no rule was tested")

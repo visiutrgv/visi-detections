@@ -11,7 +11,7 @@ description: |
     with -u or --user: ports current Monero pools publish (3333, 5555, 7777, 9000, 10300,
     10343, 13333, 14444, 15555, 17777, 19999, 33333) and ports seen in older miner logs
     (4444, 14433, 45700);
-    (3) a binary named xmrig.exe run from a JSON config file (-c or --config);
+    (3) a binary named xmrig.exe run from a config file (-c or --config, any file name);
     (4) a renamed miner in a user-writable folder (%TEMP%, %APPDATA%, C:\Windows\Temp,
     C:\Users\Public, C:\ProgramData, C:\PerfLogs) given a pool as host:port on any port
     after -o or --url, together with -u or --user.
@@ -54,7 +54,7 @@ detection:
             - ' -a rx/0'
             - '--nicehash'
     selection_pool_url:
-        CommandLine|re: '\s(-o|--url)[= ]\x22?\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|\x22|$)'
+        CommandLine|re: '\s(-o|--url)(=|\s+)\x22?\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s|/|\x22|$)'
     selection_pool_user:
         CommandLine|contains:
             - ' -u '
@@ -66,8 +66,6 @@ detection:
         CommandLine|contains:
             - ' -c '
             - ' --config'
-    selection_config_json:
-        CommandLine|contains: '.json'
     selection_writable_image:
         Image|contains:
             - '\AppData\Local\Temp\'
@@ -77,11 +75,11 @@ detection:
             - ':\ProgramData\'
             - ':\PerfLogs\'
     selection_writable_pool:
-        CommandLine|re: '\s(-o|--url)[= ]\x22?(stratum\+(tcp|ssl)://)?[A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5}(\s|/|\x22|$)'
+        CommandLine|re: '\s(-o|--url)(=|\s+)\x22?(stratum\+(tcp|ssl)://)?[A-Za-z0-9][A-Za-z0-9.-]*:\d{2,5}(\s|/|\x22|$)'
     condition: >
         selection_flags
         or (selection_pool_url and selection_pool_user)
-        or (selection_config_image and selection_config_flag and selection_config_json)
+        or (selection_config_image and selection_config_flag)
         or (selection_writable_image and selection_writable_pool and selection_pool_user)
 falsepositives:
     - Sanctioned mining or benchmarking hosts, and researchers running XMRig; allow-list them by host

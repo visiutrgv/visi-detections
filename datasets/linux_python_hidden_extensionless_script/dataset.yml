@@ -1,6 +1,6 @@
 # Test data for sigma/linux_python_hidden_extensionless_script.yml, recorded with tools/record.py from emulation/linux_python_hidden_extensionless_script.yaml.
 rule: linux_python_hidden_extensionless_script
-recorded: '2026-12-15T22:52:16Z'
+recorded: '2026-12-24T01:59:22Z'
 recorded_on: Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)
 emulation: emulation/linux_python_hidden_extensionless_script.yaml
 true_positive:
@@ -8,7 +8,7 @@ true_positive:
   format: Sysmon for Linux, one XML event per line
   zircolite_args:
   - --xml-input
-  min_matches: 6
+  min_matches: 7
   source: Syslog:Linux-Sysmon/Operational
   sourcetype: sysmon:linux
 benign:
@@ -38,3 +38,6 @@ s1_tenant_test:
     Python process starts). Since the test the query uses matches:matchcase for its
     regexes, as the Sigma rule's regexes are case-sensitive, and also accepts -W and -X
     with a value.
+    The query changed again on 2026-12-23, also after that test: the tool-folder exclusion
+    (~/.local, ~/.cache and others) and the .pyp branch are gone, so of the cases above a
+    script directly in ~/.local/ now matches, and -c and -m are ruled out by the option list.

@@ -61,6 +61,15 @@ true_positive:
       printf 'import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n' > /root/.sysupd
       "$(readlink -f /usr/bin/python3)" -B /root/.sysupd
       rm -f /root/.sysupd
+  - name: payload hidden in a tool's own folder
+    description: The user can write to ~/.cache, so a hidden extensionless payload fits there as well. One python3 process.
+    expect_matches: 1
+    command: |
+      set -e
+      runuser -u victim -- mkdir -p /home/victim/.cache
+      runuser -u victim -- bash -c 'printf "import socket, time\nprint(socket.gethostname())\ntime.sleep(1)\n" > /home/victim/.cache/pay'
+      runuser -u victim -- python3 /home/victim/.cache/pay
+      rm -f /home/victim/.cache/pay
 benign:
   - name: python scripts with a .py extension, in and out of hidden folders
     description: Ordinary developer runs (python3 manage.py style, a dotfile installer, a helper under ~/.config). Near miss on the extension check.
@@ -75,7 +84,7 @@ benign:
       runuser -u victim -- bash -c 'cd /home/victim/proj && python3 manage.py'
       rm -rf /home/victim/dotfiles /home/victim/.config/visi /home/victim/proj
   - name: venv creation, venv interpreter and -m module runs
-    description: python3 -m venv into ~/.venv, the venv interpreter running a script, and python3 -m json.tool on a hidden file. Near miss on the hidden path and the -m exclusion.
+    description: python3 -m venv into ~/.venv, the venv interpreter running a script, and python3 -m json.tool on a hidden file. Near miss on the hidden path and on -m.
     command: |
       set -e
       runuser -u victim -- python3 -m venv --without-pip /home/victim/.venv
@@ -83,15 +92,15 @@ benign:
       runuser -u victim -- /home/victim/.venv/bin/python /home/victim/app.py
       runuser -u victim -- python3 -m json.tool /home/victim/.settings.json
       rm -rf /home/victim/.venv /home/victim/app.py /home/victim/.settings.json
-  - name: extensionless helpers in excluded tool folders
-    description: Extensionless Python helpers in ~/.cache and ~/.local (the kind pipx, pyenv and IDE servers leave there). Near miss that exercises the tool-folder exclusion.
+  - name: extensionless tools installed under hidden folders
+    description: Extensionless Python tools where pip, pipx and pre-commit put them, ~/.local/bin and ~/.cache/<tool>/bin. Near miss on the folder depth.
     command: |
       set -e
-      runuser -u victim -- mkdir -p /home/victim/.cache /home/victim/.local
-      runuser -u victim -- bash -c 'printf "print(\"helper\")\n" > /home/victim/.cache/helper; printf "print(\"helper\")\n" > /home/victim/.local/helper'
-      runuser -u victim -- python3 /home/victim/.cache/helper
-      runuser -u victim -- python3 /home/victim/.local/helper
-      rm -f /home/victim/.cache/helper /home/victim/.local/helper
+      runuser -u victim -- mkdir -p /home/victim/.cache/pre-commit/bin /home/victim/.local/bin
+      runuser -u victim -- bash -c 'printf "print(\"helper\")\n" > /home/victim/.cache/pre-commit/bin/hook; printf "print(\"helper\")\n" > /home/victim/.local/bin/helper'
+      runuser -u victim -- python3 /home/victim/.cache/pre-commit/bin/hook
+      runuser -u victim -- python3 /home/victim/.local/bin/helper
+      rm -rf /home/victim/.cache/pre-commit /home/victim/.local/bin/helper
   - name: extensionless python tool reading a hidden file as its argument
     description: A normal extensionless Python tool (like many /usr/bin scripts) given a hidden extensionless dotfile (created by the test, so it does not depend on /etc/skel) as an argument. The script itself is not hidden. Near miss on the hidden path appearing at the end of the command line.
     command: |
@@ -101,6 +110,17 @@ benign:
       runuser -u victim -- python3 /tmp/visi-tool/cfgcheck /home/victim/.visicfg
       runuser -u victim -- python3 -c 'import sys; print(sys.argv[1])' /home/victim/.visicfg
       rm -rf /tmp/visi-tool /home/victim/.visicfg
+  - name: attached -c and -m, and another program under ~/.pyp
+    description: python3 -cpass and -mplatform with a hidden file as their argument, which is not run, and a copy of cat named node under ~/.pyp reading one. Near miss on the options and on the interpreter.
+    command: |
+      set -e
+      runuser -u victim -- mkdir -p /home/victim/.pyp
+      runuser -u victim -- cp /bin/cat /home/victim/.pyp/node
+      runuser -u victim -- bash -c 'printf "colour=1\n" > /home/victim/.sysinfo'
+      runuser -u victim -- python3 -cpass /home/victim/.sysinfo
+      runuser -u victim -- python3 -mplatform /home/victim/.sysinfo
+      runuser -u victim -- /home/victim/.pyp/node /home/victim/.sysinfo
+      rm -rf /home/victim/.pyp /home/victim/.sysinfo
   - name: hidden extensionless files run by something other than python
     description: A shell sourcing ~/.profile and running a hidden extensionless shell script, and cat on the BeaverTail-style file name. Near miss on the interpreter check.
     command: |
