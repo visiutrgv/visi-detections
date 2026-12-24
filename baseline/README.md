@@ -23,6 +23,15 @@ and how many events it holds.
 - **Scrubbed.** Before a chunk is published, lab addresses become
   198.51.100.x and the lab account becomes `labadmin`, as in the rule
   recordings. Host names are lab-only names.
+- **Setup left out.** The hosts were installed on 2026-12-16. The data starts at
+  03:00 UTC that day, after the last setup command.
+- **The collector is in it.** Once an hour the lab's collector (198.51.100.170)
+  logs in as `labadmin` and runs `visi-base-out` to fetch and delete the finished
+  log file. The scripted work runs as `visi-base-work.service`. Both are part of
+  the lab, not something you would see elsewhere.
+- **Known gap.** Sysmon on `base-build-01` stopped writing on 2026-12-17 at 16:52
+  UTC and was restarted on 2026-12-24. The manifest counts only the hours that
+  have data.
 - **Storage.** Chunks are gzip files attached to the GitHub release
   `baseline-linux`, not committed to git. `tools/sigma_test.py` downloads each
   one into this folder, checks its sha256 and reuses the copy on later runs.
