@@ -1,14 +1,19 @@
 <!--
   VISI Windows recorder Sysmon config. Like the Linux recorder's: log every
-  process create and terminate, network connection, file create and file
-  delete, because recordings are short and rules must see everything a test
-  does. A few paths that Windows itself writes to all the time are left out of
-  the file events. Deletes are logged as FileDeleteDetected (event 26), which
-  does not keep a copy of the deleted file. Every other event type is off.
+  process create and terminate, network connection, DNS query, file create
+  and file delete, because recordings are short and rules must see everything
+  a test does. DNS queries (event 22) are logged even when the lookup fails, as
+  every lookup does on the recorder (no resolver): QueryStatus is then non-zero.
+  DnsLookup is off: Sysmon's own reverse lookups of connection addresses would
+  add event 22 noise and lab PTR names. A few paths that Windows itself writes
+  to all the time are left out of the file events. Deletes are logged as
+  FileDeleteDetected (event 26), which does not keep a copy of the deleted
+  file. Every other event type is off.
 -->
 <Sysmon schemaversion="4.90">
   <HashAlgorithms>SHA256</HashAlgorithms>
   <CheckRevocation>False</CheckRevocation>
+  <DnsLookup>False</DnsLookup>
   <EventFiltering>
     <RuleGroup name="" groupRelation="or">
       <ProcessCreate onmatch="exclude"/>
@@ -52,7 +57,7 @@
     <RuleGroup name="" groupRelation="or"><FileCreateStreamHash onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><PipeEvent onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><WmiEvent onmatch="include"/></RuleGroup>
-    <RuleGroup name="" groupRelation="or"><DnsQuery onmatch="include"/></RuleGroup>
+    <RuleGroup name="" groupRelation="or"><DnsQuery onmatch="exclude"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><ClipboardChange onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><ProcessTampering onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><FileBlockExecutable onmatch="include"/></RuleGroup>

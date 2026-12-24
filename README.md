@@ -18,6 +18,33 @@ and recorded benign activity before it is published.
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
 
+## Supported log sources
+
+A rule's `logsource` must be one of these. Anything else (another category,
+`linux` with `dns_query`, no category) fails the tests and the conversion; a
+rule is never run unfiltered.
+
+| logsource | Sysmon EventID | products |
+|---|---|---|
+| `category: process_creation` | 1 | linux, windows |
+| `category: network_connection` | 3 | linux, windows |
+| `category: dns_query` | 22 | windows only (Sysmon for Linux has no DNS event) |
+
+Network rules may test `Image`, `User`, `Initiated` (the quoted strings `'true'`
+or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
+`Image`, `User` and `QueryName`. What each output does with them:
+
+| Output | process_creation | network_connection | dns_query |
+|---|---|---|---|
+| Sigma tests (`tools/sigma_test.py`) | Runs over the EventID 1 lines of each recording | Over the EventID 3 lines only | Over the EventID 22 lines only |
+| SentinelOne (`tools/s1_convert.py`) | `event.type="Process Creation"`, `tgt.process.*`; `endswith` anchored on Linux | `event.category="ip"`, `src.process.*`, `dst.ip.address`, `dst.port.number`; `Initiated` becomes `event.network.direction` (`OUTGOING` or `INCOMING`); `endswith` anchored | `event.category="dns"`, `event.dns.request` (case-insensitive), `src.process.*`; `endswith` anchored |
+| SigmaHQ (`tools/upstream_build.py`) | `rules/{linux,windows}/process_creation/proc_creation_{lnx,win}_*.yml` | `rules/{linux,windows}/network_connection/net_connection_{lnx,win}_*.yml` | `rules/windows/dns_query/dns_query_win_*.yml` |
+| ai-siem pull request | "process events" | "network connection events" | "DNS query events" |
+| Overlap check (`tools/upstream_dupes.py`) | Splunk `Endpoint.Processes` or EventCode 1; S1 `tgt.process` | Splunk `Network_Traffic` or EventCode 3; S1 `dst.ip`, `dst.port` or event.category "ip" | Splunk `Network_Resolution` or EventCode 22; S1 `event.dns` or event.category "dns" |
+
+The benign baseline is Linux only for now: a Windows rule skips it with the
+reason "no Windows baseline yet".
+
 ## How a rule is tested
 
 Every pull request runs [.github/workflows/detections.yml](.github/workflows/detections.yml):
@@ -146,12 +173,14 @@ and a person's approval:
    TIP picks public topics: VISI Daily stories and advisories, new KEV entries
    and the weekly threat report. The topic text is treated as untrusted data,
    and the model has no tools.
-2. **Draft.** For a topic with Linux endpoint behavior, Claude writes a Sigma
-   rule (process creation, Sysmon for Linux field names) and an emulation file
+2. **Draft.** For a topic with endpoint behavior, Claude writes a Sigma
+   rule (one of the [supported log sources](#supported-log-sources), Sysmon
+   field names) and an emulation file
    in this repository's format, with its reasoning and the sources it used, or
    it skips the topic.
 3. **Lint.** The emulation must pass [tools/emulation_lint.py](tools/emulation_lint.py):
-   no network tools or downloads, only RFC 5737 addresses and `.invalid` names,
+   no downloads, network tools only with a timeout and only to `192.0.2.0/24`,
+   `203.0.113.0/24` or names under `.invalid`, `.example` and `.test`,
    no changes to the recorder's logging, writes only to scratch folders, and
    harmless stand-ins instead of real tools. The policy is at the top of the
    script; CI lints every `emulation/*.yaml`.

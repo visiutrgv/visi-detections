@@ -263,5 +263,20 @@ class ScenarioTests(unittest.TestCase):
             self.assertIsNone(sigma_test.scenario_of(d / "tp-sysmon_windows.log", d, "benign"))
 
 
+class ReverseNameScrubTests(unittest.TestCase):
+    def test_lab_ptr_names_become_documentation_ptr_names(self):
+        line = "<Data Name='QueryName'>178.0.66.10.IN-ADDR.ARPA</Data> 170.0.66.10.in-addr.arpa 10.66.0.9"
+        for rules in (record.SCRUB, record.WINDOWS_SCRUB):
+            out = record.scrub(line, rules)
+            self.assertIn("<Data Name='QueryName'>178.100.51.198.in-addr.arpa</Data>", out)
+            self.assertIn(" 170.100.51.198.in-addr.arpa ", out)
+            self.assertIn("198.51.100.9", out)
+            self.assertNotIn("0.66.10", out.lower())
+
+    def test_other_ptr_names_are_kept(self):
+        line = "10.2.0.192.in-addr.arpa 5.0.66.11.in-addr.arpa"
+        self.assertEqual(record.scrub(line, record.WINDOWS_SCRUB), line)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,14 @@ of it. What the baseline covers is listed in
 [baseline/manifest.yml](../../../baseline/manifest.yml) and shown on each rule's
 page, so "0 hits" always comes with how much activity it was measured on.
 
+A rule is replayed only over the baseline events of its own category: Sysmon
+event 1 for `process_creation`, event 3 for `network_connection` (there is no
+DNS event in Sysmon for Linux, so no Linux `dns_query` rules). The event count
+on a rule's page is that category's events, not every event in the chunks. The
+baseline is Linux only: a Windows rule skips it with "no Windows baseline yet".
+A rule whose category has no events in the baseline skips it too (for example
+"no network_connection events in the baseline"), never a "0 hits" pass.
+
 ## The hosts
 
 Three Debian 13 VMs on the isolated range network (no internet), running all
