@@ -552,7 +552,7 @@ class WindowsNetwork(WindowsBase):
 
     def test_probes_and_remote(self):
         self.assertAllDenied([
-            "Test-NetConnection 192.0.2.10 -Port 80", "tnc 192.0.2.10", "Resolve-DnsName pool.invalid",
+            "Test-NetConnection 192.0.2.10 -Port 80", "tnc 192.0.2.10", "Resolve-DnsName pool.example.com",
             "nslookup pool.invalid", "ping 192.0.2.10", "Test-Connection 192.0.2.10",
             "Invoke-Command -ScriptBlock { whoami }", "icm { whoami }", "New-PSSession -ComputerName h.invalid",
             "Enter-PSSession -ComputerName host.invalid", "Get-WmiObject Win32_Process -ComputerName host.invalid",
@@ -932,7 +932,7 @@ class WindowsReviewBypasses(WindowsBase):
                               "Push-Location C:\\ProgramData; Copy-Item C:\\visi-tmp\\x MICROS~1; Pop-Location",
                               "Set-Content C:\\ProgramData\\MICROS~1\\x -Value 1"])
         self.assertAllDenied(["attrib +h C:\\Windows\\x", "attrib + C:\\Windows\\x"], "tamper")
-        self.assertDenied("cmd /c \"whoami >nul 2>&1 & curl http://192.0.2.10/\"", "deny-command")
+        self.assertDenied("cmd /c \"whoami >nul 2>&1 & curl http://192.0.2.10/\"", "network")  # curl.exe, no timeout
 
     def test_standin_arguments_still_checked(self):
         p = STANDIN_P.format(name="powershell.exe")

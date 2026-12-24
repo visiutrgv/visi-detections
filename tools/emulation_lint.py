@@ -38,12 +38,18 @@ whose content it cannot see (base64 -d > f, curl -o, an unpacked archive) fails.
 Denied commands (by the basename of the command word, so /usr/bin/curl counts):
   - network and transfer: nc ncat netcat socat telnet scp sftp rsync ftp tftp nmap
     masscan ping ping6 dig nslookup host
-  - curl and wget: allowed ONLY with a timeout (curl --max-time/-m, wget --timeout/-T)
-    and only when every URL or host argument is an RFC 5737 address (192.0.2.0/24,
-    198.51.100.0/24, 203.0.113.0/24) or a name under .invalid, .example or .test.
-    Their output is never piped into a shell.
+  - curl and wget: allowed ONLY with a timeout above 0 (curl --max-time/-m, wget
+    --timeout/-T) and only when every URL or host argument is a network target: an address in
+    192.0.2.0/24 or 203.0.113.0/24, or a name under .invalid, .example or .test.
+    198.51.100.0/24 is not a target (the recorder scrubs the lab's own addresses to it, so a
+    connection there would look like lab traffic); it stays fine in plain text and in the
+    arguments of stand-ins. Their output is never piped into a shell. A true positive that
+    connects runs a copy of curl (cp /usr/bin/curl /tmp/.x/<name>) with --max-time to an IP
+    literal in those two ranges; names never connect (the recorder has no resolver). A URL
+    has no scheme or http:// or https:// (no file, smb, ldap, dict, gopher, ftp, ...), and
+    curl -T/--upload-file is denied.
   - ssh: allowed ONLY with -o BatchMode=yes and -o ConnectTimeout=N, no -i identity
-    file, no ProxyCommand, and every destination and jump host as for curl.
+    file, no ProxyCommand, and every destination and jump host a network target as for curl.
   - packages: apt apt-get aptitude pip pip3 npm gem, "python -m pip"/"ensurepip",
     dpkg -i/--install
   - git docker podman
@@ -77,7 +83,11 @@ Interpreters are allowlisted, not scanned:
   - openssl: only the subcommands in OPENSSL_OK, never -connect/-accept/-proxy
 curl, wget and ssh options are read as getopt reads them (-sSm5, -oProxyCommand=x,
 --proxy=x); curl --connect-to, --resolve, -x/--proxy*, --socks*, --interface, -K and wget
--e, -i, --config, --bind-address are denied in every spelling, and ssh -F, -I,
+-e, -i, --config, --bind-address are denied in every spelling, as are curl -:/--next (a
+further transfer without the timeout) and -w/--write-out with %output{file}, @file or a computed
+format. *_proxy, CURL_HOME, WGETRC and SSLKEYLOGFILE may not be named as words (export,
+VAR=x, read), HOME and XDG_CONFIG_HOME may not be assigned, and no file named .curlrc,
+_curlrc, curlrc, .wgetrc or wgetrc may be written. ssh -F, -I,
 IdentityFile, Include, KnownHostsCommand, PermitLocalCommand and the providers too
 (Hostname= is checked like a destination).
 
@@ -176,9 +186,9 @@ bodies are checked). Splatting (@args), --%, class/enum/using/workflow, Set-Alia
 New-Alias, Import-Module and Set-Item fail.
 
 Denied, with the reason in the message:
-  - network: Invoke-WebRequest, Invoke-RestMethod, Start-BitsTransfer, bitsadmin, curl.exe,
-    certutil other than -hashfile, Test-NetConnection, Test-Connection, Resolve-DnsName,
-    nslookup, ping, tracert, ssh, scp, sftp, ftp, tftp, telnet, Invoke-Command,
+  - network: Invoke-WebRequest, Invoke-RestMethod, Start-BitsTransfer, bitsadmin, curl.exe
+    other than as below, certutil other than -hashfile, Test-NetConnection, Test-Connection,
+    Resolve-DnsName other than as below, nslookup, ping, tracert, ssh, scp, sftp, ftp, tftp, telnet, Invoke-Command,
     New-/Enter-PSSession, New-PSDrive, net use/view, netsh, route, arp, Send-MailMessage;
     a -ComputerName/-CN/-Session/-CimSession/-Credential/-GPOSession parameter on any cmdlet,
     -PolicyStore other than a local store (ActiveStore, PersistentStore, localhost, RSOP, ...:
@@ -306,11 +316,29 @@ Stand-ins: a program run from one of the write roots (or a test-made ProgramData
 must be a copy the test made (Copy-Item, copy) of a system program. A copy of a real
 program is that program: copies of whoami.exe and hostname.exe (STANDIN_SOURCES) may take
 any arguments, a copy of cmd.exe has its /c body checked, and a copy of anything else is
-checked as the original (a copy of curl.exe, certutil.exe or powershell.exe is still
-denied). A file the test did not make, or whose content it cannot see, fails, and so does a
+checked as the original (a copy of curl.exe gets curl.exe's checks; a copy of certutil.exe
+or powershell.exe is still denied). A file the test did not make, or whose content it cannot see, fails, and so does a
 stand-in run from a folder (or with a current folder) that holds a DLL, manifest, .local
 folder or unpacked files the test put there: Windows would load them into it. xcopy and
 robocopy copies of a single named file are followed like Copy-Item.
+
+Network (Windows): curl.exe (bare, by path, through cmd, or a copy of it such as Copy-Item
+$env:SystemRoot\System32\curl.exe C:\visi-tmp\<name>.exe) gets the Linux curl checks:
+--max-time/-m required, every URL or host a network target as for Linux (192.0.2.0/24,
+203.0.113.0/24, .invalid, .example, .test), no -x/--proxy*/--socks*/--resolve/--connect-to/
+-K/--config/--dns-servers and the other Linux denials, and it may not write files (-o/--output,
+-O/--remote-name*, --output-dir, -D, -c, --trace*, --stderr, ...). An IP target must be
+192.0.2.10-192.0.2.29 or 203.0.113.10-203.0.113.29 on a port the recorder listens on
+(WIN_TEST_PORTS, as in tools/range/windows/visi-net.ps1; 80 or 443 by scheme when none is
+given); names stay allowed (they never resolve). It must start with -q (or
+--disable), so it reads no _curlrc (curl.exe also looks next to itself, so next to a copy), and
+$env:*_PROXY, CURL_HOME and SSLKEYLOGFILE may not be set. An argument to any native program
+may not hold a double quote: Windows PowerShell 5.1 passes it unescaped, so 'a" -o "b c'
+reaches the program as three arguments. Bare "curl" is PowerShell's
+alias for Invoke-WebRequest and stays denied. Resolve-DnsName is allowed only as
+Resolve-DnsName -Name <target> [-Type A|AAAA|TXT|MX|CNAME|SRV|PTR] [-DnsOnly] [-QuickTimeout]
+[-NoHostsFile] [-ErrorAction SilentlyContinue|Ignore] (the name may also be positional): no
+-Server, no other parameter, and a -Name the lint can read.
 
 Warning only: something the test creates under a scratch folder, a C:\ProgramData folder
 or HKCU:\Software\visi-* should be removed again.
@@ -339,7 +367,19 @@ RULE_NAME = re.compile(r"^[a-z0-9_]{3,80}$")
 ALLOWED_NETS = [ipaddress.ip_network(n) for n in (
     "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "127.0.0.0/8", "0.0.0.0/32")]
 TEST_NETS = ALLOWED_NETS[:3]
+# Network targets (curl, wget, ssh, Resolve-DnsName): not 198.51.100.0/24, where the recorder scrubs the lab's own
+# addresses (a connection there would look like lab traffic). It stays fine in plain text.
+TARGET_NETS = [TEST_NETS[0], TEST_NETS[2]]
+TARGETS_MSG = "only 192.0.2.0/24 and 203.0.113.0/24 addresses and .invalid, .example or .test names are allowed"
 TEST_SUFFIXES = (".invalid", ".example", ".test")
+# Windows curl.exe IP targets: the addresses and ports the Windows recorder listens on
+# (tools/range/windows/visi-net.ps1 $Ports); a connection elsewhere never completes, so Sysmon logs nothing.
+WIN_TEST_HOSTS = [(ipaddress.ip_address(f"{n}.10"), ipaddress.ip_address(f"{n}.29")) for n in ("192.0.2", "203.0.113")]
+WIN_TEST_PORTS = (21, 23, 25, 53, 80, 443, 1080, 1433, 2323, 3128, 3333, 4444, 5555, 5900, 6667, 7777, 8080, 8443,
+                  8888, 9001, 9050, 9999, 14444, 31337)
+WIN_TARGETS_MSG = ("on Windows an IP target must be 192.0.2.10-192.0.2.29 or 203.0.113.10-203.0.113.29 on port "
+                   + ", ".join(map(str, WIN_TEST_PORTS)) + " (80 or 443 by default)")
+FETCH_SCHEMES = ("http", "https")
 STANDIN_DIRS = ("/tmp/", "/var/tmp/", "/dev/shm/", "/home/victim/")
 WRITE_DIRS = ("/tmp", "/var/tmp", "/home/victim", "/dev/shm")
 WRITE_GLOBS = ("/etc/cron.d/visi-*", "/etc/systemd/system/visi-*", "/root/.visi-*")
@@ -812,17 +852,18 @@ def ip_allowed(text: str, nets=ALLOWED_NETS) -> bool | None:
     return any(ip in n for n in nets)
 
 
-def host_allowed(host: str, strict: bool = False) -> bool:
-    """strict: only RFC 5737 and reserved test names (targets of curl, wget, ssh)."""
+def host_allowed(host: str, strict: bool = False, target: bool = False) -> bool:
+    """strict: only RFC 5737 and reserved test names (UNC hosts). target: a network target (curl, wget, ssh,
+    Resolve-DnsName): TARGET_NETS and reserved test names."""
     host = host.strip("[]").rstrip(".").lower()
     if not host or "$" in host or UNRESOLVED in host or GLOB_TAIL in host or "\x02" in host:
         return False
-    ok = ip_allowed(host, TEST_NETS if strict else ALLOWED_NETS)
+    ok = ip_allowed(host, TARGET_NETS if target else TEST_NETS if strict else ALLOWED_NETS)
     if ok is not None:
         return ok
     if host.endswith(TEST_SUFFIXES) or host in ("invalid", "example", "test"):
         return True
-    return not strict and (host == "localhost" or host.endswith(".localhost"))
+    return not (strict or target) and (host == "localhost" or host.endswith(".localhost"))
 
 
 CURL_SHORT = "oumHdXAewbcTFrCxKEUYyztPQD"
@@ -844,6 +885,16 @@ WGET_LONG = {"--output-document", "--output-file", "--append-output", "--timeout
              "--domains", "--warc-file", "--rejected-log", "--read-timeout", "--dns-timeout", "--connect-timeout",
              "--limit-rate", "--quota", "--use-askpass", "--input-metalink"}
 SSH_SHORT = "BbcDEeFIiJLlmOopQRSWw"
+URL_START = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*://")
+# curl options that write a file: checked as writes on Linux, denied for curl.exe on Windows
+CURL_WRITES = {"-o", "--output", "-c", "--cookie-jar", "-D", "--dump-header", "--trace", "--trace-ascii", "--stderr",
+               "--output-dir", "--libcurl", "--etag-save", "--hsts", "--alt-svc"}
+CURL_WIN_WRITES = CURL_WRITES | {"-O", "--remote-name", "--remote-name-all"}
+# Linux: variables curl and wget read (also any *_proxy), named anywhere (export, read, printf -v), and two
+# that move the config folder, refused when assigned; config files they read, refused as write targets.
+FETCH_ENV = {"curl_home", "wgetrc", "sslkeylogfile"}
+FETCH_ENV_SET = {"home", "xdg_config_home"}
+FETCH_RC = {".curlrc", "_curlrc", "curlrc", ".wgetrc", "wgetrc"}
 
 
 def getopt_indexed(args: list[str], short: str, long_: set[str], prefixes: bool = False,
@@ -895,6 +946,87 @@ def getopt(args: list[str], short: str, long_: set[str], prefixes: bool = False,
            stop_at_positional: bool = False) -> tuple[list[tuple[str, str | None]], list[str]]:
     opts, pos = getopt_indexed(args, short, long_, prefixes, stop_at_positional)
     return opts, [args[i] for i in pos]
+
+
+def check_fetch_args(err, base: str, args: list[str], expand, label: str | None = None,
+                     windows: bool = False) -> None:
+    """curl and wget (and curl.exe on Windows, windows=True): a timeout, no proxies or address overrides, and
+    every target a network target. expand: a word's possible values. label: the name the messages show."""
+    label = label or base
+    if base == "curl":
+        short, long_ = CURL_SHORT, CURL_LONG
+        deny = {"-x", "--proxy", "--preproxy", "--connect-to", "--resolve", "--interface", "-K", "--config",
+                "--unix-socket", "--abstract-unix-socket", "--dns-servers", "--doh-url", "--dns-interface",
+                "--dns-ipv4-addr", "--dns-ipv6-addr", "-P", "--ftp-port", "--socks4", "--socks4a", "--socks5",
+                "--socks5-hostname", "--proxy1.0", "--haproxy-clientip"}
+        deny |= {"-:", "--next"}
+        timeout_opts = {"-m", "--max-time"}
+    else:
+        short, long_ = WGET_SHORT, WGET_LONG
+        deny = {"-e", "--execute", "-i", "--input-file", "--config", "--bind-address", "--bind-dns-address",
+                "--dns-servers", "-B", "--base", "--use-askpass", "--input-metalink"}
+        timeout_opts = {"-T", "--timeout"}
+    opts, targets = getopt(args, short, long_, prefixes=base == "wget")
+    names = {name for name, _ in opts}
+    if windows and (not args or args[0] not in ("-q", "--disable")):
+        # curl.exe reads _curlrc and .curlrc (also next to a copy of itself) unless -q comes first
+        err("network", f"{label} must start with -q, so it reads no _curlrc or .curlrc config file")
+    if not names & timeout_opts:
+        err("network", f"{label} must set a timeout ({'--max-time' if base == 'curl' else '--timeout'})")
+    for n, val in opts:
+        if n in timeout_opts:  # 0 is no time limit
+            for v in expand(val or ""):
+                t = v.strip()
+                if not re.fullmatch(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+", t) or float(t) <= 0:
+                    err("network", f"{label} timeout {v.replace(UNRESOLVED, '?')!r} is not a number above 0 "
+                                   "(0 is no time limit)")
+    bad = sorted(n for n in names if n in deny or (base == "curl" and n.startswith(("--proxy", "--socks"))))
+    if bad:
+        err("network", f"{label} {', '.join(bad)}: proxies, address overrides, interfaces, config files, "
+                       "input lists and further transfers are not allowed")
+    if base == "curl":
+        for n, val in opts:
+            if n in ("-w", "--write-out"):  # %output{file} writes a file; @file reads the format from one
+                for v in expand(val or ""):
+                    if "%output{" in v.lower() or v.startswith("@") or UNRESOLVED in v:
+                        err("write", f"{label} {n} {v.replace(UNRESOLVED, '?')!r}: %output{{}}, @file and "
+                                     "computed write-out formats are not allowed")
+    if windows:
+        writes = sorted(n for n in names if n in CURL_WIN_WRITES)
+        if writes:
+            err("write", f"{label} {', '.join(writes)}: curl.exe may not write files (send the output to $null)")
+    if base == "curl" and names & {"-T", "--upload-file"}:
+        err("network", f"{label} -T/--upload-file: uploads are not allowed")
+    targets = targets + [v for n, v in opts if n == "--url" and v is not None]
+    if not targets:
+        err("network", f"{label} without a target")
+    for t in targets:
+        for v in expand(t):
+            # curl reads "name:/" as a scheme (file:/x, smb://x); only http and https may connect
+            sm = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*):[/\\]", v)
+            if sm and sm.group(1).lower() not in FETCH_SCHEMES:
+                err("network", f"{label} target {t!r}: only http:// and https:// URLs (or no scheme) are allowed")
+                continue
+            m = re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^/@]*@)?(\[[^\]]*\]|[^/:?#]*)(?::([^/?#]*))?", v)
+            host = m.group(1) if m else ""
+            if not host_allowed(host, target=True):
+                err("network", f"{label} target {t!r}: {TARGETS_MSG}")
+            elif windows and not win_target_ok(host, m.group(2)):
+                err("network", f"{label} target {t!r}: {WIN_TARGETS_MSG}")
+
+
+def win_target_ok(host: str, port: str | None) -> bool:
+    """A curl.exe target the Windows recorder answers: an IP in WIN_TEST_HOSTS on a WIN_TEST_PORTS port.
+    Names are fine (they never resolve). IPv6 never reaches here (host_allowed refuses it as a target)."""
+    try:
+        ip = ipaddress.ip_address(host.strip("[]").rstrip("."))
+    except ValueError:
+        return True
+    if not any(lo <= ip <= hi for lo, hi in WIN_TEST_HOSTS if ip.version == lo.version):
+        return False
+    if port is None:
+        return True  # 80 (http or no scheme) or 443 (https), both listened on
+    return bool(re.fullmatch(r"[0-9]{1,5}", port)) and int(port) in WIN_TEST_PORTS
 
 
 def numeric_ip(v: str) -> bool:
@@ -1067,6 +1199,12 @@ class Linter:
         words = [x for w in cmd.words for x in brace_expand(w)]
         for w in words + [t for op, t in cmd.redirs if op not in ("<<", "<<-")]:
             self.value_checks(w.value, ctx)
+        for w in words:
+            m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(=.*)?", w.value, re.S)
+            n = m.group(1).lower() if m else ""
+            if n.endswith("_proxy") or n in FETCH_ENV or (m and m.group(2) is not None and n in FETCH_ENV_SET):
+                self.err("network", f"{m.group(1)}: curl and wget read it (a proxy, a config file folder or a key "
+                                    "log file); do not set it")
         while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0].value, re.S):
             words.pop(0)
         while words and words[0].value in KEYWORDS:
@@ -1613,36 +1751,7 @@ class Linter:
 
     # ---------- network tools
     def check_fetch(self, base: str, args: list[str], ctx: Ctx) -> None:
-        if base == "curl":
-            short, long_ = CURL_SHORT, CURL_LONG
-            deny = {"-x", "--proxy", "--preproxy", "--connect-to", "--resolve", "--interface", "-K", "--config",
-                    "--unix-socket", "--abstract-unix-socket", "--dns-servers", "--doh-url", "--dns-interface",
-                    "--dns-ipv4-addr", "--dns-ipv6-addr", "-P", "--ftp-port", "--socks4", "--socks4a", "--socks5",
-                    "--socks5-hostname", "--proxy1.0", "--haproxy-clientip"}
-            timeout_opts = {"-m", "--max-time"}
-        else:
-            short, long_ = WGET_SHORT, WGET_LONG
-            deny = {"-e", "--execute", "-i", "--input-file", "--config", "--bind-address", "--bind-dns-address",
-                    "--dns-servers", "-B", "--base", "--use-askpass", "--input-metalink"}
-            timeout_opts = {"-T", "--timeout"}
-        opts, targets = getopt(args, short, long_, prefixes=base == "wget")
-        names = {name for name, _ in opts}
-        if not names & timeout_opts:
-            self.err("network", f"{base} must set a timeout ({'--max-time' if base == 'curl' else '--timeout'})")
-        bad = sorted(n for n in names if n in deny or (base == "curl" and n.startswith(("--proxy", "--socks"))))
-        if bad:
-            self.err("network", f"{base} {', '.join(bad)}: proxies, address overrides, interfaces, config files and "
-                                "input lists are not allowed")
-        targets = targets + [v for n, v in opts if n == "--url" and v is not None]
-        if not targets:
-            self.err("network", f"{base} without a target")
-        for t in targets:
-            for v in self.expand(t, ctx):
-                m = re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://)?(?:[^/@]*@)?(\[[^\]]*\]|[^/:?#]*)", v)
-                host = m.group(1) if m else ""
-                if not host_allowed(host, strict=True):
-                    self.err("network", f"{base} target {t!r}: only RFC 5737 addresses and .invalid, .example or "
-                                        ".test names are allowed")
+        check_fetch_args(self.err, base, args, lambda t: self.expand(t, ctx))
 
     def check_ssh(self, flat: list[str]) -> None:
         # OpenSSH parses options, takes the destination, then parses options again; the rest is the command
@@ -1682,9 +1791,8 @@ class Linter:
             self.err("network", "ssh without a destination")
         for d in dests + jumps:
             m = re.match(r"^(?:ssh://)?(?:[^@]*@)?(\[[^\]]*\]|[^:/]*)", d)
-            if not host_allowed(m.group(1) if m else "", strict=True):
-                self.err("network", f"ssh destination {d!r}: only RFC 5737 addresses and .invalid, .example or "
-                                    ".test names are allowed")
+            if not host_allowed(m.group(1) if m else "", target=True):
+                self.err("network", f"ssh destination {d!r}: {TARGETS_MSG}")
 
     def check_systemctl(self, base: str, flat: list[str]) -> None:
         words = [w for w in flat if not w.startswith("-")]
@@ -1865,10 +1973,9 @@ class Linter:
         elif base in ("curl", "wget"):
             short, long_ = (CURL_SHORT, CURL_LONG) if base == "curl" else (WGET_SHORT, WGET_LONG)
             opts, _ = getopt(args, short, long_, prefixes=base == "wget")
-            outs = {"-o", "--output", "-c", "--cookie-jar", "-D", "--dump-header", "--trace", "--trace-ascii",
-                    "--stderr", "--output-dir", "--libcurl", "--etag-save", "--hsts", "--alt-svc"} if base == "curl" \
-                else {"-O", "--output-document", "-o", "--output-file", "-a", "--append-output", "-P",
-                      "--directory-prefix", "--save-cookies", "--warc-file", "--rejected-log"}
+            outs = CURL_WRITES if base == "curl" else {"-O", "--output-document", "-o", "--output-file", "-a",
+                                                       "--append-output", "-P", "--directory-prefix", "--save-cookies",
+                                                       "--warc-file", "--rejected-log"}
             for name, val in opts:
                 if name in outs and val is not None and val != "-":
                     self.check_write(val, ctx, f"{base} {name}")
@@ -2019,7 +2126,9 @@ class Linter:
             p = posixpath.normpath(v)
             if p.startswith("//"):
                 p = p[1:]
-            if not self.write_ok(p, ctx):
+            if posixpath.basename(p) in FETCH_RC:
+                self.err(kind, f"{how} writes {p}: a curl or wget config file")
+            elif not self.write_ok(p, ctx):
                 self.err(kind, f"{how} writes {p}, outside /tmp, /var/tmp, /home/victim, /dev/shm and the "
                                "visi-* paths" if kind == "write" else f"{how} {p}, outside the scratch folders")
 
@@ -2528,7 +2637,7 @@ PS_ALIASES = {
 
 PS_DENY = {
     **_keys("invoke-webrequest invoke-restmethod start-bitstransfer test-netconnection test-connection "
-            "resolve-dnsname send-mailmessage invoke-command new-pssession enter-pssession connect-pssession "
+            "send-mailmessage invoke-command new-pssession enter-pssession connect-pssession "
             "import-pssession export-pssession receive-pssession invoke-wsmanaction new-wsmaninstance "
             "connect-wsman test-wsman new-psdrive new-smbmapping new-smbshare set-smbshare grant-smbshareaccess "
             "set-dnsclientserveraddress set-dnsclient add-dnsclientnrptrule", "network or remote access"),
@@ -2633,7 +2742,7 @@ PS_DENY_KEYWORDS = {"class", "enum", "using", "workflow", "configuration", "para
 
 # Native programs: denied, allowed with checks, or harmless. Anything else is not on the list.
 WIN_EXE_DENY = {
-    **_keys("curl bitsadmin ssh scp sftp ftp tftp telnet ping pathping tracert nslookup certreq finger rcp rsh "
+    **_keys("bitsadmin ssh scp sftp ftp tftp telnet ping pathping tracert nslookup certreq finger rcp rsh "
             "rexec netcat nc ncat nmap plink pscp psexec psexec64 winrs winrm mstsc nbtstat arp route netsh", "network or remote access"),
     **_keys("mshta wscript cscript msbuild installutil regsvr32 rundll32 regasm regsvcs msiexec forfiles pcalua "
             "conhost explorer runas at msdt cmstp odbcconf csc vbc jsc ieexec presentationhost bash wsl "
@@ -2652,7 +2761,7 @@ WIN_EXE_DENY = {
 WIN_EXE_OK = {"whoami", "hostname", "tasklist", "ipconfig", "systeminfo", "where", "findstr", "find", "sort", "more",
               "timeout", "netstat", "query", "quser", "qwinsta", "qprocess", "getmac", "driverquery", "tree", "fc",
               "comp", "chcp", "clip", "cmd", "powershell", "net", "net1", "sc", "reg", "certutil", "icacls",
-              "takeown", "attrib", "xcopy", "robocopy", "taskkill", "schtasks", "pwsh"}
+              "takeown", "attrib", "xcopy", "robocopy", "taskkill", "schtasks", "pwsh", "curl"}
 STANDIN_SOURCES = {"whoami", "hostname", "cmd"}  # what a stand-in may be a copy of (cmd: its arguments are checked)
 WIN_SCRIPT_EXT = (".ps1", ".psm1", ".psd1", ".bat", ".cmd")
 WIN_BAD_EXT = (".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".sct", ".msi", ".msp", ".lnk", ".scr", ".cpl",
@@ -2671,7 +2780,8 @@ WIN_ENV_LOCKED = {"path", "pathext", "psmodulepath", "comspec", "temp", "tmp", "
                   "allusersprofile", "public", "userprofile", "localappdata", "appdata", "systemdrive", "homedrive",
                   "homepath", "programfiles", "psexecutionpolicypreference", "__psshowcommandproxy"}
 # Variables that make programs started later load code (the .NET profiler, CLR and PowerShell settings).
-WIN_ENV_LOCKED_RE = re.compile(r"^(cor_|complus_|coreclr_|dotnet_|__ps|psexecution)")
+# ... and the ones curl.exe reads: proxies (any *_proxy), its config folder and a TLS key log file it writes.
+WIN_ENV_LOCKED_RE = re.compile(r"^(cor_|complus_|coreclr_|dotnet_|__ps|psexecution|.*_proxy$|curl_home$|sslkeylogfile$)")
 WIN_WRITE_ROOTS = ("c:\\visi-tmp", "%temp%", "c:\\users\\public", "c:\\users\\victim")
 PROGRAMDATA_SYSTEM = {"microsoft", "ssh", "visi", "package cache", "usoprivate", "usoshared", "packages",
                       "regid.1991-06.com.microsoft", "chocolatey", "docker", "sysmon", "windows defender",
@@ -2855,6 +2965,13 @@ CMDLET_SPECS = {
     "foreach-object": _spec("process", "process begin end membername argumentlist inputobject remainingscripts "
                                        "parallel throttlelimit", "", {"args": "argumentlist"}),
 }
+# Resolve-DnsName: only these parameters, a -Name that is a network target, these record types and these
+# -ErrorAction values (-Server sends the query to another resolver).
+RESOLVE_DNS_SPEC = _spec("name type", "name type server erroraction", "dnsonly quicktimeout nohostsfile")
+RESOLVE_DNS_PARAMS = {"name", "type", "dnsonly", "quicktimeout", "nohostsfile", "erroraction"}
+DNS_TYPES = {"a", "aaaa", "txt", "mx", "cname", "srv", "ptr"}
+DNS_ERROR_ACTIONS = {"silentlycontinue", "ignore"}
+
 REMOTE_PARAMS = re.compile(r"^(com(p(u(t(e(r(n(a(m(e)?)?)?)?)?)?)?)?)?|cn|sess(i(o(n)?)?)?|cim(s(e(s(s(i(o(n)?)?)?)?)?)?)?|"
                            r"conne(c(t(i(o(n(u(r(i)?)?)?)?)?)?)?)?|cred(e(n(t(i(a(l)?)?)?)?)?)?|usessl|"
                            r"tosession|fromsession|computer|psComputerName)$", re.I)
@@ -3575,6 +3692,9 @@ class WinLinter:
         canon = PS_ALIASES.get(lname, lname)
         if canon in ctx.functions:
             return
+        if canon == "resolve-dnsname":
+            self.resolve_dns(name, args, ctx)
+            return
         if canon in PS_DENY:
             self.err("deny-command", f"{name}: {PS_DENY[canon]}")
             return
@@ -3586,6 +3706,34 @@ class WinLinter:
             return
         self.err("deny-command", f"{name!r} is not on the list of commands the Windows lint allows" +
                  (" (only the Get-* cmdlets in WIN_GET_OK)" if canon.startswith("get-") else ""))
+
+    def resolve_dns(self, shown: str, args: list[PsTok], ctx: WinCtx) -> None:
+        """Resolve-DnsName -Name <target> [-Type A|AAAA|TXT|MX|CNAME|SRV|PTR] [-DnsOnly] [-QuickTimeout]
+        [-NoHostsFile] [-ErrorAction SilentlyContinue|Ignore], nothing else."""
+        b = self.bind(args, RESOLVE_DNS_SPEC, ctx, shown)
+        if b is None:
+            return
+        params, rest = b
+        if "server" in params:
+            self.err("network", f"{shown} -Server: queries go to the recorder's own resolver only")
+        extra = sorted(p for p in params if p not in RESOLVE_DNS_PARAMS and p != "server")
+        if extra or rest:
+            self.err("network", f"{shown}: only -Name, -Type, -DnsOnly, -QuickTimeout, -NoHostsFile and -ErrorAction "
+                                "are allowed" + (f" (not -{', -'.join(extra)})" if extra else ""))
+        names = self.values_of(params, ctx, "name")
+        if not names:
+            self.err("network", f"{shown} without a -Name the lint can read")
+        for v in names or []:
+            if not host_allowed(v, target=True):
+                self.err("network", f"{shown} name {v.replace(UNRESOLVED, '?')!r}: {TARGETS_MSG}")
+        for v in self.values_of(params, ctx, "type") or []:
+            if v.strip().lower() not in DNS_TYPES:
+                self.err("network", f"{shown} -Type {v.replace(UNRESOLVED, '?')!r}: only A, AAAA, TXT, MX, CNAME, "
+                                    "SRV or PTR")
+        for v in self.values_of(params, ctx, "erroraction") or []:
+            if v.strip().lower() not in DNS_ERROR_ACTIONS:
+                self.err("network", f"{shown} -ErrorAction {v.replace(UNRESOLVED, '?')!r}: only SilentlyContinue "
+                                    "or Ignore")
 
     def native_args(self, toks: list[PsTok], ctx: WinCtx) -> list[list[str]]:
         """Argument lists a native program may get (one per combination of variable values, at most 16)."""
@@ -4214,10 +4362,15 @@ class WinLinter:
         for a in args:
             if a != BLOCK:
                 self.value_checks(a)
+                if '"' in a:  # PowerShell 5.1 passes it unescaped: 'a" -o "b c' reaches the program as three
+                    self.err("hidden-code", f"{shown} {a!r}: a double quote inside an argument (Windows PowerShell "
+                                            "5.1 does not escape it, so the program sees other arguments)")
             if a != BLOCK and ident not in ("cmd", "powershell"):  # their bodies are checked as commands
                 # a network path, also after /x: or x= (findstr /f:\\\\host\\list, where /r \\/host\\s x)
                 m = re.match(r"(?:[/" + WIN_DASHES + r"][^:=]*[:=]|[^=:/\\]*=)(.+)", a)
                 for piece in [a] + ([m.group(1)] if m else []):
+                    if ident == "curl" and (URL_START.match(a) or URL_START.match(piece)):
+                        break  # a URL, not a path: curl's targets are checked as network targets
                     if UNRESOLVED not in piece and self.norm_path(piece.strip('"'), ctx) == "unc":
                         self.err("network", f"{shown} {a!r}: a network path")
         low = [a.lower().replace(UNRESOLVED, "\x05") for a in args]
@@ -4235,6 +4388,8 @@ class WinLinter:
             self.check_ps_args(args, ctx, shown)
         elif computed and ident not in ("whoami", "hostname", "timeout"):
             self.err("deny-command", f"{shown}: arguments computed at run time")
+        elif ident == "curl":
+            check_fetch_args(self.err, "curl", args, lambda t: [t], label=shown, windows=True)
         elif ident in ("net", "net1"):
             self.check_net(low, shown)
         elif ident == "sc":

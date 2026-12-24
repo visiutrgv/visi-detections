@@ -12,12 +12,34 @@ Each rule is a folder in the layout of
   metadata.yaml    purpose, ATT&CK, severity, test status, version
 ```
 
+## What is converted
+
+Process rules (Linux and Windows), network connection rules (Linux and
+Windows) and DNS query rules (Windows), with the product in lowercase. Any
+other log source fails, as does a
+network or DNS rule that tests a field with no SentinelOne mapping
+(`Protocol`, `DestinationHostname`, `SourceIp`, `ProcessGuid`, `QueryStatus`,
+`QueryResults`, or any field outside the drafter's list); the error names the
+field. Changes to the backend's output:
+
+- `endswith` is an anchored `matches` ("(/curl|/wget)$") in Linux rules and in
+  every network and DNS rule; Windows process rules keep `contains`.
+- A Sigma `re` is `matches:matchcase` in Linux rules and plain `matches`
+  (ignores case) in Windows rules, so `QueryName` is matched without case.
+- `Initiated: 'true'` becomes `event.network.direction="OUTGOING"` and
+  `'false'` `"INCOMING"`. Like every query here, this is not tested on a
+  tenant until a test is recorded.
+- Network rules match `event.category="ip"` only. The backend also adds `dns`
+  and `url` events, which carry the process but no direction or port, so a
+  rule on `Image` or `User` would also match the program's lookups.
+- `User` in a DNS rule is `src.process.user`; the backend leaves it unmapped.
+
 ## Testing on a tenant
 
 The query logic is tested here through its Sigma rule. To test the query itself
 on a SentinelOne tenant you control:
 
-1. Install the agent on a disposable Linux VM you may attack, with no other data on it.
+1. Install the agent on a disposable VM you may attack (Linux or Windows, as the rule's product), with no other data on it.
 2. Paste `<rule>.conf` into Event Search for the last hour, or create a STAR
    custom rule from it with the severity in `metadata.yaml`.
 3. Run the rule's emulation on that VM: `sudo python3 tools/run_emulation.py

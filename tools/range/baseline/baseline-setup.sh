@@ -110,4 +110,7 @@ TMR
 systemctl daemon-reload
 systemctl enable --now visi-base-work.timer >/dev/null
 echo "$ROLE" > /etc/visi-base-role
+# Last step: this setup's own events (the workload's setup included) must not
+# reach the first baseline chunk.
+: > /var/log/sysmon.log
 echo "  baseline host ready: $ROLE"

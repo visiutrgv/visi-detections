@@ -17,9 +17,14 @@ of it. A rule may allow more only with `baseline: {max_matches: N, reason:
 
 Zircolite (https://github.com/wagga40/Zircolite) reads Sysmon for Windows and
 Linux, auditd, EVTX, XML and JSON logs and runs native Sigma rules through
-pySigma pipelines. A dataset file may name `pipelines` for it (for example
-[sysmon] for Windows Sysmon) and extra `zircolite_args` (for example
-[--sysmon-linux-input]).
+pySigma pipelines. A dataset file may name extra `zircolite_args` (for example
+[--xml-input]).
+
+Zircolite does not tie a rule's logsource category to a Sysmon event, so before
+it runs a rule over a file, only the events of the rule's category are kept, in
+a temp copy (CATEGORY_EVENTIDS; the supported product and category pairs are in
+SUPPORTED). A rule with any other logsource fails; it never runs unfiltered.
+Event counts in the evidence count only those events.
 """
 
 from __future__ import annotations
@@ -53,6 +58,15 @@ FORMATS = ("sysmon_linux", "auditd")
 INTERNAL_FIELDS = {"row_id", "OriginalLogfile"}
 # How Zircolite reads a baseline chunk: Sysmon for Linux is one XML event per line.
 FORMAT_ARGS = {"sysmon_linux": ["--xml-input"]}
+# The Sysmon EventID of each supported Sigma logsource category.
+CATEGORY_EVENTIDS = {"process_creation": 1, "network_connection": 3, "dns_query": 22}
+# (product, category) pairs the harness tests. Sysmon for Linux has no DNS event.
+SUPPORTED = {
+    ("linux", "process_creation"), ("windows", "process_creation"),
+    ("linux", "network_connection"), ("windows", "network_connection"),
+    ("windows", "dns_query"),
+}
+EVENT_ID = re.compile(rb"<EventID(?:\s[^>]*)?>(\d+)</EventID>")
 
 
 # ---------------------------------------------------------------- Zircolite
@@ -73,6 +87,62 @@ def zircolite_run(zircolite: Path, rule: Path, events: Path, pipelines: list[str
             return []
         data = json.loads(out.read_text(encoding="utf-8") or "[]")
         return data if isinstance(data, list) else []
+
+
+class UnsupportedLogsource(ValueError):
+    pass
+
+
+def supported_text() -> str:
+    return ("linux or windows process_creation (EventID 1), linux or windows network_connection (EventID 3), "
+            "windows dns_query (EventID 22)")
+
+
+def rule_logsource(rule: Path) -> tuple[str | None, str | None]:
+    """(product, category) of a rule's logsource, lower case; None for a missing one."""
+    try:
+        data = yaml.safe_load(rule.read_text(encoding="utf-8")) or {}
+        ls = data.get("logsource") or {}
+        product, category = ls.get("product"), ls.get("category")
+    except (OSError, yaml.YAMLError, AttributeError) as e:
+        raise UnsupportedLogsource(f"cannot read the rule's logsource: {e}") from e
+    return (str(product).lower() if product else None, str(category).lower() if category else None)
+
+
+def rule_event_id(rule: Path) -> int:
+    """The Sysmon EventID the rule is tested on; UnsupportedLogsource for a pair not in SUPPORTED."""
+    product, category = rule_logsource(rule)
+    if (product, category) not in SUPPORTED:
+        why = " (Sysmon for Linux has no DNS event)" if (product, category) == ("linux", "dns_query") else ""
+        raise UnsupportedLogsource(f"logsource product {product or '(none)'} with category {category or '(none)'} "
+                                   f"is not supported{why}; supported: {supported_text()}")
+    return CATEGORY_EVENTIDS[category]
+
+
+def filter_events(src: Path, dest: Path, event_id: int) -> int:
+    """Copy the lines of `src` (plain or .gz) whose EventID is `event_id` to `dest`; returns how many."""
+    opener = gzip.open if src.suffix == ".gz" else open
+    n = 0
+    with opener(src, "rb") as a, open(dest, "wb") as b:
+        for line in a:
+            m = EVENT_ID.search(line)
+            if m and int(m.group(1)) == event_id:
+                b.write(line if line.endswith(b"\n") else line + b"\n")
+                n += 1
+    return n
+
+
+def category_run(zircolite: Path, rule: Path, events: Path, event_id: int, pipelines: list[str],
+                 extra: list[str]) -> tuple[list[dict], int]:
+    """Run one rule over the `event_id` events of one file; returns (detections, events kept).
+
+    The one way rules are run: sigma_test's own files and baseline, and visi_replay scan."""
+    with tempfile.TemporaryDirectory(prefix="visi-eid-") as tmp:
+        kept = Path(tmp) / f"eid{event_id}-{events.name.removesuffix('.gz')}"
+        n = filter_events(events, kept, event_id)
+        if not n:
+            return [], 0
+        return zircolite_run(zircolite, rule, kept, pipelines, extra), n
 
 
 def match_count(detections: list[dict]) -> int:
@@ -102,11 +172,6 @@ def matched_events(detections: list[dict], limit: int | None = SAMPLE) -> list[d
             if isinstance(ev, dict):
                 out.append({k: v for k, v in flatten(ev).items() if k not in INTERNAL_FIELDS})
     return out
-
-
-def matches(zircolite: Path, rule: Path, events: Path, pipelines: list[str], extra: list[str]) -> int:
-    """Number of matches of one rule over one file (kept for callers of the old interface)."""
-    return match_count(zircolite_run(zircolite, rule, events, pipelines, extra))
 
 
 def count_events(path: Path) -> int:
@@ -355,6 +420,15 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
             rs["failures"] += 1
             write_evidence(evidence, ev)
             continue
+        try:
+            event_id = rule_event_id(rule)
+            category = rule_logsource(rule)[1]
+        except UnsupportedLogsource as e:
+            out.line(f"FAIL {name}: {e}")
+            failed += 1
+            rs["failures"] += 1
+            write_evidence(evidence, ev)
+            continue
         ds = yaml.safe_load(ds_file.read_text(encoding="utf-8")) or {}
         checks = [("true positive", d, d.get("min_matches", 1), None) for d in ds.get("true_positive") or []]
         checks += [("benign", d, None, d.get("max_matches", 0)) for d in ds.get("benign") or []]
@@ -369,12 +443,22 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
             item = {"case": kind, "path": rel(ds_file.parent / d["path"]), "want": want}
             try:
                 events = fetch(d, ds_file.parent)
-                det = zircolite_run(zircolite, rule, events, d.get("pipelines", []), d.get("zircolite_args", []))
-            except RuntimeError as e:
+                det, total = category_run(zircolite, rule, events, event_id, d.get("pipelines", []),
+                                          d.get("zircolite_args", []))
+            except (RuntimeError, OSError, EOFError) as e:
                 out.line(f"FAIL {name} {kind} {d['path']}: {e}")
                 failed += 1
                 rs["failures"] += 1
                 item.update(passed=False, error=str(e)[:500])
+                ev["files"].append(item)
+                continue
+            if not total:
+                # nothing of the category to test (or another format): never a vacuous pass
+                why = f"no EventID {event_id} events ({category}) in the file"
+                out.line(f"FAIL {name} {kind} {d['path']}: {why}")
+                failed += 1
+                rs["failures"] += 1
+                item.update(passed=False, matches=0, events_total=0, error=why)
                 ev["files"].append(item)
                 continue
             n = match_count(det)
@@ -387,8 +471,9 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
             rs[f"{key}_matches"] += n
             if evidence:
                 every = matched_events(det, None)
+                # attribution reads the original file: recording.json counts all of its events
                 scen = by_scenario(scenario_of(events, ds_file.parent, kind), every)
-                item.update(passed=ok, matches=n, events_total=count_events(events), sample=every[:TP_SAMPLE])
+                item.update(passed=ok, matches=n, events_total=total, sample=every[:TP_SAMPLE])
                 if scen is not None:
                     item["by_scenario"] = scen
                 ev["files"].append(item)
@@ -430,12 +515,14 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
         block["status"] = "fail"
         return 1, block
     try:
-        product = ((yaml.safe_load(rule.read_text(encoding="utf-8")) or {}).get("logsource") or {}).get("product")
-    except (OSError, yaml.YAMLError, AttributeError):
-        product = None
-    if product != "linux":
-        # the baseline is Linux hosts only: replaying another platform's rule over it proves nothing
-        why = f"the baseline is Linux only; this is a {product or 'non-Linux'} rule"
+        event_id = rule_event_id(rule)
+    except UnsupportedLogsource as e:
+        out.line(f"FAIL {name} baseline {label}: {e}")
+        block["status"] = "fail"
+        return 1, block
+    if rule_logsource(rule)[0] != "linux":
+        # the baseline is Linux hosts only: replaying a Windows rule over it proves nothing
+        why = "no Windows baseline yet"
         out.line(f"SKIP {name} baseline {label}: {why}")
         block.update(status="skip", skip_reason=why, chunks=0, events=0, matches=None)
         return 0, block
@@ -444,24 +531,33 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
         block["status"] = "skip"
         return 0, block
     per_chunk: list[int] = []
+    per_chunk_events: list[int] = []
     sample: list[dict] = []
     try:
         for c, f in zip(baseline.chunks, baseline.files()):
             extra = c.get("zircolite_args") or FORMAT_ARGS[c["format"]]
-            det = zircolite_run(zircolite, rule, f, c.get("pipelines", []), extra)
+            det, kept = category_run(zircolite, rule, f, event_id, c.get("pipelines", []), extra)
             per_chunk.append(match_count(det))
+            per_chunk_events.append(kept)
             if len(sample) < SAMPLE:
                 sample += [dict(e, _chunk=c["path"]) for e in matched_events(det, SAMPLE - len(sample))]
     except (RuntimeError, OSError) as e:
         out.line(f"FAIL {name} baseline {label}: {e}")
-        block["status"] = "fail"
-        block["error"] = str(e)[:500]
+        block.update(status="fail", error=str(e)[:500], events=None)
         return 1, block
+    if not sum(per_chunk_events):
+        # no events of the category: "0 hits" would mean nothing
+        why = f"no {rule_logsource(rule)[1]} events in the baseline"
+        out.line(f"SKIP {name} baseline {label}: {why}")
+        block.update(status="skip", skip_reason=why, events=0, matches=None, per_chunk=per_chunk)
+        return 0, block
     n = sum(per_chunk)
     ok = n <= hi
     note = f"; allowed by dataset.yml: {reason}" if reason and hi > baseline.max_matches else ""
     out.line(f"{'PASS' if ok else 'FAIL'} {name} baseline {label}: {n} matches (want <= {hi}){note}")
-    block.update(matches=n, per_chunk=per_chunk, sample=sample, status="pass" if ok else "fail")
+    # events: only the rule's category, the events it was really replayed over
+    block.update(matches=n, events=sum(per_chunk_events), per_chunk=per_chunk, sample=sample,
+                 status="pass" if ok else "fail")
     return (0 if ok else 1), block
 
 

@@ -3,15 +3,17 @@
 
 For each rule in sigma/ this writes the files, title and description of the
 pull requests that offer it to SigmaHQ/sigma, splunk/attack_data,
-splunk/security_content and Sentinel-One/ai-siem, and the Atomic Red Team test
-for it when someone wrote one, plus one manifest.json that lists them. Nothing is sent anywhere: .github/workflows/upstream.yml pushes the
-result to the branch upstream-ready, VISI TIP shows each submission, and only
-after an officer approves one does TIP open that pull request.
+splunk/security_content, Sentinel-One/ai-siem and elastic/detection-rules, and
+the Atomic Red Team test for it when someone wrote one, plus one manifest.json
+that lists them. Nothing is sent anywhere: .github/workflows/upstream.yml
+pushes the result to the branch upstream-ready, VISI TIP shows each submission,
+and only after an officer approves one does TIP open that pull request.
 
     python tools/upstream_build.py --out /tmp/upstream-ready
     python tools/upstream_build.py --out /tmp/x --dupes --cache /tmp/upstream   # with the overlap check
     python tools/upstream_build.py --out /tmp/x --sigma-check /tmp/sigma        # with SigmaHQ's own validators
     python tools/upstream_build.py --out /tmp/x --atomic-check /tmp/atomic      # with Atomic Red Team's own checks
+    python tools/upstream_build.py --out /tmp/x --elastic-check /tmp/elastic --elastic-results /tmp/elastic.json    # with Elastic's own tests (minutes)
 
 manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
   id        "<target key>/<rule>", stable
@@ -27,7 +29,8 @@ manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
   sha256    of everything above: an approval in TIP is for this hash only
   blocked   reasons it cannot be offered yet, in plain words (empty: ready)
   needs     keys of the conditions TIP checks or asks the approver about:
-            splunk_test, attack_data_merged, splunk_agreement, s1_tenant, agpl
+            splunk_test, attack_data_merged, splunk_agreement, s1_tenant, agpl,
+            elastic_cla, elastic_data
   url       the pull request when upstream.yml already has one
 A rule that overlaps one of SigmaHQ's is offered as an update to that rule when
 someone wrote one: upstream/updates/<rule>/ with update.yml (title, updates),
@@ -35,6 +38,9 @@ original.yml (their file as it was), body.md and files/ (the changed files at
 their paths upstream).
 An Atomic Red Team test is written by hand too: upstream/atomics/<rule>/ (see the
 README there). A rule without one has no such submission.
+The Elastic version is converted here from the Sigma rule (tools/elastic_convert.py),
+so every rule has one; tools/elastic_test.py runs it on a real Elasticsearch, and
+a rule is only ready with that result and Elastic's own tests.
 A rule a target does not want (for example one that SigmaHQ already covers) is
 listed as blocked with the reason, so nothing is left out without saying so.
 """
@@ -46,11 +52,13 @@ import copy
 import difflib
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -64,6 +72,7 @@ TARGETS = {
     "security_content": "splunk/security_content",
     "ai-siem": "Sentinel-One/ai-siem",
     "atomic": "redcanaryco/atomic-red-team",
+    "elastic": "elastic/detection-rules",
 }
 MEDIA = "https://media.githubusercontent.com/media/splunk/attack_data/master/"
 RULE_NAME = re.compile(r"^(linux|win)_[a-z0-9_]{3,72}$")
@@ -140,6 +149,7 @@ class Rule:
         self.sigma_text = (root / "sigma" / f"{name}.yml").read_text(encoding="utf-8")
         self.sigma = yaml.safe_load(self.sigma_text)
         self.platform = "windows" if (self.sigma.get("logsource") or {}).get("product") == "windows" else "linux"
+        self.category = str((self.sigma.get("logsource") or {}).get("category") or "")
         self.dataset = read_yaml(root / "datasets" / name / "dataset.yml") or {}
         self.emulation = read_yaml(root / "emulation" / f"{name}.yaml") or {}
         self.title = plain(self.sigma.get("title") or name)
@@ -161,6 +171,15 @@ class Rule:
     def tests(self, kind: str) -> list[str]:
         return [plain(t.get("name")) for t in self.emulation.get(kind) or [] if t.get("name")]
 
+    def endpoints(self) -> str:
+        """What the emulation's network endpoints are. The names under .example and .test are
+        named only when a command uses one, so the older bodies stay byte for byte the same."""
+        commands = " ".join(str(t.get("command") or "") for kind in ("true_positive", "benign")
+                            for t in self.emulation.get(kind) or [] if isinstance(t, dict))
+        if re.search(r"[\w-]\.(?:example|test)(?![\w.-])", commands, re.I):
+            return "RFC 5737 addresses or reserved names under `.invalid`, `.example` or `.test`"
+        return "RFC 5737 addresses or `.invalid` names"
+
     def matches(self) -> int:
         return sum(int(d.get("min_matches") or 1) for d in self.dataset.get("true_positive") or [])
 
@@ -175,10 +194,10 @@ class Rule:
             "Benign look-alikes recorded:",
             *[f"- {t}" for t in self.tests("benign")],
             "",
-            "No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names."
+            f"No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are {self.endpoints()}."
             if not self.sandbox_check() else
-            "No malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 "
-            "addresses or `.invalid` names.",
+            f"No malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are "
+            f"{self.endpoints()}.",
         ]
         sb = self.sandbox_check()
         if sb:
@@ -297,7 +316,7 @@ def attack_data(r: Rule) -> Submission:
         "Attack scenarios recorded:",
         *[f"- {t}" for t in r.tests("true_positive")],
         "",
-        "No malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. "
+        f"No malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are {r.endpoints()}, and the lab VM had no internet access. "
         "The logs cover the whole recording window, so the VM's own background events are in them too.",
         "",
         f"`environments/{env}.md` describes the VM. The `.log` files are stored with Git LFS.",
@@ -361,8 +380,20 @@ def security_content(r: Rule) -> Submission:
     return s
 
 
+# SigmaHQ folder and file prefix by log source; Sysmon for Linux has no DNS event
+SIGMA_PLACES = {
+    ("linux", "process_creation"): ("rules/linux/process_creation", "proc_creation_lnx"),
+    ("windows", "process_creation"): ("rules/windows/process_creation", "proc_creation_win"),
+    ("linux", "network_connection"): ("rules/linux/network_connection", "net_connection_lnx"),
+    ("windows", "network_connection"): ("rules/windows/network_connection", "net_connection_win"),
+    ("windows", "dns_query"): ("rules/windows/dns_query", "dns_query_win"),
+}
+EVENTS = {"process_creation": "process events", "network_connection": "network connection events", "dns_query": "DNS query events"}
+
+
 def ai_siem(r: Rule) -> Submission:
     s = Submission("ai-siem", r, f"Add community detection: {r.title}")
+    events = EVENTS.get(r.category, "process events")
     s.needs = ["agpl", "s1_tenant"]
     conf, meta = r.s1 / f"{r.name}.conf", r.s1 / "metadata.yaml"
     if not conf.is_file() or not meta.is_file():
@@ -379,7 +410,7 @@ def ai_siem(r: Rule) -> Submission:
     if (yaml.safe_load(text).get("metadata_details") or {}).get("author") != (details.get("author") or r.author):
         s.blocked.append("metadata.yaml is not in the form the builder expects")
     s.add(f"{folder}/metadata.yaml", text)
-    s.add("CHANGELOG.md", f"### Added - community detection: {r.title}\n\n- `{folder}/`: STAR rule for SentinelOne EDR process events ({', '.join(r.attack)}). "
+    s.add("CHANGELOG.md", f"### Added - community detection: {r.title}\n\n- `{folder}/`: STAR rule for SentinelOne EDR {events} ({', '.join(r.attack)}). "
           "Converted from a Sigma rule that is tested against recorded attack and benign data.\n", "changelog")
     tenant = r.dataset.get("s1_tenant_test") or {}
     ran = tenant.get("result") == "pass"
@@ -388,7 +419,7 @@ def ai_siem(r: Rule) -> Submission:
     s.body = "\n".join([
         "## Summary",
         "",
-        f"Adds the community detection `{folder}/` (**{r.title}**, {', '.join(r.attack)}), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.",
+        f"Adds the community detection `{folder}/` (**{r.title}**, {', '.join(r.attack)}), a STAR rule in PowerQuery for SentinelOne EDR {events}. It is read-only: it raises alerts and takes no action.",
         "",
         f"What it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in {REPO_URL}.",
         "",
@@ -446,10 +477,12 @@ def sigmahq(r: Rule) -> Submission:
     if folder.is_dir():
         return sigmahq_update(r, folder)
     s = Submission("sigma", r, f"New rule: {r.title}")
-    category = (r.sigma.get("logsource") or {}).get("category")
-    if category != "process_creation":
-        s.blocked.append(f"the builder only places process_creation rules, not {category}")
-    short = {"linux": "lnx", "windows": "win"}[r.platform]
+    place = SIGMA_PLACES.get((r.platform, r.category))
+    if not place:
+        why = ": Sysmon for Linux has no DNS event" if r.category == "dns_query" else ""
+        s.blocked.append(f"the builder does not place {r.platform} {r.category or 'no category'} rules{why}")
+        place = ("rules/unplaced", "unplaced")
+    where, prefix = place
     stem = r.name.split("_", 1)[1]
     doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_")}
     text = r.sigma_text
@@ -457,7 +490,7 @@ def sigmahq(r: Rule) -> Submission:
     text = re.sub(r"(?m)^x_[a-z0-9_]+:.*\n(?:[ \t]+.*\n|\n(?=[ \t]))*", "", text if text.endswith("\n") else text + "\n")
     if yaml.safe_load(text) != doc:
         s.blocked.append("the rule's VISI-only keys could not be removed cleanly")
-    s.add(f"rules/{r.platform}/process_creation/proc_creation_{short}_{stem}.yml", text)
+    s.add(f"{where}/{prefix}_{stem}.yml", text)
     s.body = "\n".join([
         "### Summary of the Pull Request",
         "",
@@ -558,8 +591,69 @@ def atomic(r: Rule) -> Submission | None:
     return s
 
 
-BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": security_content, "ai-siem": ai_siem, "atomic": atomic}
-DUPE_TARGET = {"sigma": "sigma", "security_content": "splunk", "ai-siem": "s1"}
+def elastic(r: Rule) -> Submission:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import elastic_convert as ec
+
+    s = Submission("elastic", r, f"[New Rule] {r.title}")
+    s.needs = ["elastic_cla", "elastic_data"]
+    try:
+        path, text = ec.render(r.sigma_text, r.name, tuple(a for a in [re.sub(r"\s*\(VISI\)$", "", r.author).strip()] if a))
+    except ec.ConvertError as e:
+        s.blocked.append(f"there is no Elastic version of this rule: {plain(e)}")
+        s.body = "No Elastic version of this rule."
+        return s
+    s.add(path, text)
+    run = r.elastic_result or {}
+    if run.get("query") != hashlib.sha256(ec.query_of(text).encode()).hexdigest():
+        s.blocked.append("its query was not run on Elasticsearch for this build (tools/elastic_test.py)")
+    elif not run.get("ok"):
+        s.blocked.append("its query fails the test on Elasticsearch (tools/elastic_test.py)")
+    if not r.elastic_tested:
+        s.blocked.append("Elastic's own tests were not run on it for this build")
+    sources = ec.PLATFORMS[r.platform]["sources"]
+    system = {"linux": "Linux", "windows": "Windows"}[r.platform]
+    s.body = "\n".join([
+        "# Pull Request",
+        "",
+        "*Issue link(s)*: none, this is a new rule.",
+        "",
+        "## Summary - What I changed",
+        "",
+        f"I added a {system} rule, **{r.title}** (`{path}`, {', '.join(r.attack)}). {plain(ec.sentence(r.sigma.get('description')))}",
+        "",
+        f"- It is an EQL rule on process start events from {', '.join(sources[:-1])} and {sources[-1]}.",
+        f"- I converted it from my Sigma rule, [`sigma/{r.name}.yml`]({REPO_URL}/blob/main/sigma/{r.name}.yml).",
+        "- The false positives I know of are in the rule.",
+        "",
+        "## How To Test",
+        "",
+        f"I ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives {run.get('true_positive', 0)} matches and the benign one gives {run.get('benign') or 'none'}. "
+        f"Both are in [`datasets/{r.name}`]({REPO_URL}/tree/main/datasets/{r.name}).",
+        "",
+        "The logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.",
+        "",
+        "Attacks in the recording:",
+        "",
+        *[f"- {t}" for t in r.tests("true_positive")],
+        "",
+        "## Checklist",
+        "",
+        "- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits",
+        "- [x] Secret and sensitive material has been managed correctly",
+        "",
+        "## Contributor checklist",
+        "",
+        "- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes",
+        "- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes",
+        "",
+        r.credit(),
+    ])
+    return s
+
+
+BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": security_content, "ai-siem": ai_siem, "atomic": atomic, "elastic": elastic}
+DUPE_TARGET = {"sigma": "sigma", "security_content": "splunk", "ai-siem": "s1", "elastic": "elastic"}
 
 
 def common_blocks(r: Rule) -> list[str]:
@@ -651,9 +745,97 @@ def atomic_check(out: Path, entry: dict, clone: Path) -> str | None:
     return f"Atomic Red Team's validator rejects it: {'; '.join(lines[-3:])[:300] or 'see the workflow log'}"
 
 
+# Their tests that read the rules, in groups that run at the same time.
+ELASTIC_TESTS = [["tests/test_all_rules.py"], ["tests/test_specific_rules.py", "tests/test_threat_mappings.py", "tests/test_integrations.py"]]
+
+
+def failures(said: str) -> list[tuple[str, str]]:
+    """(test, what pytest says about it) for each failure in its output; subtests count as failures of their test."""
+    parts = re.split(r"(?m)^_{3,} (.+?) _{3,}$", said.split("short test summary info")[0])
+    return [(re.split(r"[\s\[(]", title)[0].split(".")[-1], text) for title, text in zip(parts[1::2], parts[2::2])]
+
+
+def elastic_check(out: Path, entries: list[dict], clone: Path) -> dict[str, str]:
+    """Submission id -> problem, from Elastic's own validator and unit tests with all our rules added to theirs."""
+    found = [p for p in (clone / ".venv" / "bin" / "python", clone / ".venv" / "Scripts" / "python.exe") if p.is_file()]
+    python = str(found[0].absolute()) if found else sys.executable
+    env = {**os.environ, "PYTHONUTF8": "1", "COLUMNS": "400"}  # wide, so that pytest's section titles keep the form failures() reads
+    problems: dict[str, str] = {}
+    placed: dict[str, tuple[Path, str]] = {}
+
+    def run(args: list[str]) -> tuple[int, str]:
+        p = subprocess.run([python, "-m", *args], cwd=clone, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        return p.returncode, p.stdout
+
+    def block(sid: str, why: str) -> None:
+        problems[sid] = why
+        if sid in placed:
+            placed.pop(sid)[0].unlink(missing_ok=True)
+
+    def tests(groups: list[list[str]]) -> tuple[str, set[str]]:
+        with ThreadPoolExecutor(len(groups)) as pool:
+            done = list(pool.map(lambda g: run(["pytest", "-q", "-vv", "--color=no", *g]), groups))
+        for g, (code, said) in zip(groups, done):
+            last = (said.strip().splitlines() or [""])[-1].strip("= ")
+            print(f"Elastic's tests, {' '.join(g)}: {last}")
+            # 1 without a failed test is an error around a test: nothing was tested, so nothing is vouched for.
+            if code not in (0, 1) or (code == 1 and not re.search(r"(?m)^(?:SUB)?FAILED", said)):
+                raise SystemExit(f"Elastic's tests did not run ({' '.join(g)}):\n{said[-1500:]}")
+        return "\n".join(said.split("short test summary info")[0] for _, said in done), {
+            x for _, said in done for x in re.findall(r"(?m)^(?:SUB)?FAILED(?:\[.*?\]|\(.*?\))*\s*(\S+::\w+)", said)}
+
+    code, said = run(["detection_rules", "--help"])
+    if code:
+        raise SystemExit(f"Elastic's checks could not run: {said[-300:]}")
+    try:
+        for e in entries:
+            if not e["files"]:
+                continue
+            f = e["files"][0]
+            dest = clone / f["path"]
+            if dest.exists():
+                problems[e["id"]] = f"Elastic already has {f['path']}"
+                continue
+            data = (out / f["src"]).read_bytes()
+            placed[e["id"]] = (dest, re.search(rb'(?m)^rule_id = "([^"]+)"', data).group(1).decode())
+            dest.write_bytes(data)
+            code, said = run(["detection_rules", "validate-rule", f["path"]])
+            if code or "validation successful" not in said:
+                lines = [plain(x) for x in said.splitlines() if re.search(r"\w{3}", x) and not re.match(r"\s*(File |Traceback)", x)]
+                block(e["id"], f"Elastic's validator rejects it: {'; '.join(lines[-3:])[:300]}")
+        for again in range(3):
+            if not placed:
+                break
+            said, ids = tests(ELASTIC_TESTS)
+            if not ids:
+                break
+            names = ", ".join(sorted({i.split("::")[-1] for i in ids}))
+            blamed: dict[str, dict[str, str]] = {}
+            for test, text in failures(said):
+                why = re.search(r"(?m)^E\s+(\S.*)$", text)
+                for sid, (dest, rule_id) in placed.items():
+                    if dest.name in text or rule_id in text:
+                        blamed.setdefault(sid, {})[test] = plain(why.group(1))[:200] if why else ""
+            print(f"::warning::Elastic's tests fail: {names}; {'ours: ' + ', '.join(blamed) if blamed else 'none of our rules is named'}")
+            for sid, why in blamed.items():
+                block(sid, "Elastic's tests fail with it: " + "; ".join(f"{t} ({w})" if w else t for t, w in sorted(why.items())))
+            # Many of their tests stop at the first bad rule, or do not run at all when one does not load,
+            # so a failure says nothing about the others: run again without the rules it names. One that
+            # names none of ours leaves nothing to take out, and nothing that vouches for ours.
+            if not blamed or again == 2:
+                for sid in list(placed):
+                    block(sid, f"Elastic's tests do not get as far as this rule now, because others fail: {names}")
+    finally:
+        for dest, _ in placed.values():
+            dest.unlink(missing_ok=True)
+    return problems
+
+
 def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None, sigma_clone: Path | None = None,
-          atomic_clone: Path | None = None) -> dict:
+          atomic_clone: Path | None = None, elastic_clone: Path | None = None, elastic_results: dict | None = None) -> dict:
     rules = [Rule(root, p.stem) for p in sorted((root / "sigma").glob("*.yml"))]
+    for r in rules:
+        r.elastic_result, r.elastic_tested = (elastic_results or {}).get(r.name), bool(elastic_clone)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
@@ -684,7 +866,12 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
                 if problem:
                     entry["blocked"].append(problem)
             entries.append(entry)
-    manifest = {"version": 1, "commit": commit, "checked": {"overlap": bool(dupes), "sigma": bool(sigma_clone), "atomic": bool(atomic_clone)}, "submissions": entries}
+    if elastic_clone:
+        problems = elastic_check(out, [e for e in entries if e["target"] == "elastic"], elastic_clone)
+        for e in entries:
+            if e["id"] in problems:
+                e["blocked"].append(problems[e["id"]])
+    manifest = {"version": 1, "commit": commit, "checked": {"overlap": bool(dupes), "sigma": bool(sigma_clone), "atomic": bool(atomic_clone), "elastic": bool(elastic_clone)}, "submissions": entries}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
     return manifest
 
@@ -698,8 +885,11 @@ def main() -> int:
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "visi-upstream")
     ap.add_argument("--sigma-check", type=Path, help="a SigmaHQ/sigma checkout whose tests/sigma_cli_conf.yml to validate with")
     ap.add_argument("--atomic-check", type=Path, help="a redcanaryco/atomic-red-team checkout whose own checks to run")
+    ap.add_argument("--elastic-check", type=Path, help="an elastic/detection-rules checkout (its .venv, or this Python, has its packages) whose own tests to run")
+    ap.add_argument("--elastic-results", type=Path, help="what tools/elastic_test.py --results wrote; without it no Elastic submission is ready")
     args = ap.parse_args()
-    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check)
+    results = json.loads(args.elastic_results.read_text(encoding="utf-8")) if args.elastic_results else None
+    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check, elastic_clone=args.elastic_check, elastic_results=results)
     for x in m["submissions"]:
         print(f"{x['id']:<62} {x['url'] or ('blocked: ' + '; '.join(x['blocked']) if x['blocked'] else 'ready')}")
     return 0

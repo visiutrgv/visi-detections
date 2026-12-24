@@ -13,10 +13,37 @@ and recorded benign activity before it is published.
 | `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it. |
 | `tools/` | The converter, the test runners, the emulation lint, the weekly pack builder, `visi_replay.py` and the range recorder. |
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
-| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Atomic Red Team) and where that stands. |
+| `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Elastic, Atomic Red Team) and where that stands. |
 | `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). `upstream/atomics/` holds our [Atomic Red Team tests](upstream/atomics/README.md). |
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
+
+## Supported log sources
+
+A rule's `logsource` must be one of these. Anything else (another category,
+`linux` with `dns_query`, no category) fails the tests and the conversion; a
+rule is never run unfiltered.
+
+| logsource | Sysmon EventID | products |
+|---|---|---|
+| `category: process_creation` | 1 | linux, windows |
+| `category: network_connection` | 3 | linux, windows |
+| `category: dns_query` | 22 | windows only (Sysmon for Linux has no DNS event) |
+
+Network rules may test `Image`, `User`, `Initiated` (the quoted strings `'true'`
+or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
+`Image`, `User` and `QueryName`. What each output does with them:
+
+| Output | process_creation | network_connection | dns_query |
+|---|---|---|---|
+| Sigma tests (`tools/sigma_test.py`) | Runs over the EventID 1 lines of each recording | Over the EventID 3 lines only | Over the EventID 22 lines only |
+| SentinelOne (`tools/s1_convert.py`) | `event.type="Process Creation"`, `tgt.process.*`; `endswith` anchored on Linux | `event.category="ip"`, `src.process.*`, `dst.ip.address`, `dst.port.number`; `Initiated` becomes `event.network.direction` (`OUTGOING` or `INCOMING`); `endswith` anchored | `event.category="dns"`, `event.dns.request` (case-insensitive), `src.process.*`; `endswith` anchored |
+| SigmaHQ (`tools/upstream_build.py`) | `rules/{linux,windows}/process_creation/proc_creation_{lnx,win}_*.yml` | `rules/{linux,windows}/network_connection/net_connection_{lnx,win}_*.yml` | `rules/windows/dns_query/dns_query_win_*.yml` |
+| ai-siem pull request | "process events" | "network connection events" | "DNS query events" |
+| Overlap check (`tools/upstream_dupes.py`) | Splunk `Endpoint.Processes` or EventCode 1; S1 `tgt.process` | Splunk `Network_Traffic` or EventCode 3; S1 `dst.ip`, `dst.port` or event.category "ip" | Splunk `Network_Resolution` or EventCode 22; S1 `event.dns` or event.category "dns" |
+
+The benign baseline is Linux only for now: a Windows rule skips it with the
+reason "no Windows baseline yet".
 
 ## How a rule is tested
 
@@ -37,6 +64,9 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
 4. **Already upstream?** `tools/upstream_dupes.py` compares each changed rule with
    SigmaHQ's rules and open pull requests, and warns when one overlaps. It
    never fails the build. See [upstream/dupes/](upstream/dupes/README.md).
+5. **Elastic.** `tools/elastic_test.py` starts Elasticsearch, loads the recorded
+   data as Elastic process events and requires the Elastic version of each rule to
+   find exactly the events the Sigma rule finds.
 
 Step 1 also replays every rule against the shared [benign baseline](#benign-baseline),
 and writes per-rule evidence (the matched events, event counts and baseline
@@ -116,6 +146,22 @@ Their logic is tested through the Sigma rule; the query itself is marked "not ye
 tested on a SentinelOne tenant" until someone runs the emulation against a real
 agent and records the result. See [sentinelone/README.md](sentinelone/README.md).
 
+## Elastic
+
+The Elastic rules are not kept here. [tools/elastic_convert.py](tools/elastic_convert.py)
+writes them from the Sigma rules, as EQL, when they are tested and when they are
+offered to [elastic/detection-rules](https://github.com/elastic/detection-rules), so a
+new rule has an Elastic version with nothing more to do:
+
+```sh
+pip install -r tools/requirements-elastic.txt
+python tools/elastic_convert.py --all --out /tmp/elastic
+```
+
+A rule that cannot mean the same in EQL is refused with the reason. The queries are
+tested on our Sysmon recordings mapped to Elastic's field names, not on data from
+Elastic Defend.
+
 ## Drafted with AI
 
 Some rules start as drafts written by Claude, an AI model from Anthropic, inside
@@ -127,12 +173,14 @@ and a person's approval:
    TIP picks public topics: VISI Daily stories and advisories, new KEV entries
    and the weekly threat report. The topic text is treated as untrusted data,
    and the model has no tools.
-2. **Draft.** For a topic with Linux endpoint behavior, Claude writes a Sigma
-   rule (process creation, Sysmon for Linux field names) and an emulation file
+2. **Draft.** For a topic with endpoint behavior, Claude writes a Sigma
+   rule (one of the [supported log sources](#supported-log-sources), Sysmon
+   field names) and an emulation file
    in this repository's format, with its reasoning and the sources it used, or
    it skips the topic.
 3. **Lint.** The emulation must pass [tools/emulation_lint.py](tools/emulation_lint.py):
-   no network tools or downloads, only RFC 5737 addresses and `.invalid` names,
+   no downloads, network tools only with a timeout and only to `192.0.2.0/24`,
+   `203.0.113.0/24` or names under `.invalid`, `.example` and `.test`,
    no changes to the recorder's logging, writes only to scratch folders, and
    harmless stand-ins instead of real tools. The policy is at the top of the
    script; CI lints every `emulation/*.yaml`.
@@ -160,7 +208,7 @@ SentinelOne output does not change when the approver is filled in.
 ## Offered upstream
 
 Every change to main also builds the pull requests that would offer our rules to
-SigmaHQ, Splunk and SentinelOne ([tools/upstream_build.py](tools/upstream_build.py)):
+SigmaHQ, Splunk, SentinelOne and Elastic ([tools/upstream_build.py](tools/upstream_build.py)):
 the files in each project's layout, the description, and the reasons a rule is not
 ready for that project, such as an upstream rule that already covers it. The result is
 on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
