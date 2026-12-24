@@ -1,0 +1,50 @@
+title: SELinux Context Change or Relabel Applied to a File in a Temporary Directory
+id: b6d911df-5940-4215-894b-0ea67db87733
+status: experimental
+description: |
+  Detects SELinux context manipulation aimed at files in world-writable drop folders, as
+  done by the new Rekoobe (Tiny SHell based) backdoor variant that changes the SELinux
+  context. Fires when an argument path starts with /tmp/, /var/tmp/ or /dev/shm/ and one of:
+  (1) chcon or runcon is executed (relabel a file, or run a program under a chosen context);
+  (2) setfattr writes the security.selinux extended attribute.
+  The path regex requires whitespace before the path, so a tool started from a temp folder
+  does not match on its own image path.
+  Not covered: implants that call setxattr()/setcon() themselves with no child process,
+  targets outside the three temp folders, and sh -c wrappers (their image is not the tool).
+  Tuning: container volume labels (container_file_t, svirt_sandbox_file_t) are filtered;
+  add other build or CI labels seen in your fleet.
+references:
+  - https://securelist.com/new-rekoobe-variant-linux-backdoor/122374/
+author: Damian Villarreal (VISI)
+date: 2026-12-18
+tags:
+  - attack.defense-evasion
+  - attack.t1222.002
+  - attack.t1562.001
+logsource:
+  product: linux
+  category: process_creation
+detection:
+  selection_context_tools:
+    Image|endswith:
+      - '/chcon'
+      - '/runcon'
+  selection_setfattr:
+    Image|endswith: '/setfattr'
+    CommandLine|contains: 'security.selinux'
+  selection_temp_target:
+    CommandLine|re: '\s(/tmp|/var/tmp|/dev/shm)/'
+  filter_container_labels:
+    CommandLine|contains:
+      - 'container_file_t'
+      - 'svirt_sandbox_file_t'
+  condition: (selection_context_tools or selection_setfattr) and selection_temp_target and not filter_container_labels
+falsepositives:
+  - Build or CI jobs that label scratch folders under /tmp with SELinux types other than the filtered container labels
+  - Administrators testing SELinux policy with throwaway files in /tmp
+level: medium
+x_expected_alert_scenario: A process changed or applied an SELinux security context on a file in /tmp, /var/tmp or /dev/shm, as a dropped backdoor does to escape confinement.
+x_performance_impact: Low - image suffix matching plus one bounded regex on the process command line.
+x_visi_ai_drafted: true
+x_visi_drafted_by: claude-opus-5-5
+x_visi_approved_by: damian

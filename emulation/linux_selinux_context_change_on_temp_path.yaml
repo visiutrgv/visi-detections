@@ -1,0 +1,60 @@
+rule: linux_selinux_context_change_on_temp_path
+description: |
+  Reproduces the process events of a Rekoobe-style backdoor relabeling itself with SELinux
+  tools after dropping into a temp folder. No backdoor exists: chcon, runcon and setfattr are
+  copies of /bin/true in /tmp/.x, so only the names and command lines are real. The target
+  files are never created and nothing is relabeled. Feed each command to bash on standard
+  input (sudo -n bash -s).
+true_positive:
+  - name: chcon relabels a dropped binary in /tmp as bin_t
+    description: The chcon stand-in sets type bin_t on /tmp/.x/rkb. Matches the chcon branch.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/chcon
+      /tmp/.x/chcon -t bin_t /tmp/.x/rkb || true
+      rm -rf /tmp/.x
+  - name: chcon copies the sshd label onto a file in /var/tmp
+    description: The --reference form, copying the context of /usr/sbin/sshd onto a fake sshd in /var/tmp.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/chcon
+      /tmp/.x/chcon --reference=/usr/sbin/sshd /var/tmp/.k/sshd || true
+      rm -rf /tmp/.x
+  - name: runcon starts a /dev/shm payload unconfined
+    description: The runcon stand-in runs /dev/shm/.rk under unconfined_t.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/runcon
+      /tmp/.x/runcon -t unconfined_t /dev/shm/.rk || true
+      rm -rf /tmp/.x
+  - name: setfattr writes security.selinux on a dropped file
+    description: The setfattr stand-in writes the raw security.selinux attribute on /var/tmp/.k/sshd.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/setfattr
+      /tmp/.x/setfattr -n security.selinux -v system_u:object_r:bin_t:s0 /var/tmp/.k/sshd || true
+      rm -rf /tmp/.x
+benign:
+  - name: admin labels web content under /srv
+    description: Near miss for the chcon branch. It is a routine relabel of a web root that is not in a temp folder.
+    command: |
+      mkdir -p /tmp/.b && cp /bin/true /tmp/.b/chcon
+      /tmp/.b/chcon -R -t httpd_sys_content_t /srv/www/html || true
+      rm -rf /tmp/.b
+  - name: CI labels a build cache in /tmp for a container volume
+    description: chcon on a /tmp path with container_file_t, a common podman volume step. It is filtered.
+    command: |
+      mkdir -p /tmp/.b && cp /bin/true /tmp/.b/chcon
+      /tmp/.b/chcon -Rt container_file_t /tmp/build-cache || true
+      rm -rf /tmp/.b
+  - name: setfattr writes a user attribute on a temp file
+    description: Near miss for the setfattr branch. It writes a user.* attribute, not security.selinux.
+    command: |
+      mkdir -p /tmp/.b && cp /bin/true /tmp/.b/setfattr
+      /tmp/.b/setfattr -n user.comment -v test /tmp/.b/f || true
+      rm -rf /tmp/.b
+  - name: chcon help and context listing
+    description: An admin reads chcon help and lists contexts in /tmp. No temp path follows chcon.
+    command: |
+      chcon --help > /dev/null 2>&1 || true
+      ls -Z /tmp > /dev/null 2>&1 || true
