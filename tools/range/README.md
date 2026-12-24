@@ -14,7 +14,10 @@ starts from the same state.
   rsyslog keeps only lines whose sender really is `/opt/sysmon/sysmon` (its
   trusted `$!exe` property), so a test cannot forge an event with
   `logger -t sysmon`; the setup checks this and fails if it does not hold. A VM
-  made before this check needs `pve-recorder.sh create` again.
+  made before this check needs `pve-recorder.sh create` again. Sysmon for Linux
+  1.6 rewrites its binary when it starts (its exe then reads
+  `/opt/sysmon/sysmon (deleted)`, which also matches) and is not dumpable, so
+  the setup gives rsyslog back `CAP_SYS_PTRACE` (a unit drop-in) to read it.
 - **auditd**, with an execve rule for every process start
 - **network emulation targets**: `192.0.2.0/24` and `203.0.113.0/24` are local
   routes on `lo`, and TCP to them is redirected to `visi-sink` on

@@ -5,8 +5,8 @@
 #   - Sysmon for Linux (process create/terminate, network connect, file create
 #     and delete), logged through rsyslog to /var/log/sysmon.log in syslog format.
 #     Only messages whose sender really is /opt/sysmon/sysmon (rsyslog's trusted
-#     $!exe property) land there: `logger -t sysmon '<Event>...'` from a test
-#     cannot forge an event.
+#     $!exe property, which the kernel reports) land there: `logger -t sysmon
+#     '<Event>...'` from a test cannot forge an event.
 #   - auditd with execve rules (the same rules as the VISI Detection Lab target)
 #   - network emulation targets: 192.0.2.0/24 and 203.0.113.0/24 are local
 #     routes, TCP to them is redirected to visi-sink on 127.0.0.1:9 (accept and
@@ -31,11 +31,23 @@ echo "  packages: ok"
 # ---- rsyslog: Sysmon to its own file, nowhere else
 # Trusted properties: imuxsock looks up the sending process from the socket's
 # credentials, so $!exe is the real executable, not the tag a sender claims.
+# Sysmon for Linux 1.6 rewrites its binary when it starts, so the running
+# process's exe reads "/opt/sysmon/sysmon (deleted)"; both forms are Sysmon.
+# Sysmon's process is not dumpable, so reading its exe takes CAP_SYS_PTRACE,
+# which Debian 13's rsyslog unit leaves out of its bounding set: without it
+# $!exe is empty and every Sysmon line would be dropped as a forgery.
 SYSMON_EXE=/opt/sysmon/sysmon
+install -d /etc/systemd/system/rsyslog.service.d
+cat > /etc/systemd/system/rsyslog.service.d/visi-exe.conf <<'EOF'
+[Service]
+# VISI recorder: read the exe of the sending process (Sysmon is not dumpable) for the trusted $!exe check
+CapabilityBoundingSet=CAP_SYS_PTRACE
+EOF
+systemctl daemon-reload
 sed -i -E 's|^[[:space:]]*module\(load="imuxsock"[^)]*\)|module(load="imuxsock" SysSock.Annotate="on" SysSock.ParseTrusted="on")|' /etc/rsyslog.conf
 grep -q 'SysSock.ParseTrusted="on"' /etc/rsyslog.conf || { echo "  rsyslog.conf: no imuxsock line to annotate"; exit 1; }
 cat > /etc/rsyslog.d/30-sysmon.conf <<EOF
-if \$!exe == '$SYSMON_EXE' then {
+if \$!exe == '$SYSMON_EXE' or \$!exe == '$SYSMON_EXE (deleted)' then {
   action(type="omfile" file="/var/log/sysmon.log" template="RSYSLOG_TraditionalFileFormat")
   stop
 }
@@ -66,7 +78,8 @@ logger -t sysmon '<Event><System><EventID>1</EventID></System><EventData><Data N
 /bin/true
 sleep 2
 grep -q '<EventID>1</EventID>' /var/log/sysmon.log || { echo "  sysmon: no process events in /var/log/sysmon.log"; exit 1; }
-if grep -q 'visi-forgery-check' /var/log/sysmon.log; then
+# Sysmon itself logs logger's command line (a real event, with its Provider); the forged line has none.
+if grep -q -F '<Event><System><EventID>1</EventID></System><EventData><Data Name="CommandLine">visi-forgery-check' /var/log/sysmon.log; then
   echo "  sysmon: a logger line tagged sysmon reached /var/log/sysmon.log"; exit 1
 fi
 echo "  sysmon: process events in /var/log/sysmon.log; other senders tagged sysmon are dropped"

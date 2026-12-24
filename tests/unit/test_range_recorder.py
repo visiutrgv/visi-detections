@@ -123,3 +123,36 @@ class SysmonLogEmptiedLast(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SysmonSenderCheck(unittest.TestCase):
+    """Sysmon for Linux 1.6: rsyslog must still tell Sysmon's lines from forgeries."""
+
+    def setUp(self):
+        self.setup = (RANGE / "recorder-setup.sh").read_text(encoding="utf-8")
+
+    def test_rsyslog_can_read_the_exe(self):
+        # Sysmon is not dumpable: without CAP_SYS_PTRACE rsyslog's $!exe is empty and every line is dropped.
+        self.assertIn("rsyslog.service.d/visi-exe.conf", self.setup)
+        self.assertIn("CapabilityBoundingSet=CAP_SYS_PTRACE", self.setup)
+        self.assertLess(self.setup.index("systemctl daemon-reload"), self.setup.index("systemctl restart rsyslog"))
+
+    def test_both_exe_forms_and_nothing_else(self):
+        line = next(x for x in self.setup.splitlines() if x.startswith("if \\$!exe"))
+        self.assertIn("'$SYSMON_EXE'", line)
+        self.assertIn("'$SYSMON_EXE (deleted)'", line)
+        self.assertNotIn("cmd", line, "the command line can be set by the sender; only the kernel's exe counts")
+
+    def test_forgery_check_looks_for_the_forged_line(self):
+        # Sysmon logs logger's own command line as a real event, so the check matches the forged line's shape.
+        self.assertIn("grep -q -F '<Event><System><EventID>1</EventID></System><EventData><Data Name=\"CommandLine\">visi-forgery-check'", self.setup)
+        self.assertNotIn("grep -q 'visi-forgery-check'", self.setup)
+
+
+class WindowsCreateWaitsForSetup(unittest.TestCase):
+    def test_create_waits_for_setup_done_or_failed(self):
+        # SSH comes up before recorder-setup.ps1 finishes; one look at setup-done raced it on 2026-12-23.
+        s = (RANGE / "windows" / "pve-wrecorder.sh").read_text(encoding="utf-8")
+        check = s.index('echo "=== check the setup"')
+        self.assertIn("for _ in $(seq 90)", s[check:check + 800])
+        self.assertIn("done|failed) break", s[check:check + 800])
