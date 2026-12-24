@@ -122,7 +122,14 @@ create() {
   wait_ssh 540
 
   echo "=== check the setup"
-  lab sh -c "$SSH 'if (Test-Path C:/ProgramData/visi/setup-done) { Write-Output setup-done } else { Get-Content C:/ProgramData/visi/setup-failed -ErrorAction SilentlyContinue; exit 1 }'"
+  # SSH comes up partway through recorder-setup.ps1, before its slower steps (the test network waits
+  # for its addresses and listener): wait for setup-done or setup-failed, up to 15 minutes.
+  for _ in $(seq 90); do
+    state=$(lab sh -c "$SSH 'if (Test-Path C:/ProgramData/visi/setup-done) { Write-Output done } elseif (Test-Path C:/ProgramData/visi/setup-failed) { Write-Output failed } else { Write-Output running }'" 2>/dev/null | tr -d '\r' | tail -1)
+    case "$state" in done|failed) break ;; esac
+    sleep 10
+  done
+  lab sh -c "$SSH 'if (Test-Path C:/ProgramData/visi/setup-done) { Write-Output setup-done } else { Get-Content C:/ProgramData/visi/setup-failed -ErrorAction SilentlyContinue; Get-Content C:/ProgramData/visi/setup.log -Tail 20 -ErrorAction SilentlyContinue; exit 1 }'"
   lab sh -c "$SSH 'powershell -NoProfile -ExecutionPolicy Bypass -File C:/ProgramData/visi/visi-rec.ps1 sizes'"
   # The test network must start at every boot: its script and scheduled task have to be there.
   ps_run <<'PS' || { echo "  VM $VMID is not ready: the test network is not installed"; exit 1; }

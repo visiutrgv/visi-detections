@@ -147,3 +147,12 @@ class SysmonSenderCheck(unittest.TestCase):
         # Sysmon logs logger's own command line as a real event, so the check matches the forged line's shape.
         self.assertIn("grep -q -F '<Event><System><EventID>1</EventID></System><EventData><Data Name=\"CommandLine\">visi-forgery-check'", self.setup)
         self.assertNotIn("grep -q 'visi-forgery-check'", self.setup)
+
+
+class WindowsCreateWaitsForSetup(unittest.TestCase):
+    def test_create_waits_for_setup_done_or_failed(self):
+        # SSH comes up before recorder-setup.ps1 finishes; one look at setup-done raced it on 2026-12-23.
+        s = (RANGE / "windows" / "pve-wrecorder.sh").read_text(encoding="utf-8")
+        check = s.index('echo "=== check the setup"')
+        self.assertIn("for _ in $(seq 90)", s[check:check + 800])
+        self.assertIn("done|failed) break", s[check:check + 800])
