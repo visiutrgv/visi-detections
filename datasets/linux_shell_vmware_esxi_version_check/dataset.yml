@@ -1,0 +1,32 @@
+# Test data for sigma/linux_shell_vmware_esxi_version_check.yml, recorded with tools/record.py from emulation/linux_shell_vmware_esxi_version_check.yaml.
+# Drafted in VISI TIP and recorded on the VISI range by tip-runner (draft.evaluate).
+rule: linux_shell_vmware_esxi_version_check
+recorded: '2026-12-24T17:27:32Z'
+recorded_on: Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)
+emulation: emulation/linux_shell_vmware_esxi_version_check.yaml
+true_positive:
+- path: tp-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 3
+  source: Syslog:Linux-Sysmon/Operational
+  sourcetype: sysmon:linux
+benign:
+- path: benign-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: Syslog:Linux-Sysmon/Operational
+  sourcetype: sysmon:linux
+also_recorded:
+- tp-auditd.log
+- benign-auditd.log
+sandbox_check:
+  date: '2026-12-24'
+  family: Akira
+  malwarebazaar_sha256: adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42
+  matches: 1
+  events: 10
+  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.

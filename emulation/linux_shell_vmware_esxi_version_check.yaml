@@ -1,0 +1,46 @@
+rule: linux_shell_vmware_esxi_version_check
+description: |
+  Reproduces the Akira locker's ESXi check seen in VISI's sandbox. The locker is a copy of
+  /bin/bash named akira in /tmp/.x that runs a small script holding the same sh -c
+  commands. No vmware command exists, so the check fails quietly, as on a non-ESXi host.
+  A second test runs a stand-in named vmware (a copy of /bin/true).
+  Feed each command to bash on standard input (sudo -n bash -s).
+true_positive:
+  - name: locker stand-in runs sh -c vmware -v and lsb_release
+    description: |
+      The bash copy runs a script file, so its own command line is only the script path.
+      The script runs 'sh -c vmware -v 2>/dev/null' and 'sh -c lsb_release -i 2>/dev/null'.
+      Only the dash process running vmware -v matches.
+    expect_matches: 1
+    command: |
+      mkdir -p /tmp/.x && cp /bin/bash /tmp/.x/akira
+      printf '%s\n' "sh -c 'vmware -v 2>/dev/null'" "sh -c 'lsb_release -i 2>/dev/null'" 'exit 0' > /tmp/.x/run.sh
+      cd /tmp/.x && /tmp/.x/akira /tmp/.x/run.sh || true
+      cd / && rm -rf /tmp/.x
+  - name: shell runs a vmware binary with -v
+    description: |
+      sh -c starts /tmp/.x/vmware -v, where vmware is a copy of /bin/true. Two events
+      match: the dash wrapper and the vmware stand-in.
+    expect_matches: 2
+    command: |
+      mkdir -p /tmp/.x && cp /bin/true /tmp/.x/vmware
+      sh -c '/tmp/.x/vmware -v 2>/dev/null' || true
+      rm -rf /tmp/.x
+benign:
+  - name: open-vm-tools version check
+    description: |
+      Near miss: an admin prints the open-vm-tools version through sh -c. The tool is a
+      stand-in named vmware-toolbox-cmd. vmware is not a whole word here, so nothing matches.
+    command: |
+      mkdir -p /tmp/b && cp /bin/true /tmp/b/vmware-toolbox-cmd
+      sh -c '/tmp/b/vmware-toolbox-cmd -v 2>/dev/null' || true
+      rm -rf /tmp/b
+  - name: distro check through sh -c
+    description: Near miss, the same lsb_release probe that packaging scripts run.
+    command: |
+      sh -c 'lsb_release -i 2>/dev/null' || true
+      sh -c 'cat /etc/os-release > /dev/null' || true
+  - name: systemd virtualization detection
+    description: Near miss, a provisioning script asks systemd which hypervisor it runs on.
+    command: |
+      systemd-detect-virt --vm || true

@@ -1,0 +1,54 @@
+{
+ "rule": "linux_shell_vmware_esxi_version_check",
+ "platform": "linux",
+ "recorded": "2026-12-24T17:27:32Z",
+ "vm": "Debian 13, Sysmon for Linux, auditd (tools/range/recorder-setup.sh)",
+ "about": "6.12.105+deb13-cloud-amd64 -s Print configuration schema definition of the specified version.",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "locker stand-in runs sh -c vmware -v and lsb_release",
+   "exit": 0,
+   "seconds": 7.8,
+   "sysmon_events": 130,
+   "audit_records": 789
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "shell runs a vmware binary with -v",
+   "exit": 0,
+   "seconds": 7.6,
+   "sysmon_events": 104,
+   "audit_records": 699
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "open-vm-tools version check",
+   "exit": 0,
+   "seconds": 7.5,
+   "sysmon_events": 105,
+   "audit_records": 699
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "distro check through sh -c",
+   "exit": 0,
+   "seconds": 7.7,
+   "sysmon_events": 122,
+   "audit_records": 756
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "systemd virtualization detection",
+   "exit": 0,
+   "seconds": 7.5,
+   "sysmon_events": 93,
+   "audit_records": 655
+  }
+ ]
+}
