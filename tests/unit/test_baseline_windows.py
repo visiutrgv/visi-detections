@@ -486,6 +486,16 @@ class Scripts(unittest.TestCase):
         for name in ("visi-oobe.xml", "unattend.xml"):
             self.assertIn(rf"C:\Windows\Panther\{name}", first)
 
+    def test_a_refused_task_stops_the_setup(self):
+        """2026-12-25: Windows refused the server's work task, the setup said it was done, and the host stayed idle."""
+        setup = self.text(WIN / "base-win-setup.ps1")
+        self.assertRegex(setup, r"(?m)^\$global:ErrorActionPreference = 'Stop'$")
+        self.assertNotIn("-LogonType S4U", setup)
+        main = setup.split("function Invoke-Main {", 1)[1]
+        check = main.index("foreach ($t in 'Hourly log cut', 'Work') { Get-ScheduledTask")
+        self.assertLess(main.rindex("Register-ScheduledTask"), check)
+        self.assertLess(check, main.index('Set-Content "$base\\setup-done"'))
+
     def test_same_sysmon_as_the_recorder(self):
         pin = re.compile(r"SYSMON_SHA256:-([0-9a-f]{64})")
         self.assertEqual(pin.findall(self.text(WIN / "pve-win.sh")), pin.findall(self.text(RANGE / "windows" / "pve-wrecorder.sh")))
@@ -547,6 +557,14 @@ class PowerShell(unittest.TestCase):
         lines = [s for s in out.splitlines() if s.strip()]
         self.assertGreaterEqual(len(lines), 11)
         self.assertEqual([s for s in lines if s.split()[1] != "0"], [])
+
+    def test_an_error_in_a_module_stops_the_setup(self):
+        """The first lines of the setup, then a cmdlet from a module that fails."""
+        head = "".join(s + "\n" for s in (WIN / "base-win-setup.ps1").read_text(encoding="utf-8").splitlines() if "ErrorActionPreference = 'Stop'" in s and not s.startswith(" "))
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp) / "t.ps1"
+            f.write_text(head + "try { Get-ScheduledTask -TaskPath '\\LabBaseNone\\' -TaskName None | Out-Null; 'went on' } catch { 'stopped' }\n", encoding="ascii")
+            self.assertEqual(self.ps(f"& '{f}'").split(), ["stopped"])
 
     def test_slow_clock(self):
         with tempfile.TemporaryDirectory() as tmp:

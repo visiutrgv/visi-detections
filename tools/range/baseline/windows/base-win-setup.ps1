@@ -20,7 +20,10 @@ param(
   [Parameter(Mandatory = $true)][string]$Ip,
   [string]$CheckUrl = ''
 )
+# Global too: the network, user and scheduled-task cmdlets live in modules, which do not see a script's own setting.
+# Without it a refused task was only printed, and the setup went on to say it was done (2026-12-25).
 $ErrorActionPreference = 'Stop'
+$global:ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $src = Split-Path -Parent $MyInvocation.MyCommand.Path
 $base = 'C:\ProgramData\LabBase'
@@ -106,7 +109,7 @@ function Invoke-First {
 
 function Install-Server {
   Step 'accounts'
-  # The administrator whose work this is: no password anybody knows; its task signs in without one (S4U).
+  # The administrator whose work this is, with a password nobody knows (Invoke-Main sets a new one for its task).
   if (-not (Get-LocalUser -Name opsadmin -ErrorAction SilentlyContinue)) {
     New-LocalUser -Name opsadmin -Password (ConvertTo-SecureString (New-Password) -AsPlainText -Force) -PasswordNeverExpires `
       -AccountNeverExpires -Description 'Server administration' | Out-Null
@@ -208,15 +211,22 @@ function Invoke-Main {
     -Trigger (New-ScheduledTaskTrigger -Once -At $midnight -RepetitionInterval (New-TimeSpan -Hours 1)) `
     -Settings (New-ScheduledTaskSettingsSet @set -ExecutionTimeLimit (New-TimeSpan -Minutes 50)) | Out-Null
   # One round of work every few minutes. The next one waits for the last to end.
-  $trigger = New-ScheduledTaskTrigger -Once -At $midnight -RepetitionInterval (New-TimeSpan -Minutes 7) -RandomDelay (New-TimeSpan -Minutes 5)
-  if ($Role -eq 'server') {
-    $who = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\opsadmin" -LogonType S4U -RunLevel Highest
-  } else {
-    $who = New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\dana" -LogonType Interactive -RunLevel Limited
+  $work = @{
+    TaskPath = '\LabBase\'; TaskName = 'Work'; Force = $true
+    Action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -File $base\work.ps1"
+    Trigger = New-ScheduledTaskTrigger -Once -At $midnight -RepetitionInterval (New-TimeSpan -Minutes 7) -RandomDelay (New-TimeSpan -Minutes 5)
+    Settings = New-ScheduledTaskSettingsSet @set -ExecutionTimeLimit (New-TimeSpan -Minutes 50)
   }
-  $action = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -File $base\work.ps1"
-  Register-ScheduledTask -TaskPath '\LabBase\' -TaskName 'Work' -Force -Principal $who -Action $action -Trigger $trigger `
-    -Settings (New-ScheduledTaskSettingsSet @set -ExecutionTimeLimit (New-TimeSpan -Minutes 50)) | Out-Null
+  if ($Role -eq 'server') {
+    # Server 2025 refuses a task that signs in without a password (S4U: "Access is denied"), so Windows keeps a new one.
+    $password = New-Password
+    Set-LocalUser -Name opsadmin -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+    Register-ScheduledTask @work -User "$env:COMPUTERNAME\opsadmin" -Password $password -RunLevel Highest | Out-Null
+    Remove-Variable password
+  } else {
+    Register-ScheduledTask @work -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\dana" -LogonType Interactive -RunLevel Limited) | Out-Null
+  }
+  foreach ($t in 'Hourly log cut', 'Work') { Get-ScheduledTask -TaskPath '\LabBase\' -TaskName $t | Out-Null }   # throws when missing
 
   Set-Content "$base\setup-done" (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
   Write-Output 'labbase-main-ok'
