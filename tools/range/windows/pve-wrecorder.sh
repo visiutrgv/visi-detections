@@ -8,12 +8,22 @@
 #   pve-wrecorder.sh create      install Windows Server 2025 (Server Core,
 #                                evaluation) unattended from that CD, check the
 #                                setup over SSH, and take the `clean` snapshot
+#   pve-wrecorder.sh update      put the current visi-sysmon.xml, visi-rec.ps1 and
+#                                visi-net.ps1 on the existing VM, without a
+#                                reinstall: from `clean`, over SSH, checked, then
+#                                a new `clean`. The old one stays as clean-<date>.
+#                                Any failure leaves the VM on the old `clean`.
 #   pve-wrecorder.sh start       roll back to `clean` and boot (before a recording)
 #   pve-wrecorder.sh stop        power off and roll back to `clean` (after one)
 #
+# update, start and stop hold one lock: update and start refuse while another one
+# works on the VM, stop waits up to 10 minutes for it.
+#
 # The VM sits on `rangenet` (10.66.0.0/24): no internet, never routed. It is
 # reached only from the lab LXC (CT 170), with the lab's range key. The
-# evaluation edition needs no activation. Nothing is downloaded: the Windows
+# evaluation is never activated, which is fine only because the VM runs for
+# minutes and is rolled back: Windows wants activation within 10 days and then
+# shuts down an hour after every boot. Nothing is downloaded: the Windows
 # ISO, the virtio-win ISO and Sysmon.zip must already be on the host.
 
 set -euo pipefail
@@ -33,9 +43,17 @@ SYSMON_ZIP=${SYSMON_ZIP:-$STATE/dl/Sysmon.zip}
 SYSMON_SHA256=${SYSMON_SHA256:-7f9a33d68973834b02f0b37409aaf46f1d0b69e5f2ea3b1b5006b48b9da8660c}
 PUBKEY=${PUBKEY:-/root/visi-detect-range.pub}
 KEY=/opt/visi-detect/secrets/driver/range_key
+LOCK=${LOCK:-/run/visi-wrecorder.lock}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SSH="ssh -i $KEY -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=8 labrunner@$IP"
 
+# The lock is file descriptor 9. What these start must not inherit it, or the running VM would hold it.
+qm() { command qm "$@" 9>&-; }
+pct() { command pct "$@" 9>&-; }
+lock() {  # lock -n (refuse) or lock -w <seconds> (wait)
+  exec 9> "$LOCK"
+  flock "$@" 9 || { echo "  another $(basename "$0") is working on VM $VMID: nothing changed, try again later"; exit 1; }
+}
 lab() { pct exec "$LAB" -- "$@"; }
 wait_ssh() {  # wait_ssh <tries, 10 s apart>
   for _ in $(seq "$1"); do lab sh -c "$SSH 'exit 0'" 2>/dev/null && return 0; sleep 10; done
@@ -53,6 +71,31 @@ try { if ($c.ConnectAsync('192.0.2.10', 4444).Wait(2000) -and $c.Connected) { ex
 exit 1
 PS
 }
+
+ps_stdin() {  # ps_stdin <<'PS' ... PS: the same for a script of any size, sent on standard input as tools/record.py does
+  local b64
+  b64=$(base64 -w0)
+  printf '%s\n' "\$s = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('$b64')); try { & ([ScriptBlock]::Create(\$s)); exit 0 } catch { [Console]::Error.WriteLine(\$_); exit 1 }" |
+    lab sh -c "$SSH 'powershell -NoLogo -NoProfile -NonInteractive -Command -'"
+}
+put_file() {  # put_file <local file> <path on the VM>: copy it and compare its sha256 there
+  ps_stdin <<PS
+\$ErrorActionPreference = 'Stop'
+\$b = [Convert]::FromBase64String('$(base64 -w0 < "$1")')
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent '$2') | Out-Null
+[IO.File]::WriteAllBytes('$2', \$b)
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath '$2').Hash -ne '$(sha256sum < "$1" | cut -c1-64)') { throw 'sha256 differs: $2' }
+PS
+}
+
+# The files a recorder runs. Their short hash goes into the description of `clean`, so it is known what it holds.
+KIT="visi-sysmon.xml visi-rec.ps1 visi-net.ps1"
+kit_id() { (cd "$HERE" && cat $KIT) | sha256sum | cut -c1-12; }
+snaps() { qm listsnapshot "$VMID" 2>/dev/null | awk '$2 != "current" {print $2}'; }
+has_snap() { [[ $'\n'"$(snaps)"$'\n' == *$'\n'"$1"$'\n'* ]]; }
+clean_kit() { qm listsnapshot "$VMID" 2>/dev/null | awk '$2 == "clean"' | sed -n 's/.*(kit \([0-9a-f]*\)).*/\1/p'; }
+is_running() { [[ $(qm status "$VMID" 2>/dev/null) == *running* ]]; }
+CLEAN_ABOUT="VISI recorder: the state every recording starts from"
 
 build_iso() {
   install -d -m 700 "$STATE"
@@ -98,6 +141,7 @@ PY
   mv "$ISO_DIR/$ANSWER_ISO.tmp" "$ISO_DIR/$ANSWER_ISO"
   chmod 600 "$ISO_DIR/$ANSWER_ISO"
   rm -rf "$stage"; trap - EXIT
+  kit_id > "$STATE/kit"
   echo "  answer CD: $ISO_DIR/$ANSWER_ISO"
 }
 
@@ -145,11 +189,92 @@ PS
   qm set "$VMID" --delete ide0,ide2,ide3 >/dev/null
   qm set "$VMID" --boot order=scsi0 >/dev/null
   rm -f "$ISO_DIR/$ANSWER_ISO"
-  qm snapshot "$VMID" clean --description "VISI detections Windows recorder: the state every recording starts from"
+  qm snapshot "$VMID" clean --description "(kit $(cat "$STATE/kit" 2>/dev/null || echo 0)) $CLEAN_ABOUT"
   echo "  VM $VMID ready, stopped at snapshot clean"
 }
 
+# update: the VM is only ever left on the old `clean` or on a new, checked one. OLD is the dated snapshot of the
+# old `clean`; PHASE says how far it got when update_undo runs.
+OLD= PHASE=
+update_undo() {
+  local rc=$? back=
+  trap - EXIT INT TERM HUP
+  set +e
+  [ "$rc" != 0 ] || rc=1
+  echo "=== update failed; putting VM $VMID back"
+  is_running && qm stop "$VMID"
+  # A `clean` with the new kit is the unfinished replacement. The old state is then in $OLD.
+  if [ "$PHASE" = replace ] && has_snap "$OLD"; then
+    if [ "$(clean_kit)" = "$(kit_id)" ]; then qm delsnapshot "$VMID" clean; fi
+    if ! has_snap clean; then
+      qm rollback "$VMID" "$OLD" && qm snapshot "$VMID" clean --description "$CLEAN_ABOUT" && back=1
+    fi
+  fi
+  if [ -z "$back" ] && has_snap clean && [ "$(clean_kit)" != "$(kit_id)" ] && qm rollback "$VMID" clean; then
+    back=1
+    if [ -n "$OLD" ] && has_snap "$OLD"; then qm delsnapshot "$VMID" "$OLD"; fi
+  fi
+  if [ -n "$back" ] && ! is_running; then
+    echo "  VM $VMID was NOT updated: it is stopped on the old clean snapshot, as before"
+  else
+    echo "  VM $VMID was NOT updated and could NOT be put back. By hand: qm listsnapshot $VMID; qm stop $VMID;"
+    echo "  qm rollback $VMID ${OLD:-clean}; and, if there is no clean: qm snapshot $VMID clean"
+  fi
+  exit "$rc"
+}
+
+update() {
+  local f out kit
+  lock -n
+  for f in $KIT sysmon-check.ps1 recorder-update.ps1; do [ -s "$HERE/$f" ] || { echo "  missing: $HERE/$f"; exit 1; }; done
+  kit=$(kit_id)
+  if is_running; then
+    echo "  VM $VMID is running (a recording may be using it): nothing changed. Run '$0 stop' first if none is."; exit 1
+  fi
+  if ! has_snap clean; then
+    # An earlier update was cut off (pve went down) between the old `clean` and the new one.
+    OLD=$(snaps | grep -E '^clean-[0-9]{8}-[0-9]{6}$' | sort | tail -1) || true
+    [ -n "$OLD" ] || { echo "  VM $VMID has no clean snapshot: run '$0 create'"; exit 1; }
+    echo "  no clean snapshot; making it again from $OLD"
+    qm rollback "$VMID" "$OLD"
+    qm snapshot "$VMID" clean --description "$CLEAN_ABOUT"
+    OLD=
+  fi
+  if [ "$(clean_kit)" = "$kit" ]; then echo "  VM $VMID is already up to date (kit $kit): nothing changed"; return; fi
+
+  trap update_undo EXIT
+  trap 'exit 130' INT TERM HUP
+  echo "=== roll back to clean, keep it as a dated snapshot"
+  qm rollback "$VMID" clean
+  OLD=clean-$(date -u +%Y%m%d-%H%M%S)
+  qm snapshot "$VMID" "$OLD" --description "VISI recorder: the way back from the update to kit $kit"
+  qm start "$VMID"
+  wait_ssh 60
+
+  echo "=== copy the files"
+  for f in $KIT sysmon-check.ps1 recorder-update.ps1; do put_file "$HERE/$f" "C:/ProgramData/visi/update/$f"; done
+  echo "=== apply and check"
+  out=$(lab sh -c "$SSH 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:/ProgramData/visi/update/recorder-update.ps1'" </dev/null) ||
+    { printf '%s\n' "$out"; exit 1; }
+  printf '%s\n' "$out"
+  printf '%s\n' "$out" | tr -d '\r' | grep -qx visi-update-ok || { echo "  the update did not finish"; exit 1; }
+
+  echo "=== shut down, replace the clean snapshot"
+  lab sh -c "$SSH 'Stop-Computer -Force'" </dev/null || true
+  for _ in $(seq 60); do is_running || break; sleep 5; done
+  if is_running; then echo "  VM $VMID did not shut down in 5 minutes"; exit 1; fi
+  PHASE=replace
+  qm delsnapshot "$VMID" clean
+  qm snapshot "$VMID" clean --description "(kit $kit) $CLEAN_ABOUT"
+  has_snap clean
+  trap - EXIT INT TERM HUP
+  echo "  VM $VMID updated (kit $kit), stopped at the new clean snapshot"
+  echo "  the old one is $OLD. To go back: qm rollback $VMID $OLD && qm delsnapshot $VMID clean && qm snapshot $VMID clean"
+  echo "  once recordings work, free its space with: qm delsnapshot $VMID $OLD"
+}
+
 start() {
+  lock -n
   qm status "$VMID" | grep -q running && qm stop "$VMID"
   qm rollback "$VMID" clean
   qm start "$VMID"
@@ -167,6 +292,7 @@ start() {
 }
 
 stop() {
+  lock -w 600
   qm status "$VMID" | grep -q running && qm stop "$VMID"
   qm rollback "$VMID" clean
   echo "  VM $VMID stopped at clean"
@@ -175,7 +301,8 @@ stop() {
 case "${1:-}" in
   build-iso) build_iso ;;
   create) create ;;
+  update) update ;;
   start) start ;;
   stop) stop ;;
-  *) echo "usage: $0 build-iso | create | start | stop"; exit 2 ;;
+  *) echo "usage: $0 build-iso | create | update | start | stop"; exit 2 ;;
 esac

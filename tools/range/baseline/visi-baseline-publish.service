@@ -1,5 +1,5 @@
 # Publish the benign baseline's new day chunks: scrub-check, upload to the
-# baseline-linux release, and open a pull request with the new manifest.
+# baseline-linux and baseline-windows releases, and open a pull request with the new manifest.
 # Install on pve (see README.md):
 #   install -m 644 visi-baseline-publish.service visi-baseline-publish.timer /etc/systemd/system/
 #   install -d -m 700 /etc/visi-baseline

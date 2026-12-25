@@ -45,7 +45,10 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-REVERSE_LAB = re.compile(r"\b(\d{1,3})\.0\.66\.10\.in-addr\.arpa\b", re.I)
+sys.path.insert(0, str(ROOT / "tools" / "range"))
+# The Windows scrub is shared with the Windows baseline (tools/range/baseline/collect.py).
+from winscrub import MACHINE_SID, REVERSE_LAB, WINDOWS_MACHINE_SID, WINDOWS_SCRUB, WINDOWS_USER_SIDS  # noqa: E402
+
 SCRUB = [
     (re.compile(r"visi-detect-recorder"), "lab-linux-01"),
     (re.compile(r"\b10\.66\.0\.(\d{1,3})\b"), r"198.51.100.\1"),
@@ -53,18 +56,7 @@ SCRUB = [
     (REVERSE_LAB, r"\1.100.51.198.in-addr.arpa"),
     (re.compile(r"\blabrunner\b"), "labadmin"),
 ]
-WINDOWS_SCRUB = [
-    (re.compile(r"visi-wrecorder", re.I), "lab-win-01"),
-    (re.compile(r"\b10\.66\.0\.(\d{1,3})\b"), r"198.51.100.\1"),
-    # the same addresses as reverse-lookup (PTR) names
-    (REVERSE_LAB, r"\1.100.51.198.in-addr.arpa"),
-    (re.compile(r"\blabrunner\b", re.I), "labadmin"),
-]
-# Fixed stand-ins for the recorder's local SIDs: the machine part, and the two accounts tests use.
-WINDOWS_MACHINE_SID = "S-1-5-21-1000000000-2000000000-3000000000"
-WINDOWS_USER_SIDS = {"labrunner": WINDOWS_MACHINE_SID + "-1001", "victim": WINDOWS_MACHINE_SID + "-1002"}
 SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event>)")
-MACHINE_SID = re.compile(r"^S-1-5-21-\d+-\d+-\d+$")
 VISI_REC_PS1 = "C:/ProgramData/visi/visi-rec.ps1"  # forward slashes: the path crosses POSIX shells on the way
 POWERSHELL = "powershell -NoLogo -NoProfile -NonInteractive"
 

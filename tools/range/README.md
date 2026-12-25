@@ -125,13 +125,15 @@ the recorder:
 ## Benign baseline
 
 The shared benign baseline hosts, how their logs become day chunks and how the
-chunks are published (scrub check, `baseline-linux` release, manifest pull
-request, systemd timers) are in [baseline/README.md](baseline/README.md).
+chunks are published (scrub check, `baseline-linux` and `baseline-windows`
+releases, manifest pull request, systemd timers) are in [baseline/README.md](baseline/README.md).
 ## The Windows recorder
 
 Rules for Windows are recorded the same way on a disposable Windows Server 2025
-VM (Standard Evaluation, Server Core: the evaluation needs no activation, so the
-VM never needs the internet). Everything in [windows/](windows/) sets it up:
+VM (Standard Evaluation, Server Core). The evaluation is never activated, so the VM
+needs no internet. That is fine only because it runs for minutes at a time: Windows
+wants activation within 10 days and then shuts down an hour after every boot.
+Everything in [windows/](windows/) sets it up:
 
 - [autounattend.xml](windows/autounattend.xml): the unattended install. It
   loads the virtio disk and network drivers from the virtio-win CD and runs
@@ -168,6 +170,7 @@ SHA-256) must already be on the host; nothing is downloaded.
 ```sh
 pve-wrecorder.sh build-iso   # the answer CD (create runs it too)
 pve-wrecorder.sh create      # once: install unattended, check, snapshot `clean`
+pve-wrecorder.sh update      # after a change to visi-sysmon.xml, visi-rec.ps1 or visi-net.ps1
 pve-wrecorder.sh start       # before recording: roll back and boot
 pve-wrecorder.sh stop        # after: power off and roll back
 ```
@@ -175,9 +178,33 @@ pve-wrecorder.sh stop        # after: power off and roll back
 `create` fails, rather than snapshot, when `visi-net.ps1` or its scheduled
 task is missing. `start` waits for SSH, then up to 60 seconds for
 `192.0.2.10:4444` to accept a connection inside the VM, and fails if it never
-does. As with the Linux recorder, a VM 178 made before this change must be
-rebuilt: `qm destroy 178 --purge`, then
-`pve-wrecorder.sh build-iso && pve-wrecorder.sh create`.
+does.
+
+`update`, `start` and `stop` share one lock. `update` and `start` refuse while
+another of them works on the VM, and `stop` waits for it, up to 10 minutes: a
+recording that starts during an update could otherwise put the old files into the
+new `clean`.
+
+`update` puts the current `visi-sysmon.xml`, `visi-rec.ps1` and `visi-net.ps1`
+on the existing VM without a reinstall. It refuses while the VM is running and
+does nothing when `clean` already holds these files (their hash is in the
+snapshot's description), so it can be run twice. It rolls back to `clean`,
+keeps that state as the snapshot `clean-<date>-<time>`, boots, copies the files
+over SSH, and runs [recorder-update.ps1](windows/recorder-update.ps1) there:
+that applies the config with the Sysmon already installed and then
+[sysmon-check.ps1](windows/sysmon-check.ps1) does one harmless action for each
+of the events 1, 3, 11, 13 and 22 and looks for it in the log. Only after all of
+it passed is `clean` replaced. If any step fails, the VM is put back on the old
+`clean` and the last lines say so. The way back from an update that worked:
+
+```sh
+qm rollback 178 clean-<date>-<time> && qm delsnapshot 178 clean && qm snapshot 178 clean
+```
+
+A change to `recorder-setup.ps1` or `autounattend.xml` still needs a new VM:
+`qm destroy 178 --purge`, then
+`pve-wrecorder.sh build-iso && pve-wrecorder.sh create`. So does the end of the
+evaluation, 180 days after the install.
 
 An emulation for Windows says so at the top:
 

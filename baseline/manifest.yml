@@ -1,18 +1,23 @@
 # Shared benign baseline. Every Sigma rule is replayed against every Sysmon chunk of its system; it passes only if it stays at or
 # under max_matches on all of it.
 #
-# Chunks are gzip files kept as GitHub release assets (tag baseline-linux). tools/sigma_test.py downloads each one
-# into baseline/<path>, checks its sha256 and caches it (the cache is git-ignored). See baseline/README.md.
+# Chunks are gzip files kept as GitHub release assets (tag baseline-linux, and baseline-windows for sysmon_windows).
+# tools/sigma_test.py downloads each one into baseline/<path>, checks its sha256 and caches it (the cache is
+# git-ignored). Linux rules are replayed over the sysmon_linux chunks, Windows rules over the sysmon_windows chunks.
+# See baseline/README.md.
 about: >-
-  Workload-driven Debian 13 lab hosts on an isolated network with no internet, each scripted to do one role's
-  ordinary work around the clock (web and database serving, builds, routine administration over SSH). Logged with
-  Sysmon for Linux and auditd. No attack emulation runs on these hosts. Before a chunk is published, lab addresses
-  become 198.51.100.x and the lab account becomes labadmin; host names are lab-only names.
+  Workload-driven Debian 13 and Windows lab hosts on an isolated network with no internet, each scripted to do one
+  role's ordinary work around the clock (web and database serving, builds, routine administration, an office user at
+  a desktop). Logged with Sysmon for Linux and auditd, or Sysmon for Windows. No attack emulation runs on these
+  hosts. Before a chunk is published, lab addresses become 198.51.100.x and the lab account becomes labadmin; host
+  names are lab-only names.
 max_matches: 0
 hosts:
   - {name: base-web-01, role: "Web host: nginx in front of a small Python API on PostgreSQL, steady requests, database upkeep, nightly dumps, reloads, log rotation, backups", os: Debian 13}
   - {name: base-build-01, role: "Build server: clones and compiles open-source projects, runs their test suites, packages artifacts, makes Python virtual environments", os: Debian 13}
   - {name: base-admin-01, role: "Admin box: SSH checks of the other hosts, service restarts, rsync and scp, notes in git, test users, edits with sed and vim", os: Debian 13}
+  - {name: base-win-01, role: "Windows server: intranet pages on IIS, a file share, service restarts, scheduled tasks, event log exports, robocopy backups, local users, settings administrators change", os: Windows Server 2025 Datacenter (Desktop Experience)}
+  - {name: base-win-02, role: "Windows desktop: one office user who edits documents, browses intranet pages, uses Explorer and Settings, prints to PDF, changes preferences, signs out and in", os: Windows 11 Enterprise}
 # One entry per collected file, for example:
 #   - path: 2026-12-16/base-web-01-sysmon_linux.log.gz   # relative to baseline/ (local cache dir), gzip
 #     url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-16_base-web-01-sysmon_linux.log.gz
