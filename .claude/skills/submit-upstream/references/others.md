@@ -1,0 +1,22 @@
+# SigmaHQ, Elastic, Atomic Red Team, MISP galaxy
+
+As of 2026-12-24. None of ours has had a maintainer's review yet; Copilot reviews Elastic.
+
+**SigmaHQ/sigma.** Follows its own [conventions](https://github.com/SigmaHQ/sigma-specification) for file names, titles
+and tags. A technique tag without a tactic it belongs to is refused. Prefer an update to an existing
+rule (`upstream/updates/<rule>/`) with regression data over a second rule.
+
+**elastic/detection-rules.** EQL, converted by `tools/elastic_convert.py`.
+- Copilot comments on every pull request. Seven of ten points were right, two partly, one wrong.
+  Test each claim on the engine (`tools/elastic_test.py`) before changing or refusing.
+- `\s` and `\S` work in `regex~`: tested on 8.19 and 9.5, and Elastic's own rules use them.
+- Use `process.args` for a single exact flag, and include each data source's own
+  start actions (`exec`, `executed`, `process_started`).
+- We test on Sysmon data mapped to Elastic's fields, not on Elastic Defend. Say so.
+
+**redcanaryco/atomic-red-team.** Written by hand in `upstream/atomics/`. Validate against their schema first.
+
+**MISP/misp-galaxy.** One entry per family, each fact with a public source.
+
+For all four, their real tests wait for a maintainer to approve the first run. Run their
+test suite locally and report that, not "checks pass".
