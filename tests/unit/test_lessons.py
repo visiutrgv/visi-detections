@@ -42,6 +42,8 @@ class Validate(unittest.TestCase):
 
     def test_a_good_one(self):
         self.assertEqual(lessons.validate([GOOD], {"shell-variants"}), [])
+        for who in ("maintainer", "bot", "own-test", "other"):
+            self.assertEqual(lessons.validate([{**GOOD, "from": who}], {"shell-variants"}), [], who)
         self.assertEqual(lessons.validate([{k: v for k, v in GOOD.items() if k not in ("platforms", "check")}], set()), [])
 
     def test_the_contract(self):

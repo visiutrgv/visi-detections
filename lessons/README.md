@@ -20,7 +20,7 @@ python tools/lessons.py validate
 | `check` | optional: the check in `tools/rule_check.py` that looks for the mistake |
 | `source` | 1 to 5 links on github.com to where it came from |
 | `learned` | the date |
-| `from` | `maintainer`, `bot` or `own-test` |
+| `from` | who found it: `maintainer`, `bot`, `own-test`, or `other` for a person with no role in the project |
 
 ## Adding one
 
