@@ -46,6 +46,48 @@ linux_python_hidden_extensionless_script:
     - [/usr/bin/python3, "python3 -uc pass /home/u/.sysinfo"]
     - [/usr/bin/python3, "python3 /home/u/.local/bin/tool"]
     - [/usr/bin/python3, "python3 /home/u/.config/tool.py"]
+linux_selinux_context_change_on_temp_path:
+  match:
+    - [/usr/bin/chcon, "chcon -t bin_t /tmp/x/drop"]
+    - [/usr/bin/chcon, "/usr/bin/chcon --reference=/usr/sbin/sshd  /var/tmp/.k/sshd"]
+    - [/usr/bin/runcon, "runcon -t unconfined_t /dev/shm/.rk"]
+    - [/usr/bin/setfattr, "setfattr -n security.selinux -v system_u:object_r:bin_t:s0 /tmp/x"]
+  no_match:
+    - [/usr/bin/chcon, "/usr/bin/chcon -t bin_t ./drop"] # after cd /tmp/x: not covered, and the rule says so
+    - [/usr/bin/chcon, "chcon -Rt container_file_t /tmp/build-cache"]
+    - [/usr/bin/chcon, "chcon -R -t httpd_sys_content_t /srv/www/html"]
+    - [/tmp/.b/chcon, "/tmp/.b/chcon --help"]
+    - [/usr/bin/setfattr, "setfattr -n user.comment -v test /tmp/x"]
+    - [/usr/bin/ls, "ls -Z /tmp/x"]
+linux_shell_vmware_esxi_version_check:
+  match:
+    - [/usr/bin/dash, "sh -c vmware -v 2>/dev/null"]
+    - [/usr/bin/dash, "sh -c 'vmware -v'"]
+    - [/usr/bin/dash, 'sh -c "vmware -vl"']
+    - [/usr/bin/dash, "/bin/sh -c v=$(vmware -v 2>/dev/null)"]
+    - [/usr/bin/dash, "/bin/sh -c v=`vmware -v`"]
+    - [/usr/bin/dash, "/bin/sh -c vmware -v|grep -q ESXi"]
+    - [/usr/bin/bash, "bash -c uname -a&&vmware -v&&id"]
+    - [/usr/bin/bash, "bash -o pipefail -c vmware  -v | head -1"]
+    - [/usr/bin/bash, "bash -lc if vmware -v>/dev/null; then id; fi"]
+    - [/usr/bin/bash, "bash -c LANG=C timeout 5 /bin/vmware -v"]
+    - [/usr/bin/bash, "bash -c sudo -u root vmware -v"]
+    - [/usr/bin/bash, "/bin/bash /usr/bin/vmware -v"]
+    - [/usr/bin/busybox, "busybox sh -c vmware -v"]
+    - [/usr/bin/bash, "bash -c id\nvmware -v"]
+    - [/tmp/.x/vmware, "/tmp/.x/vmware -v"]
+    - [/usr/bin/vmware, "vmware -vl"]
+  no_match:
+    - [/usr/bin/dash, "sh -c vmware-toolbox-cmd -v"]
+    - [/usr/bin/dash, "sh -c vmware-checkvm"]
+    - [/usr/bin/dash, "sh -c vmware --version"]
+    - [/usr/bin/dash, "sh -c vmware -verbose"]
+    - [/usr/bin/dash, "sh -c myvmware -v"]
+    - [/usr/bin/dash, "sh -c echo vmware -v"]
+    - [/usr/bin/bash, "bash -c grep -rn 'vmware -v' /opt/scripts"]
+    - [/usr/bin/dash, "sh -c VMWARE -v"]
+    - [/usr/bin/sudo, "sudo sh -c vmware -v"]
+    - [/usr/bin/vmware, "vmware /home/u/vm.vmx"]
 linux_xmrig_style_miner_execution:
   match:
     - [/tmp/miner, "./miner -o 192.0.2.1:3333 -u wallet"]

@@ -30,3 +30,17 @@ sandbox_check:
   matches: 1
   events: 10
   note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.
+s1_tenant_test:
+  date: '2026-12-24'
+  result: pass
+  by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#191
+  notes: >-
+    Real-time Custom Detection rule on a SentinelOne lab tenant, with harmless stand-ins on a
+    Linux endpoint. All 4 positive events matched and a live alert was raised (sh -c with
+    vmware -v on a host with no vmware binary, a binary named vmware run with -vl, and
+    bash -c with a full path, which matched on the shell and on the child). vmware-toolbox-cmd,
+    vmware-checkvm, lsb_release and the sudo and systemd-run wrappers did not match. Over the
+    30 days before the test the query matched nothing on that tenant, which has little Linux
+    traffic. The shell branch was rewritten after that test and has not run on a tenant since:
+    it now also finds vmware -v in $(...), in backticks, in quotes or next to a pipe, and
+    no longer matches when vmware -v is only an argument, as in echo vmware -v.

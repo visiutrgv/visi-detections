@@ -57,7 +57,7 @@ MAPPING = {"dynamic": False, "properties": {
 AWKWARD = [
     r"^a", r"b$", r"^ab$", r"^(a|b)c", r"a(b|c$)", r"(^|\s)x", r"(^|/)x(\s|$)", r"a.c", r"a\.c", r"[^a-c]d", r"\d{2,3}x", r"a{2}", r"(ab)+c", r"a+?b",
     r"[\w-]+@[\w.]+", r"\x22q\x22", r"#~<>&", r"\S\s\S", r"(?:ab|cd)?e$", r"[]^\\-]z", r"(a|ab)(c|bcd)$", r"\W-h ssh(\s|$)",
-    r"^[a-c]x$", r"^[^a-c]d$", r"^[X-c]d$", r"^[A-C]\d$", r"[$]\(", r"^x()*y$", r"^(a|b)c$", r"^[^a]c$", r"^[^ab]c$",
+    r"^[a-c]x$", r"^[^a-c]d$", r"^[X-c]d$", r"^[A-C]\d$", r"[$]\(", r"^x()*y$", r"^(a|b)c$", r"^[^a]c$", r"^[^ab]c$", r"[^\S ]b",
 ]
 STRINGS = [
     "a", "b", "ab", "abc", "ac", "bc", "aXc", "a.c", "xb", "ab\n", "dd", "ad", "zd", "12x", "1x", "1234x", "aa", "a a", "ababc", "aaab", "x", " x", "yx",
