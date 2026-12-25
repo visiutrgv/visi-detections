@@ -4,9 +4,14 @@ As of 2026-12-24, from outside pull requests of the last six months.
 
 **Bundle.** Reviewers asked outsiders for this in writing: "please use a single PR instead of
 many" ([#4526](https://github.com/splunk/security_content/pull/4526)), and the same in
-[#4356](https://github.com/splunk/security_content/pull/4356). Send one themed pull request with all its
-detections, and one for their datasets. Our builder and TIP make one per rule today. Until they can
-bundle, tell the user and let them choose between waiting and sending singly.
+[#4356](https://github.com/splunk/security_content/pull/4356). Send one pull request with all the
+detections, and one for their datasets: an entry with `bundle` in `upstream.yml` for each of the two
+repositories, with the same name and rules. The fields are at the top of that file. The builder then blocks
+the single submissions of those rules, so that TIP does not open them too.
+
+When single ones are already open, extend the oldest and close the others with a comment that points
+to it, as #4526 did with #4527 and #4528. Its entry then has the address of that pull request. TIP
+only opens new pull requests, so a person pushes to its branch and edits the title and description.
 
 **Order.** The tests read attack_data from `master`, so the dataset has to be merged first.
 Never offer a dataset without its detection.

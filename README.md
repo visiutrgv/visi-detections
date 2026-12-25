@@ -288,7 +288,8 @@ SigmaHQ, Splunk, SentinelOne and Elastic ([tools/upstream_build.py](tools/upstre
 the files in each project's layout, the description, and the reasons a rule is not
 ready for that project, such as an upstream rule that already covers it, or an owner who holds it
 back (`upstream_hold` in its `dataset.yml`). The result is
-on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
+on the branch `upstream-ready`. For Splunk, several rules can share one pull request (an entry with
+`bundle` in [upstream.yml](upstream.yml)). Nothing is sent by itself: a VISI officer reads and
 approves each submission in TIP, and only then is the pull request opened.
 
 Merged is not the end: [tools/upstream_sync.py](tools/upstream_sync.py) compares our
