@@ -32,7 +32,8 @@ go through the list again and name, for each lesson that applies, the line that 
 
 ## 3. Write the test cases before the rule
 
-Add the rule to `tests/command_lines.yml`:
+Write `tests/command_lines/<rule>.yml`, each line as `[image, command line]`, or with a third item for the
+other fields the rule needs, such as `{ParentImage: /usr/sbin/nginx}`:
 
 - `match`: the command as reported, then the forms an attacker gets for free: full path,
   doubled spaces, `-xVALUE` and `-x VALUE`, joined short options, `sudo`, `nohup`, BusyBox,
@@ -50,7 +51,7 @@ Process creation rules only; network and DNS rules are tested by their recording
 - Every technique tag has the tag of a tactic it belongs to, for each branch.
 - `falsepositives` names real products and jobs, not "unknown".
 - `python tools/rule_check.py sigma/<rule>.yml` must have no errors. Waive one only with a
-  true reason, in `check_waivers` of `dataset.yml`.
+  true reason, in `check_waivers` of `dataset.yml`. Notes are guesses: look at each, and leave it when the rule is right.
 
 ## 5. Record it
 
@@ -78,6 +79,7 @@ Run in parallel, and fix the rule rather than the test:
 python -m unittest discover -s tests -t .
 python tools/rule_check.py --all
 python tools/s1_convert.py --check
+python tools/splunk_lines.py --all
 ```
 
 Zircolite, Splunk and Elasticsearch run in CI. A rule is done when CI passes on the pull

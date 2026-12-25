@@ -453,3 +453,46 @@
     - https://github.com/Sentinel-One/ai-siem/pull/191
   learned: 2026-12-24
   from: own-test
+- id: open-each-reference
+  lesson: >-
+    Open every reference and check that it shows this behavior, with these programs and paths, before
+    you cite it or copy it to another version. If it shows another method, say so in the description,
+    and look for a source that fits before offering the rule.
+  why: >-
+    Our SELinux rule cited a report on Rekoobe as if that malware ran chcon or runcon on temp folders.
+    The report shows it writing to its own /proc entry, with no process to find. The claim was already
+    merged in another project when we opened the page.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/192
+  learned: 2026-12-24
+  from: own-test
+- id: xml-encoded-command-lines
+  lesson: >-
+    Splunk receives the command lines of Sysmon for Linux XML-encoded: > is &gt;, < is &lt; and & is
+    &amp;, while quotes stay. A pattern with one of these characters must accept both forms. Run
+    tools/splunk_lines.py, which tries each line raw and encoded.
+  why: >-
+    Our recordings hold command lines such as vmware -v 2&gt;/dev/null, and Splunk's own searches for
+    this source look for the encoded form. A boundary tested only on the raw text can miss the event.
+  stage: convert
+  targets: [splunk]
+  platforms: [linux]
+  source:
+    - https://github.com/splunk/security_content/blob/f6a6e4210c8d88053c8a3d9c0fcadb25db1213ba/detections/endpoint/linux_stdout_redirection_to_dev_null_file.yml
+  learned: 2026-12-24
+  from: own-test
+- id: bracketed-finding-message
+  lesson: >-
+    In a Splunk finding message, put each field in brackets and quote the whole message in single
+    quotes, as in '[$process_name$] ran on [$dest$] with [$process$].'
+  why: >-
+    A reviewer of security_content asked for the bracket notation they had agreed on, and for single
+    quotes around the string so that the $ signs cause no trouble. Our older files have neither.
+  stage: convert
+  targets: [splunk]
+  source:
+    - https://github.com/splunk/security_content/pull/4481#discussion_r4849953582
+  learned: 2026-12-24
+  from: maintainer

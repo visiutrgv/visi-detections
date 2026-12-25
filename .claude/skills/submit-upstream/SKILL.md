@@ -27,11 +27,13 @@ CONTRIBUTING file and its last few merged pull requests from outsiders.
 
 A few well-tested submissions beat many. Before offering a rule, all of these are true:
 
-- CI passes on main, with this exact version.
+- CI passes on main, with this exact version. On a branch, prepare everything, then list this as still open.
 - `rule_check.py` has no errors, and each lesson that applies has been followed. We once
   repeated a mistake in two pull requests eight minutes after fixing it in a third.
 - Nothing upstream already does it. If something nearly does, offer an improvement to that.
 - The converted query was tested, not only the Sigma rule.
+- Each reference was opened and shows this behavior. If none does, hold the rule back: `upstream_hold`
+  in `dataset.yml`, `{target: reason}`, until the owner decides.
 - Known gaps are written down. Reviewers trust "not tested on X" more than silence.
 
 ## 3. Write the description
@@ -43,7 +45,15 @@ raised are different things. Recordings made with harmless stand-ins are real lo
 stand-ins: say so.
 
 `tools/upstream_build.py` writes the files and the description, so fix a wording problem
-there, once, not in one pull request.
+there, once, not in one pull request. To read what it writes:
+
+```sh
+python tools/upstream_build.py --out <empty folder> --dupes --cache <folder>
+```
+
+Read each body, and `blocked` and `notes` in `manifest.json`. Ready means that nothing blocks it, not
+that the other project's engine has run it. "Verified references match analytic" is ticked only
+when a person recorded the check in `references_checked` of `dataset.yml`: ask them, do not fill it in.
 
 ## 4. Keep it in step
 

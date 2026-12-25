@@ -84,7 +84,9 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
    requires a result. `tools/splunk_fp_test.py` then replays the benign data and
    requires none. This job needs a free Splunkbase login in the repository
    secrets `SPLUNKBASE_USERNAME` and `SPLUNKBASE_PASSWORD`; without them it only
-   builds and plans.
+   builds and plans. Without Splunk, `tools/splunk_lines.py` checks both parts of each search
+   (the `tstats` filter and the pattern after it) against the Sigma rule, on its command lines
+   and recordings, raw and XML-encoded as Splunk receives them.
 4. **Already upstream?** `tools/upstream_dupes.py` compares each changed rule with
    SigmaHQ's rules and open pull requests, and warns when one overlaps. It
    never fails the build. See [upstream/dupes/](upstream/dupes/README.md).
@@ -284,7 +286,8 @@ SentinelOne output does not change when the approver is filled in.
 Every change to main also builds the pull requests that would offer our rules to
 SigmaHQ, Splunk, SentinelOne and Elastic ([tools/upstream_build.py](tools/upstream_build.py)):
 the files in each project's layout, the description, and the reasons a rule is not
-ready for that project, such as an upstream rule that already covers it. The result is
+ready for that project, such as an upstream rule that already covers it, or an owner who holds it
+back (`upstream_hold` in its `dataset.yml`). The result is
 on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
 approves each submission in TIP, and only then is the pull request opened.
 

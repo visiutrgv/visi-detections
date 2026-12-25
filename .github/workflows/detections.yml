@@ -44,6 +44,8 @@ jobs:
         run: |
           /tmp/s1/bin/python tools/lessons.py validate
           /tmp/s1/bin/python tools/rule_check.py --all
+      - name: Both parts of each Splunk search agree with its Sigma rule, on its command lines and recordings
+        run: /tmp/s1/bin/python tools/splunk_lines.py --all
       - name: Emulations pass the lint (tools/emulation_lint.py)
         run: |
           pip install -q "pyyaml>=6"
