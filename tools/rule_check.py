@@ -297,7 +297,7 @@ def relative_path(rule: Rule):
         elif (at := folder(v)) and re.match(r"[\s\"'=]*(/|[A-Za-z]?:?\\)", at):
             found.append(at.strip())
     if found:
-        yield "note", f"{', '.join(dict.fromkeys(found))} is looked for in the command line, so a relative path after cd is missed; use CurrentDirectory or say so under what is not covered"
+        yield "note", f"{', '.join(dict.fromkeys(found))} is looked for in the command line, so a relative path after cd is missed; say so under what is not covered (a rule on CurrentDirectory cannot be converted for SentinelOne)"
 
 
 @check("single-reference")
