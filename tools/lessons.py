@@ -31,6 +31,8 @@ REQUIRED = ("id", "lesson", "why", "stage", "targets", "source", "learned", "fro
 OPTIONAL = ("platforms", "check")
 LIMIT = {"lesson": 300, "why": 400}
 SOURCE = re.compile(r"https://github\.com/[A-Za-z0-9][\w.-]*/[\w.-]+(/[\w./-]*)?(#[\w-]+)?", re.A)
+# evil.example/x, evil.example:80/x, evil.example?x and 192.0.2.1/x, but not .pyp/node, ~/.cache/x or 10.0.0.0/8
+HOST = re.compile(r"(?<![\w./~-])(([\w-]+\.)+[^\W\d_]{2,}|\d+(\.\d+){3}(?!/\d{1,2}\b))(:\d+)?(/|[?#]\w)")
 ALIKE = 0.85  # how much of two lessons may be the same text
 
 
@@ -66,7 +68,7 @@ def bad_text(text) -> list[str]:
         out.append(f"has a line break or a character that cannot be seen (U+{ord(hidden[0]):04X})")
     if text != text.strip() or "  " in text:
         out.append("has extra spaces")
-    if re.search(r"[a-z][a-z0-9+.-]*://|\bwww\.|\bmailto:", text, re.I):
+    if re.search(r"//|\]\(|\bwww\.|\bmailto:", text, re.I) or HOST.search(text):
         out.append("has a link; links go in source")
     if re.search(r"@\w", text):
         out.append("has an @ mention or an address")
@@ -119,7 +121,7 @@ def validate(entries, checks: set[str]) -> list[str]:
                 v = x[k]
                 if not isinstance(v, list) or not v or any(i not in allowed for i in v) or len(set(map(str, v))) != len(v):
                     say(f"{k} must be {'[all] or ' if k == 'targets' else ''}a list from {', '.join(allowed)}, each once")
-        if "check" in x and x["check"] not in checks:
+        if "check" in x and (not isinstance(x["check"], str) or x["check"] not in checks):
             say(f"check {x['check']!r} is not in tools/rule_check.py")
         if "source" in x:
             v = x["source"]

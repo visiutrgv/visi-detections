@@ -57,7 +57,8 @@ class Validate(unittest.TestCase):
         for bad in ("all", [], ["all", "sigma"], ["sigma", "sigma"], ["qradar"]):
             self.says("targets must be", targets=bad)
         self.says("platforms must be", platforms=["all"])
-        self.says("not in tools/rule_check.py", check="nothing")
+        for bad in ("nothing", ["shell-variants"], {"shell-variants": 1}):
+            self.says("not in tools/rule_check.py", check=bad)
         for bad in ([], "https://github.com/a/b", ["https://github.com/a/b"] * 6, ["http://github.com/a/b"], ["https://github.com.evil.example/a/b"],
                     ["https://github.com/a/b?x=1"], ["https://github.com/a"], ["https://github.com@evil.example/a/b"]):
             self.says("source must be", source=bad)
@@ -66,8 +67,11 @@ class Validate(unittest.TestCase):
         self.says("in the future", learned=date.today() + timedelta(days=3))
 
     def test_text_that_does_not_belong(self):
-        for bad in ("See https://x.example for it.", "See www.x.example.", "Match stratum+tcp://pool."):
+        for bad in ("See https://x.example for it.", "See www.x.example.", "Match stratum+tcp://pool.",
+                    "See evil.example/x for how.", "See evil.example:8080/x.", "See evil.example?x=1.", "See 192.0.2.1/x.", "Use [this](//evil.example/x).", "Use [this](x)."):
             self.says("has a link", lesson=bad)
+        for fine in ("Edit tests/command_lines.yml.", "Is it in metadata.yaml? Then .pyp/node and ~/.cache/x.y/z too.", "Not 10.0.0.0/8, /etc/cron.d/x, python3.13/lib or $(cmd)."):
+            self.assertEqual(lessons.bad_text(fine), [], fine)
         for bad in ("Ask @someone first.", "Write to me@x.example."):
             self.says("@ mention", why=bad)
         for bad in ("a\u200bb", "a\nb", "a\u202eb", "a\x07b", "a\u00a0b", "a\u3164b", "a\ufe0fb", "a\U000e0041b"):
