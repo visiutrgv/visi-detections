@@ -17,7 +17,7 @@ For each sentinelone/<rule>-latest/<rule>.conf:
   under SentinelOne names (process, network and DNS events together), the query must match
   exactly the events the Sigma rule matches: at least min_matches of an attack
   recording, at most max_matches of a benign one
-- the command lines of tests/command_lines.yml must match, or not, as written there
+- the command lines of tests/command_lines/<rule>.yml must match, or not, as written there
 - probes, events made from those matches, must match as the Sigma rule says (probes()):
   for each value of the rule, an event that only that value decides, with it and without
   it; a value of a contains, startswith or endswith with its first or last character
@@ -570,15 +570,18 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
             if word == "benign" and n > most:
                 problems.append(f"{n} matches in the benign {entry['path']}, more than {most}")
 
-    cases = et.command_lines(root).get(name) or []
+    try:
+        cases = et.rule_lines(root, name)
+    except ValueError as e:
+        raise CannotTest(str(e)) from e
     if cases and category != PROCESS:
-        problems.append("tests/command_lines.yml has process command lines for a rule on other events")
+        problems.append(f"tests/command_lines/{name}.yml has process command lines for a rule on other events")
     elif cases:
         hits([Event(PROCESS, system, d, want) for d, want in cases], "command lines")
         found += [d for d, want in cases if want]
         counts["lines"] = len(cases)
     elif category == PROCESS:
-        notes.append("tests/command_lines.yml has no command lines for it")
+        notes.append(f"it has no command lines, tests/command_lines/{name}.yml")
     made, unprobed = probes(tree, category, system, found)
     hits(made, "probes")
     counts["probes"] = len(made)
@@ -616,8 +619,8 @@ def run(root: Path, tools, names: list[str]) -> int:
             print(f"::warning::{name}: {x}")
         for x in problems:
             fail(f"{name}: {x}")
-    for name in sorted((set(known) | set(et.command_lines(root))) - set(every)):
-        fail(f"{name} is in {KNOWN} or tests/command_lines.yml, but there is no such rule")
+    for name in sorted((set(known) | {p.stem for p in (root / "tests" / "command_lines").glob("*.yml")}) - set(every)):
+        fail(f"{name} is in {KNOWN} or tests/command_lines/, but there is no such rule")
     if not total["events"]:
         fail("no recorded event was tested")
     if not total["lines"] and not names:

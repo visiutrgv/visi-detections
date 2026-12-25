@@ -70,9 +70,11 @@ class Validate(unittest.TestCase):
 
     def test_text_that_does_not_belong(self):
         for bad in ("See https://x.example for it.", "See www.x.example.", "Match stratum+tcp://pool.",
-                    "See evil.example/x for how.", "See evil.example:8080/x.", "See evil.example?x=1.", "See 192.0.2.1/x.", "Use [this](//evil.example/x).", "Use [this](x)."):
+                    "See evil.example/x for how.", "See evil.example:8080/x.", "See evil.example?x=1.", "See 192.0.2.1/x.", "Use [this](//evil.example/x).", "Use [this](x).",
+                    "See file.io/x.", "See process.name/a/b.", "See user.name/evil.", "See user.name/path.example.", "See user.name/path/x.", "See evil.py/x.", "See evil.sh/x.", "See process.args.evil.example/x."):
             self.says("has a link", lesson=bad)
-        for fine in ("Edit tests/command_lines.yml.", "Is it in metadata.yaml? Then .pyp/node and ~/.cache/x.y/z too.", "Not 10.0.0.0/8, /etc/cron.d/x, python3.13/lib or $(cmd)."):
+        for fine in ("Edit tests/command_lines/x.yml.", "Elastic uses process.args/process.name here.", "Use process.name/args.", "Edit rule.yml/dataset.yml.", "Write node.js/npm in both.",
+                     "Is it in metadata.yaml? Then .pyp/node and ~/.cache/x.y/z too.", "Not 10.0.0.0/8, /etc/cron.d/x, python3.13/lib or $(cmd)."):
             self.assertEqual(lessons.bad_text(fine), [], fine)
         for bad in ("Ask @someone first.", "Write to me@x.example."):
             self.says("@ mention", why=bad)

@@ -6,11 +6,14 @@
     python tools/rule_check.py --all --json
 
 Needs pySigma (tools/requirements-s1.txt) and no log engine. It reads sigma/<rule>.yml,
-datasets/<rule>/dataset.yml and the rule's lines in tests/command_lines.yml.
+datasets/<rule>/dataset.yml and the rule's lines in tests/command_lines/<rule>.yml.
 
-An "error" fails the run; a "note" is something to look at. Only what is wrong whatever the
-rule is for is an error, and test lines that are missing, because the other checks need them. A rule may be right to break a check: say why in its dataset.yml, and
-the problems of that check are shown as waived:
+An "error" fails the run; a "note" is something to look at. A check that guesses must not
+block a good rule, so an error is only what running the rule shows (a line that comes out
+wrong, a filter that hides all the rule finds in a folder, a regex that does not end), an
+ATT&CK tag that upstream refuses, and missing test lines, which the other checks need. A
+rule may be right to break a check: say why in its dataset.yml, and the problems of that
+check are shown as waived:
 
     check_waivers:
       user-folder-filter: the filtered folder is written by root only
@@ -46,9 +49,12 @@ SHELLS = {"sh", "bash", "dash", "ash", "zsh", "ksh"}
 BUILTINS = {"kill", "echo", "test", "[", "printf", "pwd", "true", "false", "ulimit", "umask", "type", "read", "alias", "command", "export", "source", "eval", "history"}
 # Commands that only a shell can run, so that sudo or nohup before them does nothing.
 NO_PROGRAM = {"unset", "export", "history", "set", "source", ".", "ulimit", "umask", "alias", "unalias", "eval", "cd", "shopt", "declare", "typeset", "readonly", "local",
-              "trap", "exec", "fc", "jobs", "bg", "fg", "wait", "disown", "hash", "enable", "builtin", "let", "read", "shift", "return", "exit", "pushd", "popd"}
+              "trap", "exec", "fc", "jobs", "bg", "fg", "wait", "disown", "hash", "enable", "builtin", "let", "read", "shift", "return", "exit", "pushd", "popd", "dirs",
+              "compgen", "complete", "compopt", "bind", "caller", "suspend", "times", "getopts", "logout", "mapfile", "readarray", "break", "continue", "[[", ":",
+              "case", "select", "function", "coproc"}
 ANY = "visi-check"  # a name no rule looks for
 NAMES = (ANY, "user")  # names of a user or a file; the second also fits \w+ and [a-z]+
+UNKNOWN = (ANY, "user", "qzx7.bin")  # program names no rule looks for; one that takes any of them does not look for a shell
 # Folders where anyone who runs code as an ordinary user can write.
 USER_FOLDERS = {
     "linux": ["/tmp/", "/var/tmp/", "/dev/shm/", *(f"/home/{ANY}/{x}" for x in ("", ".cache/", ".config/", ".local/share/", ".local/bin/", "Downloads/"))],
@@ -101,10 +107,26 @@ class Rule:
 
     @cached_property
     def lines(self) -> list[tuple[dict, bool]]:
-        return engine().command_lines(self.root).get(self.name) or []
+        return engine().rule_lines(self.root, self.name)
 
-    def matches(self, event: dict) -> bool:
-        return engine().sigma_matches(self.tree, event)
+    @property
+    def file(self) -> str:
+        return f"tests/command_lines/{self.name}.yml"
+
+    def matches(self, event: dict, off=None) -> bool:
+        """Whether the rule matches; `off` is a part of its condition that is taken not to hold."""
+        ec, holds = engine().ec, engine().sigma_matches
+
+        def walk(c):
+            if c is off:
+                return False
+            if isinstance(c, ec.ConditionFieldEqualsValueExpression):
+                return holds(c, event)
+            if isinstance(c, ec.ConditionNOT):
+                return not walk(c.args[0])
+            return (all if isinstance(c, ec.ConditionAND) else any)(map(walk, c.args))
+
+        return walk(self.tree) if off is not None else holds(self.tree, event)
 
     @cached_property
     def values(self) -> list[tuple[str, object, bool]]:
@@ -199,9 +221,81 @@ def folder_as_program(rule: Rule):
         yield "note", message
 
 
+MOST = 400  # ways to match a rule that are tried
+
+
+def ways(tree) -> list[dict[str, list[str]]]:
+    """What can make a rule match, as {field: [the values asked for, with * for wildcards]} for each choice among its
+    alternatives. What stands under a "not" is left out, and so is a regex, which no text can be made from."""
+    ec = engine().ec
+
+    def walk(c) -> list[tuple]:
+        if isinstance(c, ec.ConditionFieldEqualsValueExpression):
+            return [((c.field, text),) if (text := literal(c.value)) else ()]
+        if isinstance(c, ec.ConditionNOT):
+            return [()]
+        if isinstance(c, ec.ConditionOR):
+            return [x for a in c.args for x in walk(a)][:MOST]
+        return [sum(x, ()) for x in itertools.islice(itertools.product(*map(walk, c.args)), MOST)]
+
+    out = []
+    for found in dict.fromkeys(walk(tree)):
+        out.append({})
+        for field, text in found:
+            out[-1].setdefault(field, []).append(text)
+    return out
+
+
+def last(path: str) -> str:
+    return re.split(r"[\\/]", path)[-1]
+
+
+def example(rule: Rule, way: dict[str, list[str]]) -> Probe:
+    """An event with the values that one way to match the rule asks for."""
+    event = Probe()
+    for field, texts in way.items():
+        texts = sorted(texts, key=lambda t: (t.startswith("*"), not t.endswith("*")))  # what must stand first, and last
+        if not field.endswith("Image"):
+            event[field] = " ".join(t.replace("*", "") for t in texts)
+            continue
+        path = "".join(texts).replace("*", "")
+        path += ANY if path.endswith(("/", "\\")) else ""
+        if texts[0].startswith("*") and len(re.findall(r"[\\/]", path)) < 2:  # only a file name: put it where programs are
+            path = ("C:\\Windows\\System32\\" if rule.windows else "/usr/bin/") + path.lstrip("\\/")
+        event[field] = path
+    return event
+
+
+def placed(field: str, event: Probe, line: bool, there: str) -> dict[str, list[Probe]]:
+    """The event with a file of the folder `there` in the field, written in the ways that come first to mind. `line`:
+    the event is a match line, not one made by example()."""
+    asked = dict.get(event, field)
+    if field.endswith("Image"):
+        names = [last(asked), asked.lstrip("\\/")] if asked else NAMES
+        return {"program": [Probe({**event, field: there + x}) for x in names]}
+    if field == "CurrentDirectory":
+        return {"folder": [Probe({**event, field: x}) for x in (there, there[:-1])]}
+    if line:  # the file in the place of a path that the line has, or at its end
+        spots = [m.span() for m in re.finditer(r"(?<=[\s=\"'])([A-Za-z]:)?[\\/][^\s\"']*", asked or "")]
+        spots = spots or [(len(asked or ""),) * 2]
+        return {"argument": [Probe({**event, field: asked[:a] + (" " if a == b else "") + there + x + asked[b:]}) for a, b in spots for x in NAMES]} if asked else {}
+    image = field.replace("CommandLine", "Image")
+    out = {"argument": [], "program": []}
+    for name in NAMES:
+        path = there + name
+        words = [last(event.get(image)), path]
+        if asked and asked.lower() not in " ".join(words).lower():
+            out["argument"] += [Probe({**event, field: " ".join(x)}) for x in ([words[0], asked, path], [*words, asked])]
+        else:
+            out["argument"].append(Probe({**event, field: " ".join(words)}))
+        if not dict.get(event, image):
+            out["program"].append(Probe({**event, image: path, field: f"{path} {asked or ''}".strip()}))
+    return out
+
+
 @check("user-folder-filter")
 def user_folder_filter(rule: Rule):
-    """error: a filter leaves out everything in a folder where the attacker can write too; note: a folder below one"""
+    """error: a filter leaves out everything the rule finds in a folder where the attacker can write too, tried with its values and match lines; note: it leaves out a part of that, or a folder below one"""
     ec, et = engine().ec, engine()
 
     def filters(c):
@@ -215,39 +309,61 @@ def user_folder_filter(rule: Rule):
     def leaves(c):
         return [c] if isinstance(c, ec.ConditionFieldEqualsValueExpression) else [x for a in c.args for x in leaves(a)]
 
-    def wanted(field):
-        """Values of a field that the rule itself asks for: those it names, and those of its match lines."""
-        mine = [v for f, v, negated in rule.values if f == field and not negated]
-        said = [text.replace("*", "") for v in mine if (text := literal(v))]
-        return list(dict.fromkeys([*said, *(e[field] for e, want in rule.lines if want and mine and field in e)]))
-
-    seen = set()
+    known = USER_FOLDERS["windows" if rule.windows else "linux"]
+    elsewhere = "D:\\visi\\" if rule.windows else "/opt/visi/"
     for c in filters(rule.tree):
         if et.sigma_matches(c, Probe()):
             continue  # it holds for an event that has nothing in it: not a filter on a folder
-        own = [folder(x.value) for x in leaves(c)]
-        known = USER_FOLDERS["windows" if rule.windows else "linux"]
-        fields = list(dict.fromkeys(x.field for x in leaves(c)))
-        for field in fields:
+        events = [(example(rule, way), False) for way in ways(rule.tree)]
+        capped = len(events) >= MOST
+        events += [(Probe(e), True) for e, want in rule.lines if want]
+        asks = leaves(c)
+        own = [x for leaf in asks if (x := folder(leaf.value)) and USER_FOLDER.search(x)]
+        for field in dict.fromkeys(x.field for x in asks):
             if field not in ("Image", "ParentImage", "CommandLine", "ParentCommandLine", "CurrentDirectory"):
                 continue
-            # What the filter asks of the other fields may be what the rule asks of them too, and then it narrows nothing.
-            others = [f for f in fields if f != field]
-            events = [dict(zip(others, x)) for x in itertools.islice(itertools.product(*([ANY, *wanted(f)] for f in others)), 500)]
-            words = [w for w in wanted(field) if not any(et.sigma_matches(c, Probe({**e, field: f"{w} {ANY}"})) for e in events)] if "CommandLine" in field else []
+            all_of, some_of, unclear = [], [], []  # (folder, an event that is left out, one that is still found)
+            for at in dict.fromkeys([*known, *own]):
+                if at in own and at not in known and any(at in x or x in at for x, *_ in all_of + some_of + unclear):
+                    continue
+                verdicts = []
+                for user in NAMES if ANY in at else NAMES[:1]:
+                    there = at.replace(ANY, user)
 
-            def hides(at):
-                paths = [at.replace(ANY, user) + name for user in NAMES for name in NAMES]
-                shapes = paths + ([f"{w} {x}" for w in [ANY, *words] for x in paths] + [f"{x} {w}" for w in words for x in paths] if "CommandLine" in field else [])
-                return any(et.sigma_matches(c, Probe({**e, field: x})) for e in events for x in dict.fromkeys(shapes))
+                    def by_folder(e) -> bool:
+                        """The filter holds, and what it asks of this field would not hold in another folder."""
+                        other = {**e, field: e[field].replace(there, elsewhere).replace(there[:-1], elsewhere)}
+                        return et.sigma_matches(c, e) and any(et.sigma_matches(x, e) and not et.sigma_matches(x, other) for x in asks if x.field == field)
 
-            for at in dict.fromkeys([*known, *(x for x in own if x and USER_FOLDER.search(x))]):
-                if not any(at in x for x in seen) and hides(at):
-                    seen.add(at)
-                    if at in known:
-                        yield "error", f"a filter on {field} leaves out everything in {at.replace(ANY, '<user>')}, where the attacker can write too; narrow it, or drop it and list the false positive"
-                    else:
-                        yield "note", f"a filter on {field} leaves out everything in {at}, which may be a folder where the attacker can write"
+                    tried: dict[str, list[Probe]] = {}
+                    for event, line in events:
+                        for kind, found in placed(field, event, line, there).items():
+                            tried.setdefault(kind, []).extend(found)
+                    for found in tried.values():
+                        out = [e for e in found if by_folder(e)]
+                        if not out:
+                            continue
+                        lost = [e for e in out if rule.matches(e, off=c)]
+                        still = next((e for e in found if rule.matches(e)), None) if lost else None
+                        verdicts.append((0 if lost and not still else 1 if lost else 2, (at, (lost or out)[0][field], still and still[field])))
+                if verdicts:
+                    how, what = min(verdicts, key=lambda x: x[0])
+                    (all_of, some_of, unclear)[how].append(what)
+
+            def named(found):
+                return ", ".join(x.replace(ANY, "<user>") for x, *_ in found)
+
+            below = [x for x in all_of + some_of + unclear if x[0] not in known]
+            all_of, some_of, unclear = ([x for x in found if x[0] in known] for found in (all_of, some_of, unclear))
+            if all_of:
+                yield "note" if capped else "error", (f"a filter on {field} leaves out everything the rule finds in {named(all_of)}, such as {all_of[0][1]!r}, and the attacker can write there too; "
+                                                      "narrow it, or drop it and list the false positive. If the rule does find something there, add a match line that shows it")
+            if some_of:
+                yield "note", f"a filter on {field} leaves out {some_of[0][1]!r}, and the attacker can write in {named(some_of)} too; the rule still finds {some_of[0][2]!r}"
+            if unclear:
+                yield "note", f"a filter on {field} leaves out what is in {named(unclear)}, where the attacker can write too; no match line shows what the rule finds there"
+            if below:
+                yield "note", f"a filter on {field} leaves out what is in {named(below)}, which may be a folder where the attacker can write"
 
 
 @check("shell-builtin")
@@ -356,23 +472,42 @@ def one_spaces(regex: str) -> list[tuple[list[str], list[str], bool]]:
 
 @check("single-space")
 def single_space(rule: Rule):
-    """error: a regex wants exactly one space, or one character of a class such as [= ], beside an option; note: one space between other words. Write \\s+"""
+    """note: a regex finds a line with one space and not the same line with two, beside an option or between words. Write \\s+"""
     sign = r"(?:--?|/)" if rule.windows else "--?"
     option = re.compile(rf"[\"']?{sign}[\w?{OTHER}]"), re.compile(rf"[\"']?{sign}[\w?{OTHER}][\w{OTHER}-]*")
+
+    def only_one(rx, before, after) -> list[tuple[str, str]]:
+        """The examples that match with one space here and not with two; none when any matches with both."""
+        out = []
+        for b, a in itertools.product(before, after):
+            for fill in ("x", "1", "/x"):
+                x, y = b.replace(OTHER, fill), a.replace(OTHER, fill)
+                if rx.search(f"{x} {y}"):
+                    if rx.search(f"{x}  {y}"):
+                        return []
+                    out.append((b, a))
+                    break
+        return out
+
     said = []
     for field, v, _ in rule.values:
         if not isinstance(v, engine().ec.SigmaRegularExpression) or "CommandLine" not in str(field):
             continue
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            rx = re.compile(str(v.regexp), re.I if v.flags else 0)
         for before, after, plain in one_spaces(str(v.regexp)):
-            pairs = [(b.split(" ")[-1], a.split(" ")[0]) for b in before for a in after]
+            shown = only_one(rx, before, after)
+            pairs = [(b.split(" ")[-1], a.split(" ")[0]) for b, a in shown]
             beside = [(b, a) for b, a in pairs if option[0].match(a) or option[1].fullmatch(b)]
             if beside:
-                said.append(("error", f"the regex on {field} wants exactly one space in {' '.join(beside[0])!r}; write \\s+"))
+                said.append(f"the regex on {field} wants exactly one space in {' '.join(beside[0])!r}; write \\s+")
             elif plain:  # "Program Files" in a path has one space
-                known = [(b.split(" ")[-1], a.split(" ")[0]) for b in before for a in after if b[-1:].strip(OTHER + " ") and a[:1].strip(OTHER + " ") and not re.search(r"[\\/]", b.split(OTHER)[-1])]
+                known = [(b.split(" ")[-1], a.split(" ")[0]) for b, a in shown if b[-1:].strip(OTHER + " ") and a[:1].strip(OTHER + " ") and not re.search(r"[\\/]", b.split(OTHER)[-1])]
                 if known:
-                    said.append(("note", f"the regex on {field} wants exactly one space in {' '.join(known[0])!r}; \\s+ also finds more"))
-    yield from dict.fromkeys(said)
+                    said.append(f"the regex on {field} wants exactly one space in {' '.join(known[0])!r}; \\s+ also finds more")
+    for message in dict.fromkeys(said):
+        yield "note", message
 
 
 @check("relative-path")
@@ -402,7 +537,7 @@ def single_reference(rule: Rule):
 
 @check("command-lines")
 def command_lines(rule: Rule):
-    """error: the rule does not do what its lines in tests/command_lines.yml say, or a rule on the command line has no match or no no_match line there"""
+    """error: the rule does not do what its lines in tests/command_lines/ say, or a rule on the command line has no match or no no_match line there"""
     for event, want in rule.lines:
         if rule.matches(event) != want:
             yield "error", f"{event['CommandLine']!r} is a {'match' if want else 'no_match'} line and {'does not match' if want else 'matches'}"
@@ -411,7 +546,7 @@ def command_lines(rule: Rule):
     have = {want for _, want in rule.lines}
     missing = [name for name, want in (("match", True), ("no_match", False)) if want not in have]
     if missing:
-        yield "error", f"no {' and no '.join(missing)} line in tests/command_lines.yml, so nothing shows which forms of the command the rule finds"
+        yield "error", f"no {' and no '.join(missing)} line in {rule.file}, so nothing shows which forms of the command the rule finds"
 
 
 SHELL_LINE = re.compile(r"((?:\S*busybox\s+)?\S+\s+(?:-\S+\s+)*?-[A-Za-z]*c\s+)(\S.*)", re.S)
@@ -439,13 +574,18 @@ def doubled(script: str) -> str:
     return "".join(x if n % 2 else x.replace(" ", "  ") for n, x in enumerate(re.split(r"(\"[^\"]*\"|'[^']*')", script)))
 
 
+def by_a_program(script: str) -> bool:
+    """Whether sudo or nohup could run it: not a word that only a shell knows, nor a redirect first."""
+    return simple(script) and not re.match(r"\d*[<>]|\(", script) and script.split()[0] not in NO_PROGRAM
+
+
 def boundary_variants(script: str) -> list[str]:
     """The same command where a shell runs it as well."""
     out = [f"true;{script}", f"true && {script}", f"true&&{script}", f"false||{script}", f"{script};true", f"{script}&&true", f"{script}|cat", f"{script} | cat",
            f"{script}&", f"({script})", f"x=$({script})"]
     out += [f"{q}{script}{q}" for q in "\"'" if q not in script]
     out += [f"x=`{script}`"] if "`" not in script else []
-    out += [f"{x} {script}" for x in ("sudo", "sudo -n", "nohup")] if simple(script) and script.split()[0] not in NO_PROGRAM else []
+    out += [f"{x} {script}" for x in ("sudo", "sudo -n", "nohup")] if by_a_program(script) else []
     return out
 
 
@@ -460,7 +600,7 @@ def text_variants(script: str) -> list[str]:
 
 @check("shell-variants")
 def shell_variants(rule: Rule):
-    """error: a command found in an sh -c line is missed with quotes, | & ; $( ) or backticks beside it, or sudo or nohup before it, or a rule on a shell has no such line; note: it is missed with two spaces, or found as text for echo or grep"""
+    """error: a command found in an sh -c line is missed with quotes, | & ; $( ) or backticks beside it, or sudo or nohup before it, or a rule on a shell has no match line for one; note: it is missed with two spaces, or found as text for echo or grep"""
     if rule.windows or rule.category != "process_creation":
         return
     lines = {(e["Image"], *found): e for e, want in rule.lines if want and rule.matches(e) and (found := script_of(e))}
@@ -478,9 +618,27 @@ def shell_variants(rule: Rule):
         yield "note", f"{spaced[0]!r} does not match, where a shell runs the same command with two spaces"
     if text:
         yield "note", f"{text[0]!r} matches too, where the command is only text"
-    shells = [n for f, v, negated in rule.values if f == "Image" and not negated and (n := file_name(v)) in SHELLS]
-    if shells and not lines:
-        yield "error", "the rule looks for a shell, and tests/command_lines.yml has no sh -c match line for it, so nothing shows that $(command), command|grep and the like are found"
+    if lines or not looks_for_a_shell(rule):
+        return
+    if any(want and last(e["Image"]) in SHELLS for e, want in rule.lines):
+        yield "note", f"no match line in {rule.file} is an sh -c line; if the rule finds a command that a shell runs, add one, so that $(command), command|grep and the like are tried"
+    else:
+        yield "error", f"the rule looks for a shell and {rule.file} has no match line for one, so nothing shows what it finds there; add an sh -c line"
+
+
+def looks_for_a_shell(rule: Rule) -> bool:
+    """The rule is on the command line, and one of its conditions on Image takes a shell and not any program."""
+    ec, holds = engine().ec, engine().sigma_matches
+
+    def leaves(c, negated=False):
+        if isinstance(c, ec.ConditionFieldEqualsValueExpression):
+            return [c] if c.field == "Image" and not negated else []
+        return [x for a in c.args for x in leaves(a, negated != isinstance(c, ec.ConditionNOT))]
+
+    def takes(c, names) -> bool:
+        return any(holds(c, {"Image": f + x}) for f in ("/usr/bin/", "/bin/") for x in names)
+
+    return any(f == "CommandLine" for f, _, _ in rule.values) and any(takes(c, SHELLS) and not takes(c, UNKNOWN) for c in leaves(rule.tree))
 
 
 SECONDS = 10  # for one text; a regex that takes this long will not end
@@ -565,6 +723,9 @@ class Clock:
 CLOCK = Clock()
 
 
+PADS = (" ", "\n", ";", "(", "{", "/", "1", "a", "'", ";/", "{/", "a/", "/a ", "-a ", "-c ", "a:", "a=", "; ", "1.", '{"path":"/a/b"},')
+
+
 def repeated_texts(rule: Rule) -> list[tuple[str, str, int]]:
     """(start, what is repeated, characters) of command lines that repeat an option or a word 40 times."""
     texts = set()
@@ -575,6 +736,7 @@ def repeated_texts(rule: Rule) -> list[tuple[str, str, int]]:
         starts.update({tokens[0] + " ", " ".join(tokens[:2]) + " "} if tokens else set())
         words.update(tokens[1:])
         words.update(" ".join(tokens[n:n + 2]) for n in range(1, len(tokens) - 1))
+    texts.update((start, pad, 40 * len(pad)) for start in ("", *starts) for pad in PADS)
     for word in words:
         texts.update((start, word + " ", 40 * (len(word) + 1)) for start in starts)
         texts.add(("", word, 40 * len(word)))
@@ -583,8 +745,7 @@ def repeated_texts(rule: Rule) -> list[tuple[str, str, int]]:
 
 def long_texts(rule: Rule, size: int) -> list[tuple[str, str, int]]:
     """Lines of so many characters: padding, the text of scripts and JSON, and each match line cut off after a word and padded."""
-    pads = [" ", "\n", ";", "(", "{", "/", "a", "'", ";/", "{/", "a/", "/a ", "-a ", "-c ", "a:", "a=", "; ", '{"path":"/a/b"},']
-    out = {(start, pad) for start in ("", "sh -c ", "sh -c x;") for pad in pads}
+    out = {(start, pad) for start in ("", "sh -c ", "sh -c x;") for pad in PADS}
     for event, want in rule.lines:
         words = event["CommandLine"].split() if want else []
         out.update((" ".join(words[:n]), pad) for n in range(1, len(words) + 1) for pad in " \n")
@@ -626,9 +787,9 @@ def problems(root: Path, path: Path) -> list[dict]:
 
     try:
         rule = Rule(root, path)
-        rule.values
+        rule.values, rule.lines
     except Exception as e:  # pySigma has many ways to refuse a rule; this one is told about it
-        add("readable", "error", f"the rule cannot be read: {' '.join(str(e).split())[:300]}")
+        add("readable", "error", f"the rule or its test lines cannot be read: {' '.join(str(e).split())[:300]}")
         return out
     waivers = rule.dataset.get("check_waivers") or {}
     if not isinstance(waivers, dict):

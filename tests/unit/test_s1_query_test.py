@@ -8,6 +8,7 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -77,7 +78,9 @@ class Repo(unittest.TestCase):
         p.write_text(text, encoding="utf-8", newline="\n")
 
     def lines(self, doc: dict) -> None:
-        self.write("tests/command_lines.yml", yaml.safe_dump(doc))
+        shutil.rmtree(self.root / "tests" / "command_lines", ignore_errors=True)
+        for name, x in doc.items():
+            self.write(f"tests/command_lines/{name}.yml", yaml.safe_dump(x))
 
     def rule(self, tp: list[str], benign: list[str], text: str = sigma("process_creation", {"Image|endswith": "/curl"}), query: str = CURL, **limits) -> None:
         self.write("sigma/r.yml", text)

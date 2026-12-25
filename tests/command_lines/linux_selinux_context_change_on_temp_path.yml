@@ -1,0 +1,12 @@
+match:
+  - [/usr/bin/chcon, "chcon -t bin_t /tmp/x/drop"]
+  - [/usr/bin/chcon, "/usr/bin/chcon --reference=/usr/sbin/sshd  /var/tmp/.k/sshd"]
+  - [/usr/bin/runcon, "runcon -t unconfined_t /dev/shm/.rk"]
+  - [/usr/bin/setfattr, "setfattr -n security.selinux -v system_u:object_r:bin_t:s0 /tmp/x"]
+no_match:
+  - [/usr/bin/chcon, "/usr/bin/chcon -t bin_t ./drop"] # after cd /tmp/x: not covered, and the rule says so
+  - [/usr/bin/chcon, "chcon -Rt container_file_t /tmp/build-cache"]
+  - [/usr/bin/chcon, "chcon -R -t httpd_sys_content_t /srv/www/html"]
+  - [/tmp/.b/chcon, "/tmp/.b/chcon --help"]
+  - [/usr/bin/setfattr, "setfattr -n user.comment -v test /tmp/x"]
+  - [/usr/bin/ls, "ls -Z /tmp/x"]

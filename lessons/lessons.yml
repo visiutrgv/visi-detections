@@ -426,7 +426,7 @@
 - id: test-lines-first
   lesson: >-
     Before a rule is offered, write match and no_match command lines for each branch in
-    tests/command_lines.yml, with sh -c forms and near misses, and run tools/rule_check.py on it.
+    tests/command_lines/, with sh -c forms and near misses, and run tools/rule_check.py on it.
   why: >-
     Two reviewers found the same gap in a rule that had no such lines. Its recordings passed,
     because they held only the one form the emulation used.
@@ -442,7 +442,7 @@
   lesson: >-
     After you tighten or rewrite a regex, run the old and the new one on many real forms of the
     command and compare. Every true form the old one caught must still match, or the rule says why
-    not. Add the forms to tests/command_lines.yml.
+    not. Add the forms to its file in tests/command_lines/.
   why: >-
     Our rewrite of the ESXi check passed its test lines but lost 18 real ways to run vmware -v that
     the old regex caught, such as case x in x) vmware -v, ssh host vmware -v and bash -O extglob -c.

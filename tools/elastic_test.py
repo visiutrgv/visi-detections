@@ -14,7 +14,7 @@ tools/upstream_build.py needs before it says that a query was run):
 
 - every regular expression of the rules, and a list of awkward ones, must match
   the same command lines as Python's re does
-- the command lines of tests/command_lines.yml must match, or not, as written there
+- the command lines of tests/command_lines/ must match, or not, as written there
 - every rule must select the same events as pySigma's reading of it (evaluated
   here in Python) over all recordings of its platform together
 
@@ -174,12 +174,41 @@ def sigma_matches(c, d: dict) -> bool:
     return have.lower() == str(v).lower()
 
 
+def rule_lines(root: Path, name: str) -> list[tuple[dict, bool]]:
+    """tests/command_lines/<rule>.yml as [(event, whether it must match)]; a rule without the file has no lines.
+
+    match:
+      - [/usr/bin/dash, "sh -c vmware -v"]
+      - [/usr/bin/curl, "curl -s x", {ParentImage: /usr/sbin/nginx}]    # other Sysmon fields the rule needs
+    no_match:
+      - [/usr/bin/dash, "sh -c vmware-checkvm"]
+    """
+    path = root / "tests" / "command_lines" / f"{name}.yml"
+    if not path.is_file():
+        return []
+
+    def text(v) -> bool:
+        return isinstance(v, str) and bool(v)
+
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(doc, dict) or set(doc) - {"match", "no_match"} or not all(isinstance(x, list) for x in doc.values() if x is not None):
+        raise ValueError(f"tests/command_lines/{path.name} must hold two lists, match and no_match")
+    out = []
+    for kind in ("match", "no_match"):
+        for x in doc.get(kind) or []:
+            more = x[2] if isinstance(x, list) and len(x) == 3 else {}
+            if not isinstance(x, list) or len(x) not in (2, 3) or not all(map(text, x[:2])) or not isinstance(more, dict) or not all(map(text, more)) or not all(isinstance(v, (str, int)) for v in more.values()):
+                raise ValueError(f"tests/command_lines/{path.name}: {x!r} must be [image, command line] or [image, command line, {{Field: value}}]")
+            if {"Image", "CommandLine"} & set(more):
+                raise ValueError(f"tests/command_lines/{path.name}: {x!r} gives the image or the command line twice")
+            out.append(({"Image": x[0], "CommandLine": x[1], "UtcTime": "2026-01-01 00:00:00.000",
+                         **{k: str(v).lower() if isinstance(v, bool) else str(v) for k, v in more.items()}}, kind == "match"))
+    return out
+
+
 def command_lines(root: Path) -> dict[str, list[tuple[dict, bool]]]:
-    """tests/command_lines.yml: {rule: [(event, whether it must match)]}."""
-    path = root / "tests" / "command_lines.yml"
-    doc = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return {name: [({"Image": image, "CommandLine": line, "UtcTime": "2026-01-01 00:00:00.000"}, kind == "match")
-                   for kind in ("match", "no_match") for image, line in x.get(kind) or []] for name, x in (doc or {}).items()}
+    """The lines of every rule that has some: {rule: [(event, whether it must match)]}."""
+    return {p.stem: rule_lines(root, p.stem) for p in sorted((root / "tests" / "command_lines").glob("*.yml"))}
 
 
 def expressions(c) -> set[tuple[str, bool]]:

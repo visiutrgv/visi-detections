@@ -29,7 +29,7 @@ confident bot has been wrong before, and so has our own reply.
 
 ## 3. Fix it once, everywhere
 
-1. Add the proving case to `tests/command_lines.yml` and see it fail.
+1. Add the proving case to `tests/command_lines/<rule>.yml` and see it fail.
 2. Fix `sigma/`, and the Splunk version with it. Convert again.
 3. Search the other rules for the same fault: `git grep` for the pattern, then
    `python tools/rule_check.py --all`.

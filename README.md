@@ -74,7 +74,7 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
 2. **SentinelOne conversion is current.** `tools/s1_convert.py --check` fails if
    `sentinelone/` was not regenerated after a Sigma change. `tools/s1_query_test.py`
    then runs each converted query, with SentinelOne's own offline linter and evaluator,
-   over the same recordings and the lines of `tests/command_lines.yml`, where it must find
+   over the same recordings and the lines of `tests/command_lines/<rule>.yml`, where it must find
    exactly the events the Sigma rule finds, and over events made from those: one for each
    value of the rule, near misses (also a value with its first or last character missing),
    other case, the other system and another event type. Two [differences in case](sentinelone/README.md#testing-on-a-tenant) are accepted
@@ -154,10 +154,27 @@ python tools/rule_check.py --all                                   # what CI run
 python tools/lessons.py show --stage write
 ```
 
-An error fails CI, a note does not. A process creation rule on the command line needs match and
-no_match lines in `tests/command_lines.yml`, and an `sh -c` match line if it looks for a shell:
-without them the checks have nothing to try, so that is an error too. A rule that is right to break a check says why in its
-`dataset.yml`, under `check_waivers: {check: reason}`.
+An error fails CI, a note does not. Only what running the rule shows is an error, such as a
+command that a match line finds and that is missed in `$( )`; a guess is a note. A rule that is
+right to break a check says why in its `dataset.yml`, under `check_waivers: {check: reason}`.
+
+### Command lines a rule must match, or not
+
+A process creation rule on the command line needs them, or the checks have nothing to try: that
+is an error too. They are in `tests/command_lines/<rule>.yml`, one file per rule, and run against
+the Sigma rule and its Splunk, SentinelOne and Elastic versions. Each is the image and the
+command line, and the other Sysmon fields the rule looks at, if any:
+
+```yaml
+match:
+  - [/usr/bin/dash, "sh -c vmware -v"]
+  - [/usr/bin/dash, "sh -c id", {ParentImage: /usr/sbin/nginx}]
+no_match:
+  - [/usr/bin/dash, "sh -c vmware-checkvm"]
+```
+
+A rule that looks for a shell needs a match line for one, best an `sh -c` line. A rule without the
+file has no lines.
 
 Tags use the newest ATT&CK release, as SigmaHQ's validators do; `tools/elastic_convert.py`
 translates them to v18, which Elastic still uses. `tools/attack_data.py` fetches a new release.

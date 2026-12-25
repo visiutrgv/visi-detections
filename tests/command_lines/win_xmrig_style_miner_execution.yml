@@ -1,0 +1,15 @@
+match:
+  - ['C:\Tools\miner.exe', "miner.exe -o 192.0.2.1:3333 -u wallet"]
+  - ['C:\Tools\miner.exe', "miner.exe -o  192.0.2.1:3333 -u wallet"]
+  - ['C:\Tools\miner.exe', "miner.exe --url   192.0.2.1:3333 -u wallet"]
+  - ['C:\Tools\miner.exe', 'miner.exe -o "192.0.2.1:3333" -u wallet']
+  - ['C:\Users\Public\m.exe', "m.exe -o  192.0.2.1:8099 -u wallet"]
+  - ['C:\Tools\xmrig.exe', 'xmrig.exe --config=C:\x.conf']
+no_match:
+  - ['C:\Users\Public\a.exe', 'a.exe -o  C:\out\x.txt -u me']
+  - ['C:\Tools\miner.exe', "miner.exe -o 192.0.2.1:8099 -u wallet"]
+  - ['C:\Tools\xmrig.exe', "xmrig.exe --version"]
+  - ['C:\Tools\xmrig.exe2', "xmrig.exe2 -c x.json"]
+  - ['C:\Tools\xmrig.exe.bak', "xmrig.exe.bak -c x.json"]
+  - ['C:\Tools\notxmrig.exe', "notxmrig.exe -c x.json"]
+  - ['C:\Tools\notxmrig.exe.bak', "notxmrig.exe.bak -c x.json"]

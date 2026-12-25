@@ -31,6 +31,10 @@ REQUIRED = ("id", "lesson", "why", "stage", "targets", "source", "learned", "fro
 OPTIONAL = ("platforms", "check")
 LIMIT = {"lesson": 300, "why": 400}
 SOURCE = re.compile(r"https://github\.com/[A-Za-z0-9][\w.-]*/[\w.-]+(/[\w./-]*)?(#[\w-]+)?", re.A)
+# Not links: Elastic's fields as in process.args/process.name, and rule.yml/dataset.yml (no such top-level domains; .py and .sh are countries).
+PART = r"(?:args|name|path|command_line|executable|extension|type|action|category|address|ip|port|parent)"
+FIELD = rf"(?:process|file|host|event|user|source|destination|network|dns|registry)(?:\.{PART})+"
+NO_LINK = re.compile(rf"(?<![\w./~-])(?:{FIELD}(?=/(?:{FIELD}|{PART})(?![\w/?#:.-]\w|/))|[\w.-]+\.(?:ya?ml|js|json|conf|toml|txt|log)(?=/[\w.-]+(?![\w/?#:])))")
 # evil.example/x, evil.example:80/x, evil.example?x and 192.0.2.1/x, but not .pyp/node, ~/.cache/x or 10.0.0.0/8
 HOST = re.compile(r"(?<![\w./~-])(([\w-]+\.)+[^\W\d_]{2,}|\d+(\.\d+){3}(?!/\d{1,2}\b))(:\d+)?(/|[?#]\w)")
 ALIKE = 0.85  # how much of two lessons may be the same text
@@ -68,7 +72,7 @@ def bad_text(text) -> list[str]:
         out.append(f"has a line break or a character that cannot be seen (U+{ord(hidden[0]):04X})")
     if text != text.strip() or "  " in text:
         out.append("has extra spaces")
-    if re.search(r"//|\]\(|\bwww\.|\bmailto:", text, re.I) or HOST.search(text):
+    if re.search(r"//|\]\(|\bwww\.|\bmailto:", text, re.I) or HOST.search(NO_LINK.sub("x", text)):
         out.append("has a link; links go in source")
     if re.search(r"@\w", text):
         out.append("has an @ mention or an address")
