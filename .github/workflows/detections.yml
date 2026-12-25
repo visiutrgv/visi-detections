@@ -30,6 +30,10 @@ jobs:
           /tmp/s1/bin/python tools/s1_convert.py --check
           /tmp/s1/bin/python -m unittest tests.unit.test_s1_convert tests.unit.test_s1_drafted_keys -v
       # SentinelOne's linter and evaluator, cloned at the commit in the script; AGPL, so not kept here.
+      - name: Lessons are valid, and no rule repeats a mistake a review found
+        run: |
+          /tmp/s1/bin/python tools/lessons.py validate
+          /tmp/s1/bin/python tools/rule_check.py --all
       - name: The SentinelOne queries match as the Sigma rules do, on the recordings and on events made from them
         run: |
           /tmp/s1/bin/python tools/s1_query_test.py --ai-siem /tmp/ai-siem
@@ -40,10 +44,6 @@ jobs:
             echo "::error::tests of tools/s1_query_test.py were skipped; they need the converter and AI_SIEM"
             exit 1
           fi
-      - name: Lessons are valid, and no rule repeats a mistake a review found
-        run: |
-          /tmp/s1/bin/python tools/lessons.py validate
-          /tmp/s1/bin/python tools/rule_check.py --all
       - name: Both parts of each Splunk search agree with its Sigma rule, on its command lines and recordings
         run: /tmp/s1/bin/python tools/splunk_lines.py --all
       - name: Emulations pass the lint (tools/emulation_lint.py)
