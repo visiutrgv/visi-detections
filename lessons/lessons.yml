@@ -513,3 +513,12 @@
     - https://github.com/MicrosoftDocs/sysinternals/blob/94dbc69d328beed450333f59312f2be6739fe1c9/sysinternals/downloads/sysmon.md
   learned: 2026-12-25
   from: own-test
+
+- id: "estimate-alert-volume-sentinelone-real"
+  lesson: "When you estimate alert volume for a SentinelOne real-time STAR rule, count alerts per storyline, not per matching event: matches that share one source storyline raise a single alert. Say so in the tuning note, and give event and alert counts apart."
+  why: "A tenant test showed four matching events under one parent producing a single alert, because real-time alerts are grouped by source storyline. The rule's notes had not said how many alerts one loader run would raise, which also bears on severity."
+  stage: write
+  targets: [ai-siem]
+  source: ["https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6472661696"]
+  learned: 2026-12-25
+  from: other
