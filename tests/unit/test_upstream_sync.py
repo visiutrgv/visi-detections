@@ -144,7 +144,7 @@ class Sync(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("::warning title=Out of step with Sentinel-One/ai-siem::linux_both: linux_both.conf: both changed, metadata.yaml: both changed", out)
         self.assertNotIn("::linux_open", out)
-        self.assertEqual(self.run_main("--fail")[0], 1)  # the clone is there already: it is updated
+        self.assertEqual(self.run_main("--fail", "linux_both")[0], 1)  # the clone is there already: it is updated
         self.assertEqual(self.run_main("--fail", "linux_theirs_edited")[0], 1)
         with self.assertRaises(SystemExit) as e:
             self.run_main("linux_open")
