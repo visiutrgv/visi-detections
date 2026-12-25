@@ -168,7 +168,7 @@
     tests, and say so in the tuning note.
   why: >-
     In a tenant test, the sudo and systemd-run processes that started each miner stand-in matched as
-    well as the stand-in, and our note did not mention it.
+    well as the stand-in. Our note named only nohup and runuser.
   stage: write
   targets: [all]
   platforms: [linux]
@@ -180,17 +180,19 @@
   lesson: >-
     Applets and links change the reported program: BusyBox runs killall as /bin/busybox, and
     Debian's pkill is a link to pgrep. For each command in the rule, cover those images with a
-    condition on the first word of the command line.
+    condition on the first word of the command line, or on the word after busybox.
   why: >-
-    The process purge rule missed killall run as a BusyBox applet. On Debian pkill is reported with
-    the image pgrep, so a condition on the image alone misses it.
+    The process purge rule missed killall run as a BusyBox applet, through a link or as busybox
+    killall. On Debian pkill is reported with the image pgrep, so a condition on the image alone
+    misses it. We found both, and a maintainer confirmed them.
   stage: write
   targets: [all]
   platforms: [linux]
   source:
     - https://github.com/Sentinel-One/ai-siem/pull/187#pullrequestreview-6486955459
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
   learned: 2026-12-23
-  from: maintainer
+  from: own-test
 - id: regex-backtracking
   lesson: >-
     Write a repeated group in a regex so that each word can match in only one way. Two alternatives
@@ -208,17 +210,20 @@
   from: own-test
 - id: command-position
   lesson: >-
-    Match a command where a shell or the system runs it, not as text anywhere in the line. The same
-    words after echo, grep or pgrep -f must not match.
+    Match a common word such as kill only where a shell or the system runs it, not as text after
+    echo, grep or pgrep -f. For a rare command use a simple boundary pattern and list such text as a
+    false positive: working out how a shell runs it loses real forms.
   why: >-
-    Substring conditions made pgrep -f 'pkill xmrig' count as killing a process, although it only
-    searches for the text.
+    Substring conditions made pgrep -f 'pkill xmrig' count as killing a process. For the rare
+    vmware -v the opposite failed: a regex for command position missed it after ssh, chroot, a
+    redirect or timeout -s KILL, which a simple boundary finds.
   stage: write
   targets: [all]
   platforms: [linux]
   check: shell-variants
   source:
     - https://github.com/elastic/detection-rules/pull/7415#discussion_r5040328077
+    - https://github.com/Sentinel-One/ai-siem/pull/191
   learned: 2026-12-24
   from: bot
 - id: shell-builtins
@@ -431,5 +436,20 @@
   source:
     - https://github.com/Sentinel-One/ai-siem/pull/191#pullrequestreview-6501482087
     - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+  learned: 2026-12-24
+  from: own-test
+- id: compare-old-and-new
+  lesson: >-
+    After you tighten or rewrite a regex, run the old and the new one on many real forms of the
+    command and compare. Every true form the old one caught must still match, or the rule says why
+    not. Add the forms to tests/command_lines.yml.
+  why: >-
+    Our rewrite of the ESXi check passed its test lines but lost 18 real ways to run vmware -v that
+    the old regex caught, such as case x in x) vmware -v, ssh host vmware -v and bash -O extglob -c.
+    Only a comparison of the two showed it.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/191
   learned: 2026-12-24
   from: own-test
