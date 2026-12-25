@@ -1,8 +1,8 @@
 name: Linux XMRig-Style Miner Execution
 id: 0e3bfdf0-d9a0-47be-a963-45e221f6a5f4
-version: 4
+version: 5
 creation_date: '2026-12-15'
-modification_date: '2026-12-23'
+modification_date: '2026-12-24'
 author: Damian Villarreal, VISI
 status: experimental
 type: TTP
@@ -48,7 +48,7 @@ drilldown_searches:
       earliest_offset: 7d
       latest_offset: "0"
 finding:
-    title: A process with XMRig-style miner arguments was started on $dest$.
+    title: 'A process with XMRig-style miner arguments was started on [$dest$].'
     entity:
         field: dest
         type: system
