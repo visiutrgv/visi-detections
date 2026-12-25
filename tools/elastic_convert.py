@@ -70,7 +70,7 @@ FIELDS = {
 }
 # Programs that may get a whole command as one argument: an option in it is no element of process.args.
 TAKES_COMMAND = {"sh", "bash", "dash", "ash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "busybox", "toybox", "su", "sudo", "runuser", "doas",
-                 "ssh", "script", "watch", "xargs", "parallel", "env", "timeout", "nohup", "setsid", "systemd-run", "tmux", "screen", "eval", "find",
+                 "ssh", "script", "flock", "pwsh", "watch", "xargs", "parallel", "env", "timeout", "nohup", "setsid", "systemd-run", "tmux", "screen", "eval", "find",
                  "perl", "ruby", "node", "php", "lua", "awk", "gawk", "expect", "crontab", "at", "docker", "podman", "kubectl", "nsenter", "chroot"}
 BASENAME = {"process.executable": "process.name", "process.parent.executable": "process.parent.name"}
 # Fields that not every data source of the rule has; EQL's ? makes a missing one null instead of an error.

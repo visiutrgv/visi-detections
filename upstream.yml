@@ -28,7 +28,8 @@
     linux_xmrig_style_miner_execution: >-
       A miner started with XMRig's own options or a mining pool, also when the binary was renamed.
     win_xmrig_style_miner_execution: >-
-      The same for Windows, plus a pool on any port when the program runs from a user-writable folder.
+      The same for Windows, plus a pool on any port when the program runs from a usual drop folder
+      (Temp, Roaming, Public, ProgramData, PerfLogs).
       I tested it with Sysmon data only, not with the other sources it lists.
     linux_python_hidden_extensionless_script: >-
       Python running a hidden script without an extension from a home directory, the way BeaverTail

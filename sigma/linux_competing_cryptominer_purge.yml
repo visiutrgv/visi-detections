@@ -51,7 +51,7 @@ detection:
     # The command has to stand where a shell runs one (after -c, ; & | ( { or a backtick, or
     # after sudo, xargs, then, do...), so "echo pkill xmrig" does not match.
     selection_killer_shell_cmd:
-        CommandLine|re: '(^(\S*busybox\s+)?\S+(\s+-\S+)*\s+-[a-z]*c|[;&|(\x60{]|\s(sudo|xargs|then|do|else|nohup|exec))(\s+-\S+)*\s*[\x22\x27]?\s*(/\S*/)?(pkill|killall|kill)\s'
+        CommandLine|re: '(^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c|[;&|(\x60{]|[\s;&|(\x60{\x22\x27](sudo|then|do|else|nohup|exec|command|!|xargs(\s+-[IEdLnPs]\s+[^\s-]\S*|\s+-\S+)*))(\s+-\S+)*\s*[\x22\x27]?\s*(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27]|$)'
     selection_rival:
         CommandLine|contains:
             - 'kdevtmpfsi'
@@ -90,6 +90,7 @@ falsepositives:
     - Incident response or clean-up scripts that remove miners (real miner activity, but authorized); allow-list them by script path or parent process
     - An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or cpuminer/minerd)
     - Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing; allow-list them by parent process or path
+    - A shell line that signals another process and also names a listed miner or pool, for example one that reloads a service with kill -HUP and then greps a log for xmrig
 level: high
 x_expected_alert_scenario: A dropper on a compromised Linux server runs pkill or killall against kinsing, kdevtmpfsi, xmrig or similar rival miners, or stops c3pool_miner.service, before installing its own miner.
 x_tuning: >-
@@ -100,4 +101,4 @@ x_tuning: >-
     A real dropper may give a different count. Kill lists whose names are not in this
     rule, or that kill by mining-pool port or by PIDs read from hidden files, need a
     separate rule.
-x_performance_impact: Low - string matching on process creation events, filtered first on the pkill, killall, kill, pgrep, busybox, shell or systemctl image.
+x_performance_impact: Low - an image check first (pkill, killall, kill, pgrep, busybox, a shell or systemctl), then string matching; shell, pgrep and BusyBox command lines also go through one regular expression each.

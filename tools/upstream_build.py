@@ -750,9 +750,9 @@ def count(n: int, thing: str) -> str:
 
 
 def bundle_credit(drafted: list[str]) -> str:
-    """drafted: the names of those an AI model wrote first."""
+    """One sentence for all: naming only the drafted ones would say that no AI helped with the others."""
     return "Prepared by VISI's detection tooling." + (
-        f" First drafted with Claude, an AI model, then tested on the lab range and approved by a person: {'; '.join(drafted)}." if drafted else "")
+        " I wrote these with help from Claude, an AI model, and tested them on lab recordings." if drafted else "")
 
 
 def attack_data_bundle(b: Bundle, parts: list[Submission], twin: Bundle | None) -> str:

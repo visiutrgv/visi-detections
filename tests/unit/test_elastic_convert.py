@@ -69,7 +69,7 @@ class Values(unittest.TestCase):
         for image, expression in (("/vmware", r"\s-v"), ("/vmware", r"-v(\s|$)"), ("/vmware", r"\s-v\s"), ("/vmware", r"\s-v+(\s|$)"), ("/vmware", r"\s-v.(\s|$)"),
                                   ("/vmware", r"\s-h\s+ssh(\s|$)"), ("/vmware", r"\s(/tmp)(\s|$)"), ("/vmware", r"\s-v(\s|;|$)"), ("/vmware", r"\s-\w(\s|$)"),
                                   ("vmware", r"\s-v(\s|$)"), ("/sh", r"\s-v(\s|$)"), ("['/x', '/bash']", r"\s-v(\s|$)"), ("/busybox", r"\s-v(\s|$)"),
-                                  ("/python3", r"\s-v(\s|$)"), ("/py*", r"\s-v(\s|$)")):
+                                  ("/python3", r"\s-v(\s|$)"), ("/flock", r"\s-v(\s|$)"), ("/pwsh", r"\s-v(\s|$)"), ("/py*", r"\s-v(\s|$)")):
             self.assertIn("process.command_line regex", q(image, expression), (image, expression))
         self.assertIn("process.command_line regex", q("'\\x.exe'", r"\s-v(\s|$)", product="windows"))
         self.assertIn("process.command_line regex", query("s:\n    CommandLine|re: '\\s-v(\\s|$)'"))

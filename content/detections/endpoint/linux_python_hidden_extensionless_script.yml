@@ -22,7 +22,7 @@ search: |-
          Processes.user_id Processes.vendor_product
     | `drop_dm_object_name(Processes)`
     | regex process_path="/python[23]?(\.[0-9]+)?$"
-    | regex process="^\S+\s+((-[bBdEiIOPqRsSuvx]+|-[bBdEiIOPqRsSuvx]*[WX]\s*[^\s/-]\S*)\s+)*\x22?(/home/[^/\s]+|/root)/\.[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?\x22?\s*$"
+    | regex process="^\S+\s+((-[bBdEiIOPqRsStuvx]+|-[bBdEiIOPqRsStuvx]*[WX]\s*[^\s/-]\S*)\s+)*\x22?(/home/[^/\s]+|/root)/\.[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)?\x22?\s*$"
     | `security_content_ctime(firstTime)`
     | `security_content_ctime(lastTime)`
     | `linux_python_hidden_extensionless_script_filter`

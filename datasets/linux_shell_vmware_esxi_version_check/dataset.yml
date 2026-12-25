@@ -35,7 +35,7 @@ s1_tenant_test:
   result: pass
   by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#191
   notes: >-
-    Real-time Custom Detection rule on a SentinelOne lab tenant, with harmless stand-ins on a
+    Custom Detection rule on a SentinelOne lab tenant, with harmless stand-ins on a
     Linux endpoint. All 4 positive events matched and a live alert was raised (sh -c with
     vmware -v on a host with no vmware binary, a binary named vmware run with -vl, and
     bash -c with a full path, which matched on the shell and on the child). vmware-toolbox-cmd,
