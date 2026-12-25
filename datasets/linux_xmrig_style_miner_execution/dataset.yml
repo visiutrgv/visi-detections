@@ -34,8 +34,9 @@ s1_tenant_test:
     xmrig -c config.json, -h ssh, modprobe msr allow_writes=on, and a stratum+ssl URL),
     and the sudo and systemd-run processes that launched them matched too. A curl run
     with -o and -u did not match. Over the 30 days before the test the query matched
-    nothing on the lab tenant (about 12,000 Linux process starts). Since the test the
-    query's regexes, the -h ssh branch and the pool host:port, use matches:matchcase, so
-    -H ssh no longer matches; stratum+udp is gone and the newer pool ports were added.
-    The query changed again on 2026-12-23, also after that test: xmrig's config file may have
+    nothing on the lab tenant (about 12,000 Linux process starts). The maintainer ran the
+    query again after its regexes became matches:matchcase, stratum+udp was removed and the
+    newer pool ports were added: -o host:13333 -u wallet and -h ssh matched and raised live
+    alerts, and -H ssh and a stratum+udp URL did not match.
+    The query changed after both tests and has not run on a tenant since: xmrig's config file may have
     any name, and more than one space may follow -o, --url and -h.
