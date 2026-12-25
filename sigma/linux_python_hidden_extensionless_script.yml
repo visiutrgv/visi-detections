@@ -27,7 +27,7 @@ references:
     - https://blog.talosintelligence.com/beavertail-and-ottercookie/
 author: Damian Villarreal (VISI)
 date: 2026-12-15
-modified: 2026-12-23
+modified: 2026-12-24
 tags:
     - attack.execution
     - attack.t1059.006
