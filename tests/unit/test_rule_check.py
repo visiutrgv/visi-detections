@@ -1,0 +1,211 @@
+"""tools/rule_check.py: each check on a rule that breaks it and on one that does not."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import rule_check as rc  # noqa: E402
+
+SHELL = {"Image|endswith": ["/sh", "/bash"]}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def found(self, detection: dict, condition: str = "all of selection*", product: str = "linux", match=(), no_match=(), dataset=None, **top) -> list[dict]:
+        name = f"{'win' if product == 'windows' else 'linux'}_a_test"
+        rule = {"title": "A", "id": "9823ab98-22b5-4b11-9afb-f8c40571f3e8", "status": "experimental", "description": "Finds it.",
+                "references": ["https://a.example/", "https://b.example/"], "tags": ["attack.discovery", "attack.t1082"],
+                "logsource": {"product": product, "category": "process_creation"}, "detection": {**detection, "condition": condition}, "level": "medium", **top}
+        files = {f"sigma/{name}.yml": rule, "tests/command_lines.yml": {name: {"match": [list(x) for x in match], "no_match": [list(x) for x in no_match]}},
+                 f"datasets/{name}/dataset.yml": dataset or {}}
+        for path, data in files.items():
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        return rc.problems(self.root, self.root / "sigma" / f"{name}.yml")
+
+    def said(self, check: str, *args, **kw) -> list[tuple[str, str]]:
+        return [(x["severity"], x["message"]) for x in self.found(*args, **kw) if x["check"] == check]
+
+    def one(self, severity: str, text: str, said: list[tuple[str, str]]):
+        self.assertEqual([s for s, _ in said], [severity], said)
+        self.assertIn(text, said[0][1])
+
+
+class OurRules(unittest.TestCase):
+    def test_no_errors(self):
+        for p in sorted((ROOT / "sigma").glob("*.yml")):
+            with self.subTest(rule=p.stem):
+                self.assertEqual([x["message"] for x in rc.problems(ROOT, p) if x["severity"] == "error" and not x["waived"]], [])
+
+
+class Tags(Case):
+    D = {"selection": {"CommandLine|contains": "x"}}
+
+    def test_good_ones(self):
+        for tags in (["attack.discovery", "attack.t1082"], ["attack.defense-impairment", "attack.t1222.002", "attack.t1685"],
+                     ["attack.discovery", "attack.t1082", "attack.g0032", "attack.s0002", "cve.2026-1"]):
+            self.assertEqual(self.said("attack-tags", self.D, tags=tags), [])
+
+    def test_bad_ones(self):
+        self.one("error", "add attack.discovery, a tactic of t1082", self.said("attack-tags", self.D, tags=["attack.impact", "attack.t1082"]))
+        self.one("error", "attack.t1685 in its place", self.said("attack-tags", self.D, tags=["attack.t1562.001"]))
+        self.one("error", "not a technique", self.said("attack-tags", self.D, tags=["attack.t9999"]))
+        self.one("error", "with hyphens", self.said("attack-tags", self.D, tags=["attack.initial_access", "attack.discovery", "attack.t1082"]))
+        self.one("error", "attack.stealth", self.said("attack-tags", self.D, tags=["attack.defense-evasion", "attack.discovery", "attack.t1082"]))
+        self.one("error", "not an ATT&CK tactic", self.said("attack-tags", self.D, tags=["attack.T1082", "attack.discovery", "attack.t1082"]))
+        self.one("note", "no ATT&CK technique", self.said("attack-tags", self.D, tags=["attack.discovery"]))
+
+    def test_every_tactic_of_a_technique_is_wanted(self):
+        said = self.said("attack-tags", self.D, tags=["attack.persistence", "attack.t1053.003"])
+        self.assertEqual({m for _, m in said}, {"add attack.execution, a tactic of t1053.003", "add attack.privilege-escalation, a tactic of t1053.003"})
+
+
+class Folders(Case):
+    def test_a_folder_among_program_names(self):
+        d = {"selection": {"CommandLine|contains": "x"}, "selection_a": {"Image|endswith": ["/python3", "/python"]}, "selection_b": {"Image|contains": "/.pyp/"}}
+        self.one("note", "/.pyp/ stands in a list of program names", self.said("folder-as-program", d, "selection and (selection_a or selection_b)"))
+        self.assertEqual(self.said("folder-as-program", d, "selection and selection_a"), [])
+        self.assertEqual(self.said("folder-as-program", d, "selection and selection_b"), [])
+
+    def test_a_folder_alone(self):
+        self.one("note", "any program in /dev/shm/", self.said("folder-as-program", {"selection": {"Image|startswith": "/dev/shm/"}}))
+        self.one("note", "any program in :\\Users\\Public\\", self.said("folder-as-program", {"selection": {"Image|contains": ":\\Users\\Public\\"}}, product="windows"))
+
+    def test_filters(self):
+        def said(f, product="linux", condition="selection and not filter"):
+            return self.said("user-folder-filter", {"selection": {"CommandLine|contains": "x"}, "filter": f}, condition, product)
+
+        self.one("error", "/home/<user>/.cache/", said({"CommandLine|contains": "/.cache/"}))
+        self.one("error", "/tmp/", said({"CommandLine|re": r"\s/tmp/\S+$"}))
+        self.one("error", "AppData\\Roaming", said({"Image|contains": "\\AppData\\Roaming\\"}, "windows"))
+        self.one("note", "/tmp/build/", said({"Image|startswith": "/tmp/build/"}))
+        self.one("note", "Teams", said({"Image|contains": "\\AppData\\Local\\Microsoft\\Teams\\"}, "windows"))
+        for fine in ({"Image|startswith": "/usr/bin/"}, {"Image|endswith": "/git", "CommandLine|contains": "/tmp/"}, {"CommandLine|contains": "container_file_t"},
+                     {"CommandLine": None}, {"ParentImage": "/tmp/x/agent"}):
+            self.assertEqual(said(fine), [], fine)
+        self.assertEqual(said({"Image|startswith": "/tmp/"}, condition="selection and filter"), [])
+
+
+class Shells(Case):
+    def test_a_builtin_without_a_shell(self):
+        self.one("note", "a shell runs kill itself", self.said("shell-builtin", {"selection": {"Image|endswith": ["/pkill", "/kill"]}}))
+        self.assertEqual(self.said("shell-builtin", {"selection": {"Image|endswith": ["/pkill", "/kill"]}, "other": SHELL}, "selection or other"), [])
+        self.assertEqual(self.said("shell-builtin", {"selection": {"Image|endswith": "/pkill"}}), [])
+        self.assertEqual(self.said("shell-builtin", {"selection": {"Image|endswith": "/kill"}}, description="Not covered: the kill builtin of a shell."), [])
+
+    def shell(self, regex, *lines):
+        return self.said("shell-variants", {"selection": {**SHELL, "CommandLine|re": regex}}, match=[("/usr/bin/sh", x) for x in lines])
+
+    def test_narrow_boundaries(self):
+        said = self.shell(r"(^|[\s/;&|])vmware\s+-vl?(\s|;|$)", "sh -c vmware -v 2>/dev/null")
+        self.assertEqual([s for s, _ in said], ["error", "note"], said)
+        self.assertIn("$(vmware -v 2>/dev/null)", said[0][1])
+        self.assertIn("'sh -c echo vmware -v' matches too", said[1][1])
+
+    def test_wide_boundaries(self):
+        wide = r"(\s-c\s|[;&|({\x60]|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
+        self.assertEqual(self.shell(wide, "sh -c 'vmware -v'", "sh -c x=$(vmware -v)", "bash -lc cd /tmp; vmware -v | head -1"), [])
+        self.one("note", "with two spaces", self.shell(wide.replace(r"vmware\s+-v", "vmware -v"), "sh -c vmware -v"))
+
+    def test_a_shell_branch_needs_a_line(self):
+        self.one("note", "no sh -c line", self.shell(r"\svmware\s"))
+        self.assertEqual(self.said("shell-variants", {"selection": {"Image|endswith": "/vmware"}}), [])
+
+    def test_the_script_of_a_line(self):
+        def script(image, line):
+            return rc.script_of({"Image": image, "CommandLine": line})
+
+        self.assertEqual(script("/usr/bin/dash", "sh -c 'pkill x'"), ("sh -c ", "pkill x"))
+        self.assertEqual(script("/usr/bin/bash", "bash -x -lc a 'b' 'c'"), ("bash -x -lc ", "a 'b' 'c'"))
+        self.assertEqual(script("/usr/bin/busybox", "busybox sh -c id"), ("busybox sh -c ", "id"))
+        self.assertIsNone(script("/usr/bin/bash", "bash /opt/skill -c x"))
+        self.assertIsNone(script("/usr/bin/python3", "python3 -c x"))
+        self.assertEqual(rc.doubled("a b 'c d' e"), "a  b  'c d'  e")
+        self.assertEqual(rc.text_variants("a -v | b"), [])
+
+
+class Lines(Case):
+    def spaces(self, regex, **kw):
+        return self.said("single-space", {"selection": {"CommandLine|re": regex}}, **kw)
+
+    def test_one_space(self):
+        self.one("error", "'vmware -v'", self.spaces(r"(^|\s)vmware -vl?(\s|$)"))
+        self.one("error", "'run -'", self.spaces(r"\srun (-a|-b)\s"))
+        self.one("note", "'net user'", self.spaces(r"\bnet user\s"))
+        for fine in (r"vmware\s+-v", r"a +-v", r"[ \t]-v", r" -v ", r"C:\\Program Files\\x", r"x.* -v", r"(a |b )-v"):
+            self.assertEqual(self.spaces(fine), [], fine)
+
+    def test_folders_in_the_command_line(self):
+        d = {"selection": {"CommandLine|re": r"\s(/tmp|/var/tmp)/"}}
+        self.one("note", "/tmp, /var/tmp", self.said("relative-path", d))
+        self.assertEqual(self.said("relative-path", d, description="Not covered: a relative path."), [])
+        self.assertEqual(self.said("relative-path", {**d, "other": {"CurrentDirectory|startswith": "/tmp"}}, "selection or other"), [])
+        self.one("note", "/dev/shm/", self.said("relative-path", {"selection": {"CommandLine|contains": " /dev/shm/"}}))
+        self.assertEqual(self.said("relative-path", {"selection": {"CommandLine|contains": ["stratum+tcp://", "/etc/passwd"]}}), [])
+
+    def test_references(self):
+        d = {"selection": {"CommandLine|contains": "x"}}
+        self.one("note", "1 reference;", self.said("single-reference", d, references=["https://a.example/"]))
+        self.assertEqual(self.said("single-reference", d), [])
+
+    def test_command_lines(self):
+        d = {"selection": {"CommandLine|contains": "x"}}
+        self.one("note", "no match and no no_match line", self.said("command-lines", d))
+        self.assertEqual(self.said("command-lines", d, match=[("/a", "a x")], no_match=[("/a", "a b")]), [])
+        said = self.said("command-lines", d, match=[("/a", "a b")], no_match=[("/a", "a x")])
+        self.assertEqual(said, [("error", "'a b' is a match line and does not match"), ("error", "'a x' is a no_match line and matches")])
+
+    def test_backtracking(self):
+        old = r"^\S+\s+((-[WX]\s+[^\s/]\S*|-[A-Za-z]+)\s+)*(/home/[^/\s]+)/x$"  # the first version of our Python rule
+        with mock.patch.object(rc, "SECONDS", 3):
+            self.one("error", "did not finish", self.said("regex-backtracking", {"selection": {"CommandLine|re": old}}, match=[("/usr/bin/python3", "python3 -W ignore /home/u/x")]))
+        self.assertEqual(self.said("regex-backtracking", {"selection": {"CommandLine|re": r"^\S+\s+(-\S+\s+)*x$"}}), [])
+
+
+class Waivers(Case):
+    D = {"selection": {"CommandLine|re": r"vmware -v"}}
+
+    def test_a_waiver_needs_a_reason_and_a_known_check(self):
+        found = self.found(self.D, dataset={"check_waivers": {"single-space": "the tool prints this line itself"}})
+        self.assertEqual([x["waived"] for x in found if x["check"] == "single-space"], ["the tool prints this line itself"])
+        self.assertIn(("error", "dataset.yml waives single-space without a reason"), self.said("check-waivers", self.D, dataset={"check_waivers": {"single-space": "no"}}))
+        self.one("error", "which is not a check", self.said("check-waivers", self.D, dataset={"check_waivers": {"spaces": "a reason that is long"}}))
+        self.one("note", "drop the waiver", self.said("check-waivers", self.D, dataset={"check_waivers": {"shell-builtin": "a reason that is long"}}))
+        self.one("error", "must be {check: reason}", self.said("check-waivers", self.D, dataset={"check_waivers": ["single-space"]}))
+
+    def run_it(self, *args):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["rule_check.py", "--root", str(self.root), *args]), contextlib.redirect_stdout(out):
+            return rc.main(), out.getvalue()
+
+    def test_the_exit_code(self):
+        self.found(self.D)
+        self.assertEqual(self.run_it("--all")[0], 1)
+        self.found(self.D, dataset={"check_waivers": {"single-space": "the tool prints this line itself"}})
+        code, said = self.run_it("linux_a_test")
+        self.assertEqual(code, 0, said)
+        self.assertIn("1 waived", said)
+
+    def test_a_rule_that_cannot_be_read(self):
+        self.found(self.D, condition="nothing and here")
+        code, said = self.run_it("--all")
+        self.assertEqual(code, 1)
+        self.assertIn("readable", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

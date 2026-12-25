@@ -77,6 +77,7 @@ TACTICS = {
     "reconnaissance": "TA0043 - Reconnaissance", "resource_development": "TA0042 - Resource Development",
     "initial_access": "TA0001 - Initial Access", "execution": "TA0002 - Execution", "persistence": "TA0003 - Persistence",
     "privilege_escalation": "TA0004 - Privilege Escalation", "defense_evasion": "TA0005 - Defense Evasion",
+    "stealth": "TA0005 - Stealth", "defense_impairment": "TA0112 - Defense Impairment",
     "credential_access": "TA0006 - Credential Access", "discovery": "TA0007 - Discovery", "lateral_movement": "TA0008 - Lateral Movement",
     "collection": "TA0009 - Collection", "command_and_control": "TA0011 - Command and Control", "exfiltration": "TA0010 - Exfiltration",
     "impact": "TA0040 - Impact",
@@ -117,8 +118,8 @@ def attack_lines(tags: list[str]) -> str:
             if tid not in NAMES:
                 raise SystemExit(f"add {tid} to tools/attack_names.yml")
             out.append(f"{tid} - {NAMES[tid]}")
-        elif t.startswith("attack.") and t[7:] in TACTICS:
-            out.append(TACTICS[t[7:]])
+        elif t.startswith("attack.") and t[7:].replace("-", "_") in TACTICS:
+            out.append(TACTICS[t[7:].replace("-", "_")])
     return "\n".join(out) + "\n" if out else ""
 
 

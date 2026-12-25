@@ -15,6 +15,7 @@ and recorded benign activity before it is published.
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
 | `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Elastic, Atomic Red Team) and where that stands. |
 | `upstream/` | Drafts of those upstream pull requests, and `upstream/dupes/`, the check that a rule is not already upstream (`tools/upstream_dupes.py`). `upstream/atomics/` holds our [Atomic Red Team tests](upstream/atomics/README.md). |
+| `lessons/` | What reviews of our rules taught us, for the people and the model that write the next one ([lessons/README.md](lessons/README.md)). |
 | `tests/harness/` | A fixture that proves the test harness against a public Splunk dataset. |
 | `workshop/` | Suricata rules from the VISI Detection Lab workshops. |
 
@@ -88,6 +89,8 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
    data as Elastic process events and requires the Elastic version of each rule to
    find exactly the events the Sigma rule finds.
 
+Before all of that, `tools/rule_check.py` looks for [mistakes that reviews found](#lessons-from-reviews).
+
 Step 1 also replays every rule against the shared [benign baseline](#benign-baseline),
 and writes per-rule evidence (the matched events, event counts and baseline
 totals) that the public results pages are built from.
@@ -132,6 +135,27 @@ python -m venv /tmp/zv && /tmp/zv/bin/pip install /tmp/zircolite pyyaml
 `tools/sigma_test.py` is the same test without the summary table, as CI runs it:
 `--no-baseline` skips the baseline and `--evidence DIR` writes the per-rule
 evidence JSON. The unit tests for these tools run with `python -m unittest`.
+
+## Lessons from reviews
+
+[lessons/lessons.yml](lessons/README.md) lists what reviews of our upstream pull
+requests taught us. The mistakes that code can find without a log engine are checks in
+`tools/rule_check.py`, such as a shell command that is missed when it stands next to a
+pipe, a filter on a folder where the attacker can write, or an ATT&CK tag that the newest
+release no longer has:
+
+```sh
+pip install -r tools/requirements-s1.txt
+python tools/rule_check.py linux_shell_vmware_esxi_version_check   # one rule, by name or path
+python tools/rule_check.py --all                                   # what CI runs; --list explains each check
+python tools/lessons.py show --stage write
+```
+
+An error fails CI, a note does not. A rule that is right to break a check says why in its
+`dataset.yml`, under `check_waivers: {check: reason}`.
+
+Tags use the newest ATT&CK release, as SigmaHQ's validators do; `tools/elastic_convert.py`
+translates them to v18, which Elastic still uses. `tools/attack_data.py` fetches a new release.
 
 ## Benign baseline
 

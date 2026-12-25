@@ -52,6 +52,8 @@ from sigma.types import SigmaCasedString, SigmaNull, SigmaNumber, SigmaRegularEx
 
 ROOT = Path(__file__).resolve().parent.parent
 ATTACK = json.loads((ROOT / "tools" / "attack_v18.json").read_text(encoding="utf-8"))
+NEWEST = json.loads((ROOT / "tools" / "attack_v20.json").read_text(encoding="utf-8"))  # what the tags in sigma/ use
+OLD_TACTICS = {"stealth": "defense_evasion", "defense_impairment": "defense_evasion"}  # one tactic until ATT&CK v19
 NAMESPACE = uuid.UUID("6f1f0c0e-6a3c-5d0e-9a51-0d6b1a5f7c11")
 
 FIELDS = {
@@ -433,8 +435,26 @@ def sentence(text) -> str:
     return (m.group(0) if m else text).rstrip(".") + "."
 
 
+def elastic_tags(tags: list[str]) -> list[str]:
+    """The rule's ATT&CK tags as the release Elastic uses has them. An id that came after it becomes the one it
+    replaced: the only one, or the one with the same name (T1685 took the place of T1562.001 and two more)."""
+    out = []
+    for t in map(str, tags):
+        name = t.removeprefix("attack.").replace("-", "_")
+        tid = name.upper()
+        if t.startswith("attack.") and name in OLD_TACTICS:
+            t = "attack." + OLD_TACTICS[name]
+        elif t.startswith("attack.") and tid in NEWEST["techniques"] and tid not in ATTACK["techniques"]:
+            old = [o for o, new in NEWEST["replaced"].items() if new == tid and o in ATTACK["techniques"]]
+            old = [o for o in old if ATTACK["techniques"][o][0] == NEWEST["techniques"][tid][0]] or (old if len(old) == 1 else [])
+            t = "attack." + old[0].lower() if old else t
+        out.append(t)
+    return list(dict.fromkeys(out))
+
+
 def threats(tags: list[str]) -> list[dict]:
     """[{tactic, techniques: {id: [sub ids]}}], the first tactic of the rule first."""
+    tags = elastic_tags(tags)
     tactics = [t[7:].replace("-", "_") for t in tags if t.startswith("attack.") and t[7:].replace("-", "_") in ATTACK["tactics"]]
     if not tactics:
         raise ConvertError("the rule names no ATT&CK tactic")

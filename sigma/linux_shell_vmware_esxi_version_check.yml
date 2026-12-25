@@ -5,10 +5,12 @@ description: |
   Detects the VMware ESXi version check 'vmware -v' (or -vl) on a Linux host. The Akira
   Linux locker ran it from VISI's sandbox as 'sh -c vmware -v 2>/dev/null' to learn
   whether it was on ESXi before encrypting. Two branches:
-  (1) a shell (sh, dash, bash, busybox) whose command line runs 'vmware -v';
+  (1) a shell (sh, dash, bash, busybox) whose command line runs 'vmware -v', also inside
+  $(...) or backticks, in quotes, or next to a pipe, ';' or '&&' with no space;
   (2) any binary whose image ends in /vmware started with -v or -vl.
   'vmware' must be a whole word, so open-vm-tools commands such as 'vmware-toolbox-cmd -v'
-  and 'vmware-checkvm' do not match. Not covered: lockers that read /etc/vmware-release,
+  and 'vmware-checkvm' do not match, and it must stand where a shell runs a command, so
+  'echo vmware -v' does not match. Not covered: lockers that read /etc/vmware-release,
   call esxcli or uname, or skip the shell and the binary name. Tune by excluding
   inventory agents that probe for ESXi on purpose.
 references:
@@ -28,18 +30,21 @@ detection:
       - '/dash'
       - '/bash'
       - '/busybox'
+  # The command has to stand where a shell runs one: first in the script (after sh -c and the
+  # shell's options), after ; & | ( { a backtick or a new line, or after sudo, then, if...
   selection_shell_cmd:
-    CommandLine|re: '(^|[\s/;&|])vmware -vl?(\s|;|$)'
+    CommandLine|re: '(^(\S*busybox\s+)?\S+\s|[;&|({\x60]|[^\S ]|[\s;&|({\x60\x22\x27](busybox|sudo|nohup|exec|eval|env|command|time|timeout|nice|setsid|xargs|then|do|else|if|elif|while|until|!)\s)[\s\x22\x27]*(([-+][ou]\s+[a-z][\w-]*|[-+]\S+|\d\S*|[A-Za-z_]\w*=\S*)\s+)*[\x22\x27]?(\S*/)?vmware[\x22\x27]?\s+-vl?([\s;&|()<>\x60\x22\x27]|$)'
   selection_vmware_bin:
     Image|endswith: '/vmware'
     CommandLine|re: '\s-vl?(\s|$)'
   condition: (selection_shell_image and selection_shell_cmd) or selection_vmware_bin
 falsepositives:
   - Inventory or backup agents that probe a host for ESXi with 'vmware -v' through a shell
+  - Linux desktops with VMware Workstation installed, where /usr/bin/vmware exists and someone runs 'vmware -v'
   - Analysts running the command by hand while triaging an ESXi locker
 level: medium
 x_expected_alert_scenario: A process on a Linux host ran the ESXi 'vmware -v' version check through a shell, as the Akira locker does before choosing what to encrypt.
-x_performance_impact: Low - one image suffix match and a short bounded regex on the process command line.
+x_performance_impact: Low - one image suffix match and a bounded regex on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian
