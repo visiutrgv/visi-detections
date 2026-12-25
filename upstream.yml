@@ -15,7 +15,7 @@
 - bundle: cryptominers_beavertail_esxi
   target: splunk/security_content
   url: https://github.com/splunk/security_content/pull/4537
-  note: the purge rule's pull request takes in 4538 to 4540 and the ESXi check; prepared 2026-12-24, on GitHub it still has the purge rule alone
+  note: the purge rule's pull request took in 4538 to 4540 and the ESXi check on 2026-12-25
   title: "Add 5 detections: Cryptominer Purge, XMRig-Style Miners (Linux and Windows), Hidden Python Script, ESXi Version Check"
   intro: >-
     I put my five new detections into this one pull request, so that they are easier to review.
@@ -40,7 +40,7 @@
 - bundle: cryptominers_beavertail_esxi
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1316
-  note: the purge dataset's pull request takes in 1317 to 1319 and 1321; prepared 2026-12-24, on GitHub it still has the purge dataset alone
+  note: the purge dataset's pull request took in 1317 to 1319 and 1321 on 2026-12-25
   title: "Add 5 datasets: Cryptominer Purge, XMRig-Style Miners (Linux and Windows), Hidden Python Script, ESXi Version Check"
   intro: >-
     I put my five datasets into this one pull request, so that they are easier to review.
@@ -58,11 +58,11 @@
 - rule: linux_xmrig_style_miner_execution
   target: splunk/security_content
   url: https://github.com/splunk/security_content/pull/4539
-  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1318 is merged
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1318 is merged; closed 2026-12-25, moved into #4537
 - rule: linux_xmrig_style_miner_execution
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1318
-  note: tp recording as a dataset; opened 2026-12-23
+  note: tp recording as a dataset; opened 2026-12-23; closed 2026-12-25, moved into #1316
 - rule: linux_xmrig_style_miner_execution
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/183
@@ -82,11 +82,11 @@
 - rule: linux_python_hidden_extensionless_script
   target: splunk/security_content
   url: https://github.com/splunk/security_content/pull/4538
-  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1317 is merged
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1317 is merged; closed 2026-12-25, moved into #4537
 - rule: linux_python_hidden_extensionless_script
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1317
-  note: tp recording as a dataset; opened 2026-12-23
+  note: tp recording as a dataset; opened 2026-12-23; closed 2026-12-25, moved into #1316
 - rule: linux_python_hidden_extensionless_script
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/182
@@ -94,7 +94,7 @@
 - rule: win_xmrig_style_miner_execution
   target: splunk/security_content
   url: https://github.com/splunk/security_content/pull/4540
-  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1319 is merged
+  note: new detection, test reads the attack_data dataset; opened 2026-12-23, its test can pass once splunk/attack_data#1319 is merged; closed 2026-12-25, moved into #4537
 - rule: win_xmrig_style_miner_execution
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/184
@@ -102,7 +102,7 @@
 - rule: win_xmrig_style_miner_execution
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1319
-  note: tp recording as a dataset; opened 2026-12-23
+  note: tp recording as a dataset; opened 2026-12-23; closed 2026-12-25, moved into #1316
 - rule: linux_competing_cryptominer_purge
   target: SigmaHQ/sigma
   url: https://github.com/SigmaHQ/sigma/pull/6845
@@ -126,8 +126,12 @@
 - rule: linux_selinux_context_change_on_temp_path
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/192
-  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested naming relative paths under what is not covered, which is only here so far; merged 2026-12-24
+  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested naming relative paths under what is not covered; merged 2026-12-24; ai-siem#193, opened 2026-12-25, names them and corrects what the text says about the Rekoobe report
 - rule: linux_shell_vmware_esxi_version_check
   target: splunk/attack_data
   url: https://github.com/splunk/attack_data/pull/1321
-  note: tp recording as a dataset; opened 2026-12-24
+  note: tp recording as a dataset; opened 2026-12-24; closed 2026-12-25, moved into #1316
+- rule: linux_shell_vmware_esxi_version_check
+  target: elastic/detection-rules
+  url: https://github.com/elastic/detection-rules/pull/7421
+  note: new rule; opened 2026-12-24; wider shell boundaries and process.args pushed 2026-12-25 after Copilot's comments
