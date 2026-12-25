@@ -23,6 +23,7 @@ match:
   - [/usr/bin/dash, "sh -c '/usr/bin/vmware' -v"]
   - [/tmp/.x/vmware, "/tmp/.x/vmware -v"]
   - [/usr/bin/vmware, "vmware -vl"]
+  - [/usr/bin/vmware, "vmware -l -v"]
 no_match:
   - [/usr/bin/dash, "sh -c vmware-toolbox-cmd -v"]
   - [/usr/bin/dash, "sh -c vmware-checkvm"]
@@ -32,3 +33,6 @@ no_match:
   - [/usr/bin/dash, "sh -c VMWARE -v"]
   - [/usr/bin/sudo, "sudo sh -c vmware -v"]
   - [/usr/bin/vmware, "vmware /home/u/vm.vmx"]
+  - [/usr/bin/vmware, "vmware -V"]
+  - [/usr/bin/vmware, "vmware -l"]
+  - [/usr/bin/vmware, "vmware /home/u/my-v.vmx"]

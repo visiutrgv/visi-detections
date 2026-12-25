@@ -680,7 +680,8 @@ def elastic(r: Rule) -> Submission:
         f"I ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives {run.get('true_positive', 0)} matches and the benign one gives {run.get('benign') or 'none'}. "
         f"Both are in [`datasets/{r.name}`]({REPO_URL}/tree/main/datasets/{r.name}).",
         "",
-        "The logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.",
+        "The logs are Sysmon events mapped to ECS fields. " + ("Sysmon has no argument list, so `process.args` is the command line split at spaces. " if "process.args" in ec.query_of(text) else "")
+        + "**I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.",
         "",
         "Attacks in the recording:",
         "",

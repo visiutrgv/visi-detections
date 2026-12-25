@@ -9,9 +9,10 @@ rule (`upstream/updates/<rule>/`) with regression data over a second rule.
 **elastic/detection-rules.** EQL, converted by `tools/elastic_convert.py`.
 - Copilot comments on every pull request. Seven of ten points were right, two partly, one wrong.
   Test each claim on the engine (`tools/elastic_test.py`) before changing or refusing.
-- `\s` and `\S` work in `regex~`: tested on 8.19 and 9.5, and Elastic's own rules use them.
-- Use `process.args` for a single exact flag, and include each data source's own
-  start actions (`exec`, `executed`, `process_started`).
+- `\s` and `\S` work in `regex` and `regex~`: tested on 8.19 and 9.5, and Elastic's own rules use them.
+- The converter writes a whole option of a named program (`\s-vl?(\s|$)` next to an `Image`) as
+  `process.args`. Under a shell the command is one argument, so there it stays a regex.
+- Include each data source's own start actions (`exec`, `executed`, `process_started`).
 - We test on Sysmon data mapped to Elastic's fields, not on Elastic Defend. Say so.
 
 **redcanaryco/atomic-red-team.** Written by hand in `upstream/atomics/`. Validate against their schema first.
