@@ -6,9 +6,9 @@ name: upstream submissions
 on:
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   pull_request:
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   schedule:
     - cron: "0 13 * * 2"
   workflow_dispatch:

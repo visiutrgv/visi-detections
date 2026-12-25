@@ -146,7 +146,7 @@ class File(unittest.TestCase):
             self.assertEqual(len(r["false_positives"]), len(sigma["falsepositives"]))
             self.assertIn(f"### Investigating {r['name']}\n", r["note"])
             self.assertNotIn("SentinelOne", r["note"])
-            self.assertLessEqual({str(t)[7:].upper() for t in sigma["tags"] if str(t).startswith("attack.t")},
+            self.assertLessEqual({t[7:].upper() for t in ec.elastic_tags(sigma["tags"]) if t.startswith("attack.t")},
                                  {x["id"] for t in r["threat"] for q in t["technique"] for x in [q, *q.get("subtechnique", [])]})
         self.assertGreaterEqual(len(names), 4)
 
@@ -157,6 +157,14 @@ class File(unittest.TestCase):
     def test_the_author_and_our_own_keys_change_nothing(self):
         text = rule("s:\n    CommandLine: 'x'")
         self.assertEqual(ec.render(text, "linux_a_test"), ec.render(text.replace("Someone Else", "Another") + "x_visi_ai_drafted: true\n", "linux_a_test"))
+
+    def test_newer_attack_ids_become_the_ones_elastic_uses(self):
+        self.assertEqual(ec.elastic_tags(["attack.defense-impairment", "attack.stealth", "attack.t1222.002", "attack.t1685", "attack.t1685.001", "attack.t1683"]),
+                         ["attack.defense_evasion", "attack.t1222.002", "attack.t1562.001", "attack.t1562.002", "attack.t1683"])
+        for new in {n for old, n in ec.NEWEST["replaced"].items() if old in ec.ATTACK["techniques"]}:
+            self.assertIn(ec.elastic_tags([f"attack.{new.lower()}"])[0][7:].upper(), ec.ATTACK["techniques"], new)
+        with self.assertRaisesRegex(ec.ConvertError, "T1683 is not in ATT&CK v18"):
+            ec.threats(["attack.resource-development", "attack.t1683"])
 
     def test_a_technique_needs_one_of_the_rules_tactics(self):
         with self.assertRaisesRegex(ec.ConvertError, "none of the rule's tactics"):
