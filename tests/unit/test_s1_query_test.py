@@ -324,6 +324,35 @@ class Probes(unittest.TestCase):
         self.assertIn("case-sensitive in the query", qt.by_case(self.tree, {"Image": "/USR/BIN/SSH"}, "linux"))
         self.assertIsNone(qt.by_case(self.tree, {"Image": "/usr/bin/sshd"}, "linux"))
 
+    def test_both_differences_in_case_at_once(self):
+        found, left_out = {"Image|re": r"\\python[0-9.]*\.exe$"}, {"Image": ["C:\\Python\\python.exe"]}
+        self.made("process_creation", qt.PROCESS, {"s": found, "f": left_out}, [], product="windows", condition="s and not f")
+        why = qt.by_case(self.tree, {"Image": "C:\\PYTHON\\PYTHON.EXE"}, "windows")
+        self.assertIn("ignores case in the query", why)
+        self.assertIn("case-sensitive in the query", why)
+        # one undoes the other here, so a right query agrees with the rule and one that differs is wrong
+        self.made("process_creation", qt.PROCESS, {"s": found, "t": {"Image": "C:\\python.exe"}}, [], product="windows", condition="s and t")
+        self.assertIsNone(qt.by_case(self.tree, {"Image": "C:\\PYTHON.EXE"}, "windows"))
+
+    def test_a_value_without_its_first_or_last_character(self):
+        def values(field: str, *args, **kw) -> set[str]:
+            events, unprobed = self.made(*args, **kw)
+            self.assertEqual(unprobed, [])
+            return {e.d[field] for e in events if not e.want and "character of" in e.made}
+
+        process = ("process_creation", qt.PROCESS)
+        lines = values("CommandLine", *process, {"CommandLine|contains": [" -u ", "--nicehash"]}, [{"CommandLine": "x -u y --nicehash"}])
+        for cut in ("-u ", " -u", "-nicehash", "--nicehas"):
+            self.assertTrue(any(cut in x for x in lines), cut)
+        # the space before -u is also what the regular expression needs, so it must stay
+        lines = values("CommandLine", *process, {"CommandLine|contains": " -u ", "CommandLine|re": r":\d+(\s|$)"}, [{"CommandLine": "x h:3333 -u y"}])
+        self.assertIn("x h:3333 5-u y", lines)
+        self.assertEqual(values("Image", *process, {"Image|endswith": "/kill"}, [{"Image": "/usr/bin/kill"}]), {"/usr/binkill"})
+        self.assertEqual(values("Image", *process, {"Image|startswith": "/tmp/"}, [{"Image": "/tmp/x"}]), {"/tmpx"})
+        self.assertEqual(values("CommandLine", *process, {"CommandLine": "x -u y"}, [{"CommandLine": "x -u y"}]), set())
+        self.assertEqual(values("query", "dns", qt.st.DNS_LOG, {"query|endswith": ".duckdns.org"}, [{"query": "a.duckdns.org"}], product=None), {"aduckdns.org"})
+        self.assertEqual(values("DestinationIp", "network_connection", qt.NETWORK, {"DestinationIp|startswith": "192.0.2."}, [{"DestinationIp": "192.0.2.9"}]), {"192.0.25.9"})
+
 
 class Programs(unittest.TestCase):
     """How the answers of the two programs are read, with stand-ins for them."""
@@ -420,6 +449,29 @@ class RealTools(Names):
         out = self.verdict("dns", {"query|contains": ".duckdns.org"}, None, ['{"id": 1, "query": "a.duckdns.org.test"}'], ['{"id": 2, "query": "duckdns.org.test"}'])
         self.assertIn("PASS r: 1 attack and 0 benign matches in 2 events", out)
 
+    def test_literal_wildcards(self):
+        for product in ("linux", "windows"):
+            for detection, line in (({"CommandLine|endswith": r"a\*b"}, "x a*b"), ({"CommandLine|endswith": r"a\?b"}, "x a?b"), ({"CommandLine|startswith": r"a\*b"}, "a*b x"),
+                                    ({"CommandLine|endswith": [r"\a\?", r"\b"]}, "x\\a?"), ({"CommandLine|contains": [r"\\\\srv", r"a\*b"]}, r"\\srv")):
+                with self.subTest(product=product, detection=detection):
+                    system = {"linux": "Linux-Sysmon", "windows": "Microsoft-Windows-Sysmon"}[product]
+                    tp, benign = ([event(x).replace("Linux-Sysmon", system)] for x in (line, "y"))
+                    self.assertIn("PASS r: 1 attack and 0 benign", self.verdict("process_creation", detection, product, tp, benign))
+
+    def test_a_right_query_with_both_differences_in_case_passes(self):
+        detection = {"s": {"Image|re": r"\\python[0-9.]*\.exe$", "CommandLine|contains": "-m http.server"},
+                     "f": {"Image": ["C:\\Python\\python.exe", "C:\\Lab\\python.exe"]}, "condition": "s and not f"}
+        doc = yaml.safe_load(sigma("process_creation", {}, "windows"))
+        text = yaml.safe_dump({**doc, "detection": detection})
+        self.write("sigma/r.yml", text)
+        query = s1_convert.render(self.root / "sigma" / "r.yml")["r-latest/r.conf"].strip()
+        tp, benign = ([event("python -m http.server", image=x).replace("Linux-Sysmon", "Microsoft-Windows-Sysmon")] for x in ("C:\\T\\python3.exe", "C:\\Python\\python.exe"))
+        self.rule(tp, benign, text, query)
+        self.lines({})
+        code, out = self.run_all(qt.Tools(Path(AI_SIEM)), ["r"])
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"differ from the Sigma rule in case only: a regular expression .*; = and in are")
+
     def test_a_wrong_conversion_and_a_lint_error_fail(self):
         tp, benign = [event("curl x", image="/usr/bin/curl")], [event("x", image="/opt/curls")]
         self.rule(tp, benign, query=re.sub(r'matches "/curl\$"', 'contains "/curl"', CURL))
@@ -459,6 +511,7 @@ class OurRules(unittest.TestCase):
         for name, old, new, regex in ((miner, "matches:matchcase", "matches", False),  # ai-siem#183
                                       (purge, "(/pgrep|/busybox)$", "(/pgrep|/busybox)", False),  # ai-siem#181
                                       (miner, "/xmrig$", "/xmrig", False),
+                                      (miner, '" -u "', '"-u "', False), (miner, '" -u "', '" -u"', False), (miner, '"--nicehash"', '"--nicehas"', False),
                                       (purge, ', "bashirc"', "", False), (miner, '"--nicehash", ', "", False),
                                       (windows, r'matches "\\\\\\\\xmrig\\\\\.exe\$"', r'contains "\\\\xmrig.exe"', True),
                                       (windows, 'event.type="Process Creation" and ', "", False), (miner, 'endpoint.os="linux" and ', "", False)):

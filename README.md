@@ -76,9 +76,9 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
    then runs each converted query, with SentinelOne's own offline linter and evaluator,
    over the same recordings and the lines of `tests/command_lines.yml`, where it must find
    exactly the events the Sigma rule finds, and over events made from those: one for each
-   value of the rule, near misses, other case, the other system and another event type.
-   Two [differences in case](sentinelone/README.md#testing-on-a-tenant) are accepted there
-   and counted in the output.
+   value of the rule, near misses (also a value with its first or last character missing),
+   other case, the other system and another event type. Two [differences in case](sentinelone/README.md#testing-on-a-tenant) are accepted
+   there and counted in the output.
 3. **Splunk.** `contentctl-ng` builds Splunk's content with ours added, starts a
    throwaway Splunk in the runner, replays each detection's true-positive data and
    requires a result. `tools/splunk_fp_test.py` then replays the benign data and

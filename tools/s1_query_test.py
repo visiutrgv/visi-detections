@@ -20,8 +20,10 @@ For each sentinelone/<rule>-latest/<rule>.conf:
 - the command lines of tests/command_lines.yml must match, or not, as written there
 - probes, events made from those matches, must match as the Sigma rule says (probes()):
   for each value of the rule, an event that only that value decides, with it and without
-  it; each tested field with a letter more or in capitals, and another program name that
-  ends the same; the other system and another type of event, which must never match
+  it; a value of a contains, startswith or endswith with its first or last character
+  missing, where the text may go on (" -u" for " -u "); each tested field with a letter
+  more or in capitals, and another program name that ends the same; the other system and
+  another type of event, which must never match
 
 Two differences in upper and lower case are in every conversion. A probe that differs
 only by them is not a failure, but how many do is printed on every run:
@@ -286,13 +288,16 @@ def exact_with_case(c, d: dict) -> bool | None:
 
 
 def by_case(tree, d: dict, system: str) -> str | None:
-    """Which of the two known differences in case changes what the rule says of d, if one does."""
+    """The known differences in case that change what the rule says of d, if they do. A right query has both
+    at once, so they are read together: d may need both, and one may undo the other."""
+    known = {exact_with_case: "= and in are case-sensitive in the query, a value without a wildcard is not in Sigma"}
+    if system != "linux":
+        known = {regex_any_case: "a regular expression of a rule that is not for Linux ignores case in the query, not in Sigma", **known}
     says = sigma_matches(tree, d)
-    if system != "linux" and sigma_matches(tree, d, regex_any_case) != says:
-        return "a regular expression of a rule that is not for Linux ignores case in the query, not in Sigma"
-    if sigma_matches(tree, d, exact_with_case) != says:
-        return "= and in are case-sensitive in the query, a value without a wildcard is not in Sigma"
-    return None
+    if sigma_matches(tree, d, lambda c, d: next((x for read in known if (x := read(c, d)) is not None), None)) == says:
+        return None
+    alone = [why for read, why in known.items() if sigma_matches(tree, d, read) != says]
+    return "; ".join(alone or known.values())
 
 
 # ---------------------------------------------------------------- the probes
@@ -367,6 +372,24 @@ def edits(leaf, siblings: tuple, have: str) -> Iterator[str]:
     yield "x" + have
 
 
+def cuts(leaf, have: str) -> Iterator[tuple[str, str]]:
+    """(which character, have without it or with it set apart) for the first and the last character of the leaf's
+    value, where the value may have text before or after it. A query whose value lost characters there still
+    matches one of them."""
+    text, before, after = literal(leaf.value) or ("", False, False)
+    if len(text) < 2:
+        return
+    rx = re.compile(("" if before else r"\A") + re.escape(text) + ("" if after else r"\Z"), re.I)
+    # or with a 5 next to it, where the text must stay as it is for the rest of the rule: an address (192.0.25.9,
+    # not 192.0.29), or a space that another value needs too
+    if before:
+        for more in ("", "5"):
+            yield "first", rx.sub(lambda m: (m[0][0] if more else "") + more + m[0][1:], have)
+    if after:
+        for more in ("", "5"):
+            yield "last", rx.sub(lambda m: m[0][:-1] + more + (m[0][-1] if more else ""), have)
+
+
 def probes(tree, category: int | str, system: str, matches: list[dict]) -> tuple[list[Event], list[str]]:
     """(events made from the matches, the values of the rule that no event could be made for)."""
     windows = system == "windows"
@@ -380,26 +403,43 @@ def probes(tree, category: int | str, system: str, matches: list[dict]) -> tuple
         key = (system, *changed.values(), *(d.get(f) for f in tested))
         out.setdefault(key, Event(category, system, d, sigma_matches(tree, d) if want is None else want, made, changed))
 
-    def decided_by(leaf, siblings: tuple, there: bool) -> dict | None:
-        """An event that the rule would judge otherwise if this value alone were not there (or were)."""
+    def decided_by(leaf, siblings: tuple, there: bool) -> Iterator[dict]:
+        """Events that the rule would judge otherwise if this value alone were not there (or were)."""
         for d in bases:
             for value in dict.fromkeys(edits(leaf, siblings, d.get(leaf.field) or "")):
                 if usable(leaf.field, value):
                     x = {**d, leaf.field: value}
                     if sigma_matches(tree, x) != sigma_matches(tree, x, lambda c, _: not there if c is leaf else None):
-                        return x
-        return None
+                        yield x
+
+    def cut(leaf, siblings: tuple) -> dict[str, dict | None]:
+        """For the first and the last character of the value: an event that only this value, by that character, decides."""
+        out = {which: None for which, _ in cuts(leaf, "")}
+        for d in decided_by(leaf, siblings, True):
+            for which, value in cuts(leaf, d[leaf.field]):
+                x = {**d, leaf.field: value}
+                if out[which] is None and usable(leaf.field, value) and sigma_matches(tree, x) != sigma_matches(tree, x, lambda c, _: True if c is leaf else None):
+                    out[which] = x
+            if None not in out.values():
+                break
+        return out
 
     unprobed, from_values = [], []
     for leaf, siblings in leaves(tree):
         for there in (True, False):
-            d = decided_by(leaf, siblings, there)
-            what = f"{'with' if there else 'without'} {leaf.field} {str(getattr(leaf.value, 'regexp', leaf.value))[:60]!r}"
+            d = next(decided_by(leaf, siblings, there), None)
+            value = f"{leaf.field} {str(getattr(leaf.value, 'regexp', leaf.value))[:60]!r}"
+            what = f"{'with' if there else 'without'} {value}"
             if d is None:
                 unprobed.append(what)
             else:
                 from_values.append(d)
                 add(d, what)
+        for which, d in cut(leaf, siblings).items():
+            if d is None:
+                unprobed.append(f"without the {which} character of {value}")
+            else:
+                add(d, f"without the {which} character of {value}")
     for d in [*matches, *from_values]:
         for f in texts:
             have = d.get(f)
