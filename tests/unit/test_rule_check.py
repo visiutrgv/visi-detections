@@ -99,6 +99,22 @@ class Folders(Case):
             self.assertEqual(said(fine), [], fine)
         self.assertEqual(said({"Image|startswith": "/tmp/"}, condition="selection and filter"), [])
 
+    def test_filters_for_plain_names(self):
+        for regex, at in ((r"/home/\w+/\.cache/", "/home/<user>/.cache/"), (r"/home/[a-z]+/\.cache/", "/home/<user>/.cache/"), (r"\s/tmp/\w+$", "/tmp/")):
+            self.one("error", at, self.said("user-folder-filter", {"selection": {"CommandLine|contains": "x"}, "filter": {"CommandLine|re": regex}}, "selection and not filter"))
+
+    def test_filters_that_repeat_the_rule(self):
+        def said(f, **kw):
+            d = {"selection": {"Image|endswith": ["/perl", "/python3"], "CommandLine|contains": " /home/"}, "filter": f}
+            return self.said("user-folder-filter", d, "selection and not filter", **kw)
+
+        self.one("error", "/home/<user>/.cache/", said({"Image|endswith": "/python3", "CommandLine|contains": "/.cache/"}))
+        self.one("error", "/home/<user>/.cache/", said({"CommandLine|contains|all": [" /home/", "/.cache/"]}))
+        line = [("/usr/bin/python3", "python3 /home/u/x")]
+        self.one("error", "/home/<user>/.cache/", said({"Image": "/usr/bin/python3", "CommandLine|contains": "/.cache/"}, match=line))
+        for fine in ({"Image|endswith": "/git", "CommandLine|contains": "/.cache/"}, {"Image|endswith": "/python3", "CommandLine|contains": "/.cache/pip/"}, {"Image|endswith": "/python3", "CommandLine|contains": " /home/u/x"}):
+            self.assertEqual([x for x in said(fine, match=line) if x[0] == "error"], [], fine)
+
 
 class Shells(Case):
     def test_a_builtin_without_a_shell(self):
@@ -118,11 +134,21 @@ class Shells(Case):
 
     def test_wide_boundaries(self):
         wide = r"(\s-c\s|[;&|({\x60]|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
-        self.assertEqual(self.shell(wide, "sh -c 'vmware -v'", "sh -c x=$(vmware -v)", "bash -lc cd /tmp; vmware -v | head -1"), [])
-        self.one("note", "with two spaces", self.shell(wide.replace(r"vmware\s+-v", "vmware -v"), "sh -c vmware -v"))
+        self.assertEqual(self.shell(wide, "sh -c x=$(vmware -v)", "bash -lc cd /tmp; vmware -v | head -1"), [])
+        self.assertIn("with two spaces", self.shell(wide.replace(r"vmware\s+-v", "vmware -v"), "sh -c vmware -v")[0][1])
+
+    def test_a_grep_pattern_with_an_alternative(self):
+        wide = r"(\s-c\s|[;&|({\x60]|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
+        self.one("note", "grep -E 'x|vmware -v' /var/log/syslog", self.shell(wide, "sh -c 'vmware -v'"))
+
+    def test_commands_that_only_a_shell_can_run(self):
+        for line in ("unset HISTFILE", "history -c", "export HISTFILE=/dev/null"):
+            regex = r"(\s-c\s+|[;&|({\x60]\s*)[\x22\x27]?" + line.replace(" ", r"\s+") + r"([\s;&|)\x60\x22\x27]|$)"
+            self.assertEqual([x for x in self.shell(regex, f"bash -c {line}") if x[0] == "error"], [], line)
+        self.one("error", "sudo pkill x", [x for x in self.shell(r"(\s-c\s+|[;&|({\x60]\s*)[\x22\x27]?pkill\s+x([\s;&|)\x60\x22\x27]|$)", "bash -c pkill x") if x[0] == "error"])
 
     def test_a_shell_branch_needs_a_line(self):
-        self.one("note", "no sh -c line", self.shell(r"\svmware\s"))
+        self.one("error", "no sh -c match line", self.shell(r"\svmware\s"))
         self.assertEqual(self.said("shell-variants", {"selection": {"Image|endswith": "/vmware"}}), [])
 
     def test_the_script_of_a_line(self):
@@ -144,10 +170,22 @@ class Lines(Case):
 
     def test_one_space(self):
         self.one("error", "'vmware -v'", self.spaces(r"(^|\s)vmware -vl?(\s|$)"))
-        self.one("error", "'run -'", self.spaces(r"\srun (-a|-b)\s"))
+        self.one("error", "'run -a'", self.spaces(r"\srun (-a|-b)\s"))
         self.one("note", "'net user'", self.spaces(r"\bnet user\s"))
-        for fine in (r"vmware\s+-v", r"a +-v", r"[ \t]-v", r" -v ", r"C:\\Program Files\\x", r"x.* -v", r"(a |b )-v"):
+        for fine in (r"vmware\s+-v", r"a +-v", r"[ \t]-v", r" -v ", r"C:\\Program Files\\x", r"x.* -v",
+                     r"(^|\s)-v([\s;]|$)", r"\s(-o|--url)(=|\s+)\S+:3333", r"^\S+\s+(-\S+\s+)*x$", r"[;&|\s]kill\s+-9[;&|\s]", r"a\s(\s*)-v", r"^\s-v", r"\skill[^/]*\s-9"):
             self.assertEqual(self.spaces(fine), [], fine)
+
+    def test_one_space_whatever_stands_before_it(self):
+        miner = r"\s(-o|--url)[= ]\S+:(3333|4444)(\s|/|$)"  # our miner rule before its review
+        for regex, said in ((miner, "'-o "), (r"\s(-o|--url) \S+:3333", "'-o "), (r"\S+ -o \S+:3333", " -o'"), (r"powershell(\.exe)? -enc", "'powershell -enc'"),
+                            (r"(pkill|killall) -9 xmrig", "'pkill -9'"), (r"vmware\s-v", "'vmware -v'"), (r"vmware[\s\x22]-v", "'vmware -v'"), (r"(a |b )-v", "'a -v'"),
+                            (r"^\S+\s+(-\S+ )*x$", "'-")):
+            found = self.spaces(regex)
+            self.assertEqual({s for s, _ in found}, {"error"}, (regex, found))
+            self.assertIn(said, " ".join(m for _, m in found))
+        self.one("error", "rundll32.exe /x", self.said("single-space", {"selection": {"CommandLine|re": r"rundll32\.exe [/-]x"}}, product="windows"))
+        self.one("error", "cmd /c", self.said("single-space", {"selection": {"CommandLine|re": r"cmd /c"}}, product="windows"))
 
     def test_folders_in_the_command_line(self):
         d = {"selection": {"CommandLine|re": r"\s(/tmp|/var/tmp)/"}}
@@ -164,16 +202,43 @@ class Lines(Case):
 
     def test_command_lines(self):
         d = {"selection": {"CommandLine|contains": "x"}}
-        self.one("note", "no match and no no_match line", self.said("command-lines", d))
+        self.one("error", "no match and no no_match line", self.said("command-lines", d))
+        self.one("error", "no no_match line", self.said("command-lines", d, match=[("/a", "a x")]))
+        self.one("error", "no match line", self.said("command-lines", d, no_match=[("/a", "a b")]))
+        self.assertEqual(self.said("command-lines", {"selection": {"Image|endswith": "/x"}}), [])
+        waived = self.found(d, dataset={"check_waivers": {"command-lines": "the lines cannot be written down"}})
+        self.assertEqual([x["waived"] for x in waived if x["check"] == "command-lines"], ["the lines cannot be written down"])
         self.assertEqual(self.said("command-lines", d, match=[("/a", "a x")], no_match=[("/a", "a b")]), [])
         said = self.said("command-lines", d, match=[("/a", "a b")], no_match=[("/a", "a x")])
         self.assertEqual(said, [("error", "'a b' is a match line and does not match"), ("error", "'a x' is a no_match line and matches")])
 
     def test_backtracking(self):
         old = r"^\S+\s+((-[WX]\s+[^\s/]\S*|-[A-Za-z]+)\s+)*(/home/[^/\s]+)/x$"  # the first version of our Python rule
-        with mock.patch.object(rc, "SECONDS", 3):
+        with mock.patch.object(rc, "SECONDS", 1):
             self.one("error", "did not finish", self.said("regex-backtracking", {"selection": {"CommandLine|re": old}}, match=[("/usr/bin/python3", "python3 -W ignore /home/u/x")]))
         self.assertEqual(self.said("regex-backtracking", {"selection": {"CommandLine|re": r"^\S+\s+(-\S+\s+)*x$"}}), [])
+
+    def test_a_slow_start_is_not_a_slow_regex(self):
+        rc.CLOCK.stop()
+        self.addCleanup(rc.CLOCK.stop)
+        with mock.patch.object(rc, "SECONDS", 1), mock.patch.object(rc, "RUN", "import time; time.sleep(1.5)\n" + rc.RUN):
+            self.assertEqual(self.said("regex-backtracking", {"selection": {"CommandLine|re": r"\s/tmp/\S+$"}}), [])
+
+    def test_a_clock_that_breaks_is_not_a_crash(self):
+        rc.CLOCK.stop()
+        self.addCleanup(rc.CLOCK.stop)
+        with mock.patch.object(rc, "RUN", "raise SystemExit('no memory')"):
+            self.one("error", "could not be timed: Python did not start: no memory", self.said("regex-backtracking", {"selection": {"CommandLine|re": "x"}}))
+
+    def test_one_long_line(self):
+        slow = r"(^|[;&|(){}\x60]|[^\S ])[\s\x22\x27]*(\S*/)?vmware\s+-v"  # like our ESXi rule before its review
+        for regex in (slow, r"[;&]\s*\x22?\s*kill\s", r"\s+-v"):
+            self.one("note", "seconds on a line of", self.said("regex-backtracking", {"selection": {"CommandLine|re": regex}}))
+        self.one("note", "seconds on a line of", self.said("regex-backtracking", {"selection": {"CommandLine|re": r"\srun\s+\s*-v"}}, match=[("/usr/bin/sh", "sh -c run -v")]))
+        with mock.patch.object(rc, "SECONDS", 0.3):
+            rc.CLOCK.stop()
+            self.one("note", "more than 0.3 seconds on a line of 5000 characters that repeats '\\n'", self.said("regex-backtracking", {"selection": {"CommandLine|re": slow}}))
+        self.assertEqual(self.said("regex-backtracking", {"selection": {"CommandLine|re": r"(^|[\s/;&|(])vmware\s+-v"}}, match=[("/usr/bin/sh", "sh -c vmware -v")]), [])
 
 
 class Waivers(Case):
@@ -195,7 +260,8 @@ class Waivers(Case):
     def test_the_exit_code(self):
         self.found(self.D)
         self.assertEqual(self.run_it("--all")[0], 1)
-        self.found(self.D, dataset={"check_waivers": {"single-space": "the tool prints this line itself"}})
+        lines = {"match": [("/usr/bin/vmware", "vmware -v")], "no_match": [("/usr/bin/vmware", "vmware x")]}
+        self.found(self.D, dataset={"check_waivers": {"single-space": "the tool prints this line itself"}}, **lines)
         code, said = self.run_it("linux_a_test")
         self.assertEqual(code, 0, said)
         self.assertIn("1 waived", said)

@@ -9,7 +9,7 @@ Needs pySigma (tools/requirements-s1.txt) and no log engine. It reads sigma/<rul
 datasets/<rule>/dataset.yml and the rule's lines in tests/command_lines.yml.
 
 An "error" fails the run; a "note" is something to look at. Only what is wrong whatever the
-rule is for is an error. A rule may be right to break a check: say why in its dataset.yml, and
+rule is for is an error, and test lines that are missing, because the other checks need them. A rule may be right to break a check: say why in its dataset.yml, and
 the problems of that check are shown as waived:
 
     check_waivers:
@@ -21,13 +21,17 @@ Checks (--list prints them):
 from __future__ import annotations
 
 import argparse
+import atexit
+import itertools
 import json
 import os
+import queue
 import re
 import subprocess
 import sys
+import threading
 import warnings
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import yaml
@@ -40,7 +44,11 @@ CHECKS: dict = {}  # name -> function(Rule), which gives (severity, message) pai
 SHELLS = {"sh", "bash", "dash", "ash", "zsh", "ksh"}
 # Commands that a shell runs itself, although a program with the name exists too.
 BUILTINS = {"kill", "echo", "test", "[", "printf", "pwd", "true", "false", "ulimit", "umask", "type", "read", "alias", "command", "export", "source", "eval", "history"}
+# Commands that only a shell can run, so that sudo or nohup before them does nothing.
+NO_PROGRAM = {"unset", "export", "history", "set", "source", ".", "ulimit", "umask", "alias", "unalias", "eval", "cd", "shopt", "declare", "typeset", "readonly", "local",
+              "trap", "exec", "fc", "jobs", "bg", "fg", "wait", "disown", "hash", "enable", "builtin", "let", "read", "shift", "return", "exit", "pushd", "popd"}
 ANY = "visi-check"  # a name no rule looks for
+NAMES = (ANY, "user")  # names of a user or a file; the second also fits \w+ and [a-z]+
 # Folders where anyone who runs code as an ordinary user can write.
 USER_FOLDERS = {
     "linux": ["/tmp/", "/var/tmp/", "/dev/shm/", *(f"/home/{ANY}/{x}" for x in ("", ".cache/", ".config/", ".local/share/", ".local/bin/", "Downloads/"))],
@@ -116,6 +124,11 @@ def literal(v) -> str | None:
     return "".join(p if isinstance(p, str) else "*" for p in v.s) if isinstance(v, engine().ec.SigmaString) else None
 
 
+@lru_cache
+def attack_release() -> dict:
+    return json.loads((ROOT / "tools" / NEWEST).read_text(encoding="utf-8"))
+
+
 def file_name(v) -> str | None:
     """The program an Image value names: kill for */kill and /usr/bin/kill."""
     text = literal(v)
@@ -133,7 +146,7 @@ def folder(v) -> str | None:
 @check("attack-tags")
 def attack_tags(rule: Rule):
     """error: an ATT&CK tag that is not in the newest release, or a technique without each of its tactics (SigmaHQ's validators refuse both)"""
-    attack = json.loads((ROOT / "tools" / NEWEST).read_text(encoding="utf-8"))
+    attack = attack_release()
     names = [str(t)[7:] for t in rule.raw.get("tags") or [] if str(t).startswith("attack.")]
     tactics = {t.replace("_", "-") for t in attack["tactics"]}
     missing: dict[str, list[str]] = {}
@@ -202,18 +215,34 @@ def user_folder_filter(rule: Rule):
     def leaves(c):
         return [c] if isinstance(c, ec.ConditionFieldEqualsValueExpression) else [x for a in c.args for x in leaves(a)]
 
+    def wanted(field):
+        """Values of a field that the rule itself asks for: those it names, and those of its match lines."""
+        mine = [v for f, v, negated in rule.values if f == field and not negated]
+        said = [text.replace("*", "") for v in mine if (text := literal(v))]
+        return list(dict.fromkeys([*said, *(e[field] for e, want in rule.lines if want and mine and field in e)]))
+
     seen = set()
     for c in filters(rule.tree):
         if et.sigma_matches(c, Probe()):
             continue  # it holds for an event that has nothing in it: not a filter on a folder
         own = [folder(x.value) for x in leaves(c)]
         known = USER_FOLDERS["windows" if rule.windows else "linux"]
-        for field in dict.fromkeys(x.field for x in leaves(c)):
+        fields = list(dict.fromkeys(x.field for x in leaves(c)))
+        for field in fields:
             if field not in ("Image", "ParentImage", "CommandLine", "ParentCommandLine", "CurrentDirectory"):
                 continue
-            for at in [*known, *(x for x in own if x and USER_FOLDER.search(x))]:
-                shapes = [at + ANY] + ([f"{ANY} {at}{ANY}"] if "CommandLine" in field else [])
-                if not any(at in x for x in seen) and any(et.sigma_matches(c, Probe({field: x})) for x in shapes):
+            # What the filter asks of the other fields may be what the rule asks of them too, and then it narrows nothing.
+            others = [f for f in fields if f != field]
+            events = [dict(zip(others, x)) for x in itertools.islice(itertools.product(*([ANY, *wanted(f)] for f in others)), 500)]
+            words = [w for w in wanted(field) if not any(et.sigma_matches(c, Probe({**e, field: f"{w} {ANY}"})) for e in events)] if "CommandLine" in field else []
+
+            def hides(at):
+                paths = [at.replace(ANY, user) + name for user in NAMES for name in NAMES]
+                shapes = paths + ([f"{w} {x}" for w in [ANY, *words] for x in paths] + [f"{x} {w}" for w in words for x in paths] if "CommandLine" in field else [])
+                return any(et.sigma_matches(c, Probe({**e, field: x})) for e in events for x in dict.fromkeys(shapes))
+
+            for at in dict.fromkeys([*known, *(x for x in own if x and USER_FOLDER.search(x))]):
+                if not any(at in x for x in seen) and hides(at):
                     seen.add(at)
                     if at in known:
                         yield "error", f"a filter on {field} leaves out everything in {at.replace(ANY, '<user>')}, where the attacker can write too; narrow it, or drop it and list the false positive"
@@ -232,55 +261,118 @@ def shell_builtin(rule: Rule):
         yield "note", f"a shell runs {', '.join(found)} itself, with no process of that name; add a branch for the shell's command line, or say so under what is not covered"
 
 
-@check("single-space")
-def single_space(rule: Rule):
-    """error: a regex wants exactly one space before an option; note: between other words. Write \\s+"""
-    ec = engine().ec
-    sc, sp = ec.sc, ec.sp
+OTHER = "\u2026"  # stands for text that a regex leaves open
 
-    def first(node):
-        """The first character of a node, when it is certain."""
+
+def one_spaces(regex: str) -> list[tuple[list[str], list[str], bool]]:
+    r"""Each place where a regex takes one space and no more: what may stand before it, what may stand after it, and
+    whether it is a plain space (not a class with a space in it, such as [= ] or \s)."""
+    sc, sp = engine().ec.sc, engine().ec.sp
+    repeats = {sc.MAX_REPEAT, sc.MIN_REPEAT, getattr(sc, "POSSESSIVE_REPEAT", None)}
+    atomic = getattr(sc, "ATOMIC_GROUP", None)
+
+    def takes_space(node) -> bool:
         op, av = node
-        if op is sc.LITERAL:
-            return chr(av)
-        if op is sc.SUBPATTERN and len(av[3]):
-            return first(av[3][0])
-        if op is sc.BRANCH:
-            firsts = {first(b[0]) if len(b) else None for b in av[1]}
-            return firsts.pop() if len(firsts) == 1 else None
-        return None
+        if op is sc.IN:
+            hit = any(o is sc.LITERAL and a == 32 or o is sc.RANGE and a[0] <= 32 <= a[1]
+                      or o is sc.CATEGORY and a in (sc.CATEGORY_SPACE, sc.CATEGORY_NOT_WORD, sc.CATEGORY_NOT_DIGIT) for o, a in av)
+            return hit != (av[0][0] is sc.NEGATE)
+        return op is sc.LITERAL and av == 32 or op is sc.NOT_LITERAL and av != 32
 
-    def spaces(seq):
+    def texts(seq) -> list[str]:
+        """Short examples of what a part of the regex matches."""
+        out = [""]
+        for op, av in seq:
+            if op is sc.SUBPATTERN:
+                parts = texts(av[3])
+            elif op is sc.BRANCH:
+                parts = [t for b in av[1] for t in texts(b)]
+            elif op in repeats:
+                parts = ([""] if av[0] == 0 else []) + texts(av[2])
+            elif op is atomic:
+                parts = texts(av)
+            elif op in (sc.AT, sc.ASSERT, sc.ASSERT_NOT):
+                continue
+            elif op is sc.LITERAL:
+                parts = [chr(av)]
+            elif op is sc.IN and av[0][0] is not sc.NEGATE and takes_space((op, av)):
+                parts = [" "]
+            elif op is sc.IN and len(av) <= 4 and all(o is sc.LITERAL for o, _ in av):
+                parts = [chr(a) for _, a in av]
+            else:
+                parts = [OTHER]
+            out = list(dict.fromkeys(a + b for a in out for b in parts))[:64]
+        return out
+
+    def loose(seq, outside: bool, back: bool) -> bool:
+        """Whether more spaces may always stand at the start of a part (back: at its end)."""
+        seq = list(seq)
+        if not seq:
+            return outside
+        op, av = seq[-1 if back else 0]
+        rest = loose(seq[:-1] if back else seq[1:], outside, back)
+        if op is sc.AT:
+            return av in (sc.AT_BEGINNING, sc.AT_BEGINNING_STRING, sc.AT_END, sc.AT_END_STRING) or rest
+        if op in (sc.ASSERT, sc.ASSERT_NOT):
+            return rest
+        if op is sc.SUBPATTERN:
+            return loose(av[3], rest, back)
+        if op is sc.BRANCH:
+            return all(loose(b, rest, back) for b in av[1])
+        if op is atomic:
+            return loose(av, rest, back)
+        if op in repeats:
+            low, _, body = av
+            if len(body) == 1 and (body[0][0] is sc.ANY or takes_space(body[0])) or " " in texts(body):
+                return True
+            return loose(body, rest, back) and (low > 0 or rest)
+        return False
+
+    def walk(seq, before, after, left, right):
         seq = list(seq)
         for n, (op, av) in enumerate(seq):
-            if op is sc.SUBPATTERN:
-                yield from spaces(av[3])
-            elif op is sc.BRANCH:
-                for b in av[1]:
-                    yield from spaces(b)
-            elif op in (sc.MAX_REPEAT, sc.MIN_REPEAT) and len(av[2]) > 1 or op in (sc.MAX_REPEAT, sc.MIN_REPEAT) and av[2][0][0] is sc.SUBPATTERN:
-                yield from spaces(av[2])
-            elif op is sc.LITERAL and av == 32 and 0 < n < len(seq) - 1 and seq[n - 1][0] is sc.LITERAL and first(seq[n + 1]):
-                a, b = n, n + 1
-                while a and seq[a - 1][0] is sc.LITERAL:
-                    a -= 1
-                while b < len(seq) and seq[b][0] is sc.LITERAL:
-                    b += 1
-                before = "".join(chr(x[1]) for x in seq[a:n])
-                after = "".join(chr(x[1]) for x in seq[n + 1:b]) or first(seq[n + 1])
-                yield before, after
+            high = av[1] if op in repeats else 1
+            parts = [av[3]] if op is sc.SUBPATTERN else av[1] if op is sc.BRANCH else [av[2]] if op in repeats else [av] if op is atomic else []
+            one = takes_space((op, av))
+            if not parts and not one or high > 1 and len(av[2]) == 1 and takes_space(av[2][0]):
+                continue
+            b = list(dict.fromkeys(x + y for x in before for y in texts(seq[:n])))[:64]
+            a = list(dict.fromkeys(x + y for x in texts(seq[n + 1:]) for y in after))[:64]
+            ahead, behind = loose(seq[:n], left, True), loose(seq[n + 1:], right, False)
+            if one and not ahead and not behind:
+                yield b, a, op is sc.LITERAL
+            for x in parts:
+                if high > 1:  # beside it there may also be another round of itself
+                    mine = texts(x)
+                    yield from walk(x, b + [i + j for i in b for j in mine][:64], a + [i + j for i in mine for j in a][:64],
+                                    ahead and loose(x, ahead, True), behind and loose(x, behind, False))
+                else:
+                    yield from walk(x, b, a, ahead, behind)
 
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        return list(walk(sp.parse(regex), [""], [""], True, True))
+
+
+@check("single-space")
+def single_space(rule: Rule):
+    """error: a regex wants exactly one space, or one character of a class such as [= ], beside an option; note: one space between other words. Write \\s+"""
+    sign = r"(?:--?|/)" if rule.windows else "--?"
+    option = re.compile(rf"[\"']?{sign}[\w?{OTHER}]"), re.compile(rf"[\"']?{sign}[\w?{OTHER}][\w{OTHER}-]*")
+    said = []
     for field, v, _ in rule.values:
-        if not isinstance(v, ec.SigmaRegularExpression) or "CommandLine" not in str(field):
+        if not isinstance(v, engine().ec.SigmaRegularExpression) or "CommandLine" not in str(field):
             continue
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            found = list(dict.fromkeys(spaces(sp.parse(str(v.regexp)))))
-        for before, after in found:
-            if after[0] == "-":
-                yield "error", f"the regex on {field} wants exactly one space in {before + ' ' + after!r}; write \\s+"
-            elif "\\" not in before and "/" not in before:  # "Program Files" in a path has one space
-                yield "note", f"the regex on {field} wants exactly one space in {before + ' ' + after!r}; \\s+ also finds more"
+        for before, after, plain in one_spaces(str(v.regexp)):
+            pairs = [(b.split(" ")[-1], a.split(" ")[0]) for b in before for a in after]
+            beside = [(b, a) for b, a in pairs if option[0].match(a) or option[1].fullmatch(b)]
+            if beside:
+                said.append(("error", f"the regex on {field} wants exactly one space in {' '.join(beside[0])!r}; write \\s+"))
+            elif plain:  # "Program Files" in a path has one space
+                known = [(b.split(" ")[-1], a.split(" ")[0]) for b in before for a in after if b[-1:].strip(OTHER + " ") and a[:1].strip(OTHER + " ") and not re.search(r"[\\/]", b.split(OTHER)[-1])]
+                if known:
+                    said.append(("note", f"the regex on {field} wants exactly one space in {' '.join(known[0])!r}; \\s+ also finds more"))
+    yield from dict.fromkeys(said)
 
 
 @check("relative-path")
@@ -310,7 +402,7 @@ def single_reference(rule: Rule):
 
 @check("command-lines")
 def command_lines(rule: Rule):
-    """error: the rule does not do what its lines in tests/command_lines.yml say; note: it has no match or no no_match line there"""
+    """error: the rule does not do what its lines in tests/command_lines.yml say, or a rule on the command line has no match or no no_match line there"""
     for event, want in rule.lines:
         if rule.matches(event) != want:
             yield "error", f"{event['CommandLine']!r} is a {'match' if want else 'no_match'} line and {'does not match' if want else 'matches'}"
@@ -319,7 +411,7 @@ def command_lines(rule: Rule):
     have = {want for _, want in rule.lines}
     missing = [name for name, want in (("match", True), ("no_match", False)) if want not in have]
     if missing:
-        yield "note", f"no {' and no '.join(missing)} line in tests/command_lines.yml"
+        yield "error", f"no {' and no '.join(missing)} line in tests/command_lines.yml, so nothing shows which forms of the command the rule finds"
 
 
 SHELL_LINE = re.compile(r"((?:\S*busybox\s+)?\S+\s+(?:-\S+\s+)*?-[A-Za-z]*c\s+)(\S.*)", re.S)
@@ -353,7 +445,7 @@ def boundary_variants(script: str) -> list[str]:
            f"{script}&", f"({script})", f"x=$({script})"]
     out += [f"{q}{script}{q}" for q in "\"'" if q not in script]
     out += [f"x=`{script}`"] if "`" not in script else []
-    out += [f"{x} {script}" for x in ("sudo", "sudo -n", "nohup")] if simple(script) else []
+    out += [f"{x} {script}" for x in ("sudo", "sudo -n", "nohup")] if simple(script) and script.split()[0] not in NO_PROGRAM else []
     return out
 
 
@@ -362,12 +454,13 @@ def text_variants(script: str) -> list[str]:
     words = REDIRECT.sub("", script)
     if not simple(words) or " " not in words:
         return []
-    return [f"echo {words}", f"echo '{words}'", f"grep '{words}' /var/log/syslog", f"grep -rn '{words}' /opt"]
+    return [f"echo {words}", f"echo '{words}'", f"grep '{words}' /var/log/syslog", f"grep -rn '{words}' /opt",
+            f"grep -E 'x|{words}' /var/log/syslog", f"grep -rE '({words}|x)' /opt"]
 
 
 @check("shell-variants")
 def shell_variants(rule: Rule):
-    """error: a command found in an sh -c line is missed with quotes, | & ; $( ) or backticks beside it, or sudo or nohup before it; note: it is missed with two spaces, or found as text for echo or grep"""
+    """error: a command found in an sh -c line is missed with quotes, | & ; $( ) or backticks beside it, or sudo or nohup before it, or a rule on a shell has no such line; note: it is missed with two spaces, or found as text for echo or grep"""
     if rule.windows or rule.category != "process_creation":
         return
     lines = {(e["Image"], *found): e for e, want in rule.lines if want and rule.matches(e) and (found := script_of(e))}
@@ -387,29 +480,93 @@ def shell_variants(rule: Rule):
         yield "note", f"{text[0]!r} matches too, where the command is only text"
     shells = [n for f, v, negated in rule.values if f == "Image" and not negated and (n := file_name(v)) in SHELLS]
     if shells and not lines:
-        yield "note", "the rule looks at a shell's command line, and tests/command_lines.yml has no sh -c line for it, so its boundaries are not checked"
+        yield "error", "the rule looks for a shell, and tests/command_lines.yml has no sh -c match line for it, so nothing shows that $(command), command|grep and the like are found"
 
 
+SECONDS = 10  # for one text; a regex that takes this long will not end
+SLOW = 1e-5  # processor seconds for each character of one long line; a sound regex takes about a hundredth of it
+LONG = 20_000  # characters
 RUN = """
-import json, re, sys, warnings
+import json, re, sys, time, warnings
 warnings.simplefilter("ignore")
-for n, (pattern, nocase, texts) in enumerate(json.load(sys.stdin)):
-    print(n, flush=True)
+print("ready", flush=True)
+for line in sys.stdin:
+    pattern, nocase, limit, texts = json.loads(line)
     rx = re.compile(pattern, re.I if nocase else 0)
-    for t in texts:
-        rx.search(t)
-print("done", flush=True)
+    for start, pad, size in texts:
+        text = start + (pad * (size // len(pad) + 1))[:size] + "!"
+        before = time.process_time()
+        rx.search(text)
+        took = time.process_time() - before
+        print(took, flush=True)
+        if took > limit:
+            break
+    print("done", flush=True)
 """
-SECONDS = 10
 
 
-@check("regex-backtracking")
-def regex_backtracking(rule: Rule):
-    """error: a regex takes forever on a command line that repeats an option or a word many times"""
-    ec = engine().ec
-    regexes = list(dict.fromkeys((str(v.regexp), bool(v.flags)) for _, v, _ in rule.values if isinstance(v, ec.SigmaRegularExpression)))
-    if not regexes:
-        return
+class Clock:
+    """Times regexes in a second Python, which can be stopped when one does not end. It stays for the next rule."""
+
+    def __init__(self):
+        self.process = None
+        atexit.register(self.stop)
+
+    def start(self):
+        self.process = subprocess.Popen([sys.executable, "-I", "-c", RUN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
+        self.lines = queue.Queue()
+
+        def read(out, lines):
+            with out:
+                for line in out:
+                    lines.put(line.strip())
+            lines.put(None)
+
+        threading.Thread(target=read, args=(self.process.stdout, self.lines), daemon=True).start()
+        try:
+            said = self.lines.get(timeout=120)  # not part of any regex's time
+        except queue.Empty:
+            said = "it says nothing"
+        if said != "ready":
+            self.stop()
+            raise RuntimeError(f"Python did not start: {said}")
+
+    def stop(self):
+        if self.process:
+            self.process.kill()
+            self.process.wait()
+            try:
+                self.process.stdin.close()
+            except OSError:
+                pass  # it had not read everything
+            self.process = None
+
+    def slow(self, pattern: str, nocase: bool, limit: float, texts: list[tuple[str, str, int]]) -> tuple[int, float | None] | None:
+        """The first text, given as (start, what is repeated, up to how many characters), on which the regex takes more
+        processor seconds than the limit: its number and the seconds, None when it did not end."""
+        n = 0
+        try:
+            if not self.process:
+                self.start()
+            self.process.stdin.write(json.dumps([pattern, nocase, limit, texts]) + "\n")
+            self.process.stdin.flush()
+            took = 0.0
+            while (said := self.lines.get(timeout=SECONDS)) != "done":
+                n, took = n + 1, float(said)
+            return (n - 1, took) if took > limit else None
+        except queue.Empty:
+            self.stop()
+            return n, None
+        except (OSError, ValueError, TypeError) as e:
+            self.stop()
+            raise RuntimeError(f"{type(e).__name__}: {e}") from e
+
+
+CLOCK = Clock()
+
+
+def repeated_texts(rule: Rule) -> list[tuple[str, str, int]]:
+    """(start, what is repeated, characters) of command lines that repeat an option or a word 40 times."""
     texts = set()
     starts = {"x ", "sh -c "}
     words = {"-a", "-o a", "-o 1", "a=1", "1=1", "--a=b", "/a", "a", " ", ";", "'"}
@@ -419,20 +576,43 @@ def regex_backtracking(rule: Rule):
         words.update(tokens[1:])
         words.update(" ".join(tokens[n:n + 2]) for n in range(1, len(tokens) - 1))
     for word in words:
-        texts.update(f"{start}{(word + ' ') * 40}!" for start in starts)
-        texts.add(word * 40 + "!")
-    jobs = json.dumps([[p, nocase, sorted(texts)] for p, nocase in regexes])
-    p = subprocess.Popen([sys.executable, "-c", RUN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
-    try:
-        said, err = p.communicate(jobs, timeout=SECONDS * len(regexes))
-    except subprocess.TimeoutExpired:
-        p.kill()
-        said, err = p.communicate()
-        at = int((said.split() or ["0"])[-1])
-        yield "error", f"the regex {regexes[at][0]!r} did not finish in {SECONDS} seconds on a command line with a word repeated 40 times; make its repeated parts unable to match the same text in two ways"
+        texts.update((start, word + " ", 40 * (len(word) + 1)) for start in starts)
+        texts.add(("", word, 40 * len(word)))
+    return sorted(texts)
+
+
+def long_texts(rule: Rule, size: int) -> list[tuple[str, str, int]]:
+    """Lines of so many characters: padding, the text of scripts and JSON, and each match line cut off after a word and padded."""
+    pads = [" ", "\n", ";", "(", "{", "/", "a", "'", ";/", "{/", "a/", "/a ", "-a ", "-c ", "a:", "a=", "; ", '{"path":"/a/b"},']
+    out = {(start, pad) for start in ("", "sh -c ", "sh -c x;") for pad in pads}
+    for event, want in rule.lines:
+        words = event["CommandLine"].split() if want else []
+        out.update((" ".join(words[:n]), pad) for n in range(1, len(words) + 1) for pad in " \n")
+    return [(start, pad, size) for start, pad in sorted(out)]
+
+
+@check("regex-backtracking")
+def regex_backtracking(rule: Rule):
+    """error: a regex takes forever on a command line that repeats an option or a word many times; note: it is slow on one line of 20,000 characters"""
+    ec = engine().ec
+    regexes = list(dict.fromkeys((str(v.regexp), bool(v.flags)) for _, v, _ in rule.values if isinstance(v, ec.SigmaRegularExpression)))
+    if not regexes:
         return
-    if not said.endswith("done\n"):
-        raise RuntimeError(f"the regexes could not be timed: {err[-300:]}")
+    short = repeated_texts(rule)
+    for pattern, nocase in regexes:
+        try:
+            if CLOCK.slow(pattern, nocase, SECONDS, short):
+                yield "error", f"the regex {pattern!r} did not finish in {SECONDS} seconds on a command line with a word repeated 40 times; make its repeated parts unable to match the same text in two ways"
+                continue
+            for size in (LONG // 4, LONG):  # the shorter lines find the worst ones sooner
+                texts = long_texts(rule, size)
+                if found := CLOCK.slow(pattern, nocase, SLOW * size, texts):
+                    at, took = found
+                    yield "note", (f"the regex {pattern!r} took {f'more than {SECONDS}' if took is None else f'{took:.2f}'} seconds on a line of {size} characters that repeats {texts[at][1]!r}; "
+                                  "where an engine backtracks, one long line can stall it; make neighboring parts unable to match the same text")
+                    break
+        except RuntimeError as e:
+            yield "error", f"the regex {pattern!r} could not be timed: {e}"
 
 
 # ---------------------------------------------------------------- running them

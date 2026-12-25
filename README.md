@@ -148,7 +148,9 @@ python tools/rule_check.py --all                                   # what CI run
 python tools/lessons.py show --stage write
 ```
 
-An error fails CI, a note does not. A rule that is right to break a check says why in its
+An error fails CI, a note does not. A process creation rule on the command line needs match and
+no_match lines in `tests/command_lines.yml`, and an `sh -c` match line if it looks for a shell:
+without them the checks have nothing to try, so that is an error too. A rule that is right to break a check says why in its
 `dataset.yml`, under `check_waivers: {check: reason}`.
 
 Tags use the newest ATT&CK release, as SigmaHQ's validators do; `tools/elastic_convert.py`
