@@ -14,7 +14,7 @@ description: |
   esxcli or uname, or skip the shell and the binary name. Tune by excluding inventory
   agents that probe for ESXi on purpose.
 references:
-  - https://visiutrgv.org/research/sandbox/
+  - https://visiutrgv.org/research/sandbox/adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42/
 author: Damian Villarreal (VISI)
 date: 2026-12-24
 tags:

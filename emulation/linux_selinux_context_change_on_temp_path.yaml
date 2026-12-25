@@ -1,7 +1,7 @@
 rule: linux_selinux_context_change_on_temp_path
 description: |
-  Reproduces the process events of a Rekoobe-style backdoor relabeling itself with SELinux
-  tools after dropping into a temp folder. No backdoor exists: chcon, runcon and setfattr are
+  Reproduces the process events of someone changing the SELinux context of a file dropped in
+  a temp folder with the standard tools. No backdoor exists: chcon, runcon and setfattr are
   copies of /bin/true in /tmp/.x, so only the names and command lines are real. The target
   files are never created and nothing is relabeled. Feed each command to bash on standard
   input (sudo -n bash -s).
