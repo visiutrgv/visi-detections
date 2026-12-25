@@ -41,6 +41,5 @@ s1_tenant_test:
     bash -c with a full path, which matched on the shell and on the child). vmware-toolbox-cmd,
     vmware-checkvm, lsb_release and the sudo and systemd-run wrappers did not match. Over the
     30 days before the test the query matched nothing on that tenant, which has little Linux
-    traffic. The shell branch was rewritten after that test and has not run on a tenant since:
-    it now also finds vmware -v in $(...), in backticks, in quotes or next to a pipe, and
-    no longer matches when vmware -v is only an argument, as in echo vmware -v.
+    traffic. The shell branch was widened after that test and has not run on a tenant since:
+    it now also finds vmware -v in $(...), in backticks, in quotes or next to a pipe.
