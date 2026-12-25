@@ -3,6 +3,54 @@
 #   target: SigmaHQ/sigma, splunk/security_content, splunk/attack_data, Sentinel-One/ai-siem, redcanaryco/atomic-red-team or elastic/detection-rules
 #   url:    the pull request, or null when it is not opened yet
 #   note:   what the submission is and where it stands, in a sentence
+#
+# Several rules in one pull request, for splunk/security_content and splunk/attack_data (their reviewers
+# ask for it): one entry for each of the two, with the same bundle name and rules.
+#   bundle: its name, lower case with underscores; not the name of a rule
+#   target, url, note: as above; url can be an open pull request of one rule that takes the others in
+#   title:  the title of the pull request
+#   intro:  the first paragraph of its description
+#   rules:  the rules in it, as a list or as {rule: what to say about it}
+# Keep the rules' own entries: they say where each one was opened first.
+- bundle: cryptominers_beavertail_esxi
+  target: splunk/security_content
+  url: https://github.com/splunk/security_content/pull/4537
+  note: the purge rule's pull request takes in 4538 to 4540 and the ESXi check; prepared 2026-12-24, on GitHub it still has the purge rule alone
+  title: "Add 5 detections: Cryptominer Purge, XMRig-Style Miners (Linux and Windows), Hidden Python Script, ESXi Version Check"
+  intro: >-
+    I put my five new detections into this one pull request, so that they are easier to review.
+    It replaces #4538, #4539 and #4540.
+  rules:
+    linux_competing_cryptominer_purge: >-
+      A process kill or service stop aimed at a rival miner by name. Linux Impair Defenses Process Kill is a Hunting
+      search that returns every pkill run. This one needs a known miner name, and also covers
+      killall, kill, BusyBox, `sh -c` and systemctl.
+    linux_xmrig_style_miner_execution: >-
+      A miner started with XMRig's own options or a mining pool, also when the binary was renamed.
+    win_xmrig_style_miner_execution: >-
+      The same for Windows, plus a pool on any port when the program runs from a usual drop folder
+      (Temp, Roaming, Public, ProgramData, PerfLogs).
+      I tested it with Sysmon data only, not with the other sources it lists.
+    linux_python_hidden_extensionless_script: >-
+      Python running a hidden script without an extension from a home directory, the way BeaverTail
+      starts InvisibleFerret.
+    linux_shell_vmware_esxi_version_check: >-
+      `vmware -v` run through a shell on Linux, as an Akira locker did in our sandbox. ESXi System
+      Information Discovery reads the syslog of ESXi itself, this one reads process events.
+- bundle: cryptominers_beavertail_esxi
+  target: splunk/attack_data
+  url: https://github.com/splunk/attack_data/pull/1316
+  note: the purge dataset's pull request takes in 1317 to 1319 and 1321; prepared 2026-12-24, on GitHub it still has the purge dataset alone
+  title: "Add 5 datasets: Cryptominer Purge, XMRig-Style Miners (Linux and Windows), Hidden Python Script, ESXi Version Check"
+  intro: >-
+    I put my five datasets into this one pull request, so that they are easier to review.
+    It replaces #1317, #1318, #1319 and #1321.
+  rules:
+    - linux_competing_cryptominer_purge
+    - linux_xmrig_style_miner_execution
+    - win_xmrig_style_miner_execution
+    - linux_python_hidden_extensionless_script
+    - linux_shell_vmware_esxi_version_check
 - rule: linux_xmrig_style_miner_execution
   target: SigmaHQ/sigma
   url: https://github.com/SigmaHQ/sigma/pull/6834
@@ -79,3 +127,7 @@
   target: Sentinel-One/ai-siem
   url: https://github.com/Sentinel-One/ai-siem/pull/192
   note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested naming relative paths under what is not covered, which is only here so far; merged 2026-12-24
+- rule: linux_shell_vmware_esxi_version_check
+  target: splunk/attack_data
+  url: https://github.com/splunk/attack_data/pull/1321
+  note: tp recording as a dataset; opened 2026-12-24

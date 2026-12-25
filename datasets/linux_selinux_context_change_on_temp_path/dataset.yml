@@ -28,7 +28,7 @@ s1_tenant_test:
   result: pass
   by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#192
   notes: >-
-    Real-time Custom Detection rule on a SentinelOne lab tenant, with the real chcon and
+    Custom Detection rule on a SentinelOne lab tenant, with the real chcon and
     runcon and a harmless stand-in named setfattr on a Linux endpoint. All 4 positive events
     matched and a live alert was raised (chcon -t and chcon --reference, runcon -t, and
     setfattr on security.selinux). chcon with container_file_t, chcon on a path under /srv,

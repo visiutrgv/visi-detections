@@ -42,6 +42,11 @@ README there). A rule without one has no such submission.
 The Elastic version is converted here from the Sigma rule (tools/elastic_convert.py),
 so every rule has one; tools/elastic_test.py runs it on a real Elasticsearch, and
 a rule is only ready with that result and Elastic's own tests.
+Splunk's reviewers want related detections in one pull request. An entry of upstream.yml with
+`bundle` instead of `rule` makes one from several rules (the fields are described there): its id
+is "<target key>/<bundle>", `rule` has the bundle's name, `rules` lists what is in it, and it is
+blocked when one of its rules is. Its files are those of the single submissions. Those stay in the
+list, blocked with the bundle's name, so that nobody opens them as well.
 A rule a target does not want (for example one that SigmaHQ already covers) is
 listed as blocked with the reason, so nothing is left out without saying so.
 
@@ -275,6 +280,11 @@ class Submission:
 
 # ---------------------------------------------------------------- the targets
 
+def short_pr(url: str | None) -> str | None:
+    """owner/repo#number, which GitHub turns into a link."""
+    return re.sub(r"^https://github\.com/([^/]+/[^/]+)/pull/(\d+)$", r"\1#\2", url) if url else None
+
+
 def attack_data_dir(r: Rule) -> str:
     return f"datasets/attack_techniques/{r.attack[0] if r.attack else 'T0000'}/{r.name}"
 
@@ -355,8 +365,7 @@ def unchecked_references(r: Rule, references: list[str]) -> str | None:
 def security_content(r: Rule) -> Submission:
     s = Submission("security_content", r, f"New detection: {r.title}")
     s.needs = ["splunk_agreement", "attack_data_merged", "splunk_test"]
-    data_url_pr = recorded_urls(r.root).get((r.name, "splunk/attack_data"))
-    data_pr = re.sub(r"^https://github\.com/([^/]+/[^/]+)/pull/(\d+)$", r"\1#\2", data_url_pr) if data_url_pr else None
+    data_pr = short_pr(recorded_urls(r.root).get((r.name, "splunk/attack_data")))
     if not r.content:
         s.blocked.append("there is no Splunk version of this rule yet (content/detections/)")
         s.body = "No Splunk version of this rule yet."
@@ -671,7 +680,8 @@ def elastic(r: Rule) -> Submission:
         f"I ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives {run.get('true_positive', 0)} matches and the benign one gives {run.get('benign') or 'none'}. "
         f"Both are in [`datasets/{r.name}`]({REPO_URL}/tree/main/datasets/{r.name}).",
         "",
-        "The logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.",
+        "The logs are Sysmon events mapped to ECS fields. " + ("Sysmon has no argument list, so `process.args` is the command line split at spaces. " if "process.args" in ec.query_of(text) else "")
+        + "**I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.",
         "",
         "Attacks in the recording:",
         "",
@@ -693,6 +703,162 @@ def elastic(r: Rule) -> Submission:
 
 
 BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": security_content, "ai-siem": ai_siem, "atomic": atomic, "elastic": elastic}
+
+
+# ---------------------------------------------------------------- several rules in one pull request
+
+class Bundle:
+    """An entry of upstream.yml with `bundle` instead of `rule`: one pull request for several rules."""
+
+    def __init__(self, row: dict):
+        rules = row.get("rules")
+        self.name, self.url = str(row.get("bundle") or ""), row.get("url")
+        self.target = next((k for k, repo in TARGETS.items() if repo == row.get("target")), "")
+        self.title, self.intro = plain(row.get("title")), plain(row.get("intro"))
+        # {rule: what to say about it}, or only a list of rules
+        self.rules = {str(k): plain(v) for k, v in rules.items()} if isinstance(rules, dict) else dict.fromkeys(map(str, rules or []), "")
+
+
+def read_bundles(root: Path, names: set[str]) -> list[Bundle]:
+    """The bundles of upstream.yml. One that is not in order stops the build: a rule left out quietly would go out alone."""
+    found = [Bundle(x) for x in read_yaml(root / "upstream.yml") or [] if "bundle" in x]
+    bundle_of: dict[tuple[str, str], str] = {}
+    for b in found:
+        why = []
+        if not re.fullmatch(r"[a-z0-9_]{3,80}", b.name) or b.name in names:
+            why.append("its name must be lower case with underscores, and not the name of a rule")
+        if b.target not in BUNDLERS:
+            why.append(f"its target must be {' or '.join(TARGETS[t] for t in BUNDLERS)}")
+        if sum((x.name, x.target) == (b.name, b.target) for x in found) > 1:
+            why.append("it is there twice for the same target")
+        if not b.title or not b.intro:
+            why.append("it needs a title and an intro")
+        if len(b.rules) < 2:
+            why.append("it needs two rules or more")
+        for r in b.rules:
+            if r not in names:
+                why.append(f"there is no sigma/{r}.yml")
+            if bundle_of.setdefault((b.target, r), b.name) != b.name:
+                why.append(f"{r} is already in {bundle_of[b.target, r]}")
+        if why:
+            raise SystemExit(f"upstream.yml, bundle {b.name or '(no name)'}: {'; '.join(why)}")
+    return found
+
+
+def count(n: int, thing: str) -> str:
+    return f"{n} {thing}{'' if n == 1 else 's'}"
+
+
+def bundle_credit(drafted: list[str]) -> str:
+    """One sentence for all: naming only the drafted ones would say that no AI helped with the others."""
+    return "Prepared by VISI's detection tooling." + (
+        " I wrote these with help from Claude, an AI model, and tested them on lab recordings." if drafted else "")
+
+
+def attack_data_bundle(b: Bundle, parts: list[Submission], twin: Bundle | None) -> str:
+    lines, places = [], []
+    for p in parts:
+        meta = next(yaml.safe_load(data) for path, _, data in p.files if path.endswith(f"/{p.rule.name}.yml"))
+        logs = ", ".join(f"`{Path(x['path']).name}` (`{x['sourcetype']}`)" for x in meta["datasets"])
+        lines += [f"- `{attack_data_dir(p.rule)}/`: {logs}", *([f"  - {b.rules[p.rule.name]}"] if b.rules[p.rule.name] else [])]
+        lines.append(f"  - Attacks: {'; '.join(p.rule.tests('true_positive'))}.")
+        places += [f"`{path}`" for path, mode, _ in p.files if mode == "add_if_missing" and f"`{path}`" not in places]
+    ends = list(dict.fromkeys(p.rule.endpoints() for p in parts))
+    where = short_pr(twin.url) if twin else None
+    return "\n".join([
+        b.intro,
+        "",
+        f"These are the test data for the detections in {where or 'a pull request to splunk/security_content'}.",
+        "",
+        *lines,
+        "",
+        "About the data:",
+        "",
+        "- They are real logs of harmless stand-ins, named like the real programs. No malware was run, and the lab VMs had no internet access.",
+        f"- Network endpoints are {' and '.join(ends)}.",
+        "- The logs cover the whole recording window, so the VM's own background events are in them too.",
+        f"- {' and '.join(places)} describe{'s' if len(places) == 1 else ''} the lab.",
+        "- The `.log` files are stored with Git LFS.",
+        "",
+        bundle_credit([f"the {p.rule.name} rule" for p in parts if p.rule.ai]),
+    ])
+
+
+def security_content_bundle(b: Bundle, parts: list[Submission], twin: Bundle | None) -> str:
+    lines, sandbox, drafted = [], [], []
+    for p in parts:
+        r = p.rule
+        if not p.files:
+            continue  # no Splunk version: blocked
+        path, _, data = p.files[0]
+        doc = yaml.safe_load(data)
+        about = b.rules[r.name] or re.split(r"(?<=\.)\s", plain(doc.get("description")), maxsplit=1)[0]
+        lines += [
+            f"- **{plain(doc.get('name'))}** (`{path}`), {doc.get('type')}, {', '.join(doc.get('mitre_attack_id') or [])}. {about}",
+            f"  - Recorded: {count(len(r.tests('true_positive')), 'attack')} (at least {count(r.matches(), 'matching event')}) and {count(len(r.tests('benign')), 'benign look-alike')} (none).",
+        ]
+        if r.ai:
+            drafted.append(plain(doc.get("name")))
+        sb = r.sandbox_check()
+        if sb:
+            sandbox.append(f"- {plain(doc.get('name'))} was also checked against a real{' ' + sb['family'] if sb['family'] else ''} sample"
+                           f"{' (MalwareBazaar sha256 `' + sb['sha256'] + '`)' if sb['sha256'] else ''} run in our isolated sandbox: "
+                           f"its Sigma rule matched {sb['matches']} of {count(sb['events'], 'Sysmon event')}. That log is not published.")
+    data_pr = short_pr(twin.url) if twin else None
+    unchecked = any("Verified references" in n for p in parts for n in p.notes)
+    return "\n".join([
+        "### Details",
+        "",
+        b.intro,
+        "",
+        *lines,
+        "",
+        f"The datasets are in {data_pr or 'one pull request to splunk/attack_data'}. The tests download them from attack_data's master branch, so they can pass only once that PR is merged.",
+        "",
+        "How I tested them:",
+        "",
+        f"- I write each one from a Sigma rule in {REPO_URL}. The CI there replays logs recorded on isolated lab VMs, "
+        "against the Sigma rule and against the search on a live Splunk. Both must give the counts above.",
+        "- The recordings are real logs of harmless stand-ins, named like the real programs. No malware was run on the recorder.",
+        *sandbox,
+        "",
+        "### Checklist",
+        "",
+        "- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature (the names start with the platform and leave out the technique, like the other files in the folder)",
+        "- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️ (the unit tests need the datasets first)",
+        "- [x] Validated SPL logic.",
+        "- [x] Validated tags, description, and how to implement.",
+        f"- [{' ' if unchecked else 'x'}] Verified references match analytic.",
+        "- [ ] Confirm updates to lookups are handled properly. (Not applicable: no lookups.)",
+        "",
+        bundle_credit(drafted),
+    ])
+
+
+BUNDLERS = {"attack_data": attack_data_bundle, "security_content": security_content_bundle}
+
+
+def bundled(b: Bundle, parts: list[Submission], twin: Bundle | None) -> Submission:
+    """One submission with the files of several; blocked when one of them is. twin: the bundle of the same name for Splunk's other repository."""
+    s = Submission(b.target, b, b.title)
+    seen: dict[str, tuple[str, bytes]] = {}
+    for p in parts:
+        for path, mode, data in p.files:
+            if path not in seen:
+                seen[path] = (mode, data)
+                s.add(path, data, mode)
+            elif seen[path] != (mode, data):
+                s.blocked.append(f"two of its rules have a different {path}")
+        s.blocked += [f"{p.rule.name}: {x}" for x in p.blocked]
+        s.notes += [f"{p.rule.name}: {x}" for x in p.notes]
+        s.needs += [x for x in p.needs if x not in s.needs]
+    # The tests of one download the files of the other, and a dataset is not offered without its detection.
+    if not twin or set(twin.rules) != set(b.rules):
+        s.blocked.append(f"upstream.yml has no bundle {b.name} with the same rules for {' or '.join(TARGETS[t] for t in BUNDLERS if t != b.target)}")
+    s.body = BUNDLERS[b.target](b, parts, twin)
+    return s
+
+
 DUPE_TARGET = {"sigma": "sigma", "security_content": "splunk", "ai-siem": "s1", "elastic": "elastic"}
 
 
@@ -721,7 +887,7 @@ def common_blocks(r: Rule) -> list[str]:
 
 def recorded_urls(root: Path) -> dict[tuple[str, str], str]:
     rows = read_yaml(root / "upstream.yml") or []
-    return {(x.get("rule"), x.get("target")): x["url"] for x in rows if x.get("url")}
+    return {(x["rule"], x.get("target")): x["url"] for x in rows if x.get("url") and x.get("rule")}
 
 
 def overlap_blocks(rules: list[Rule], cache: Path, update: bool = True) -> dict[str, str]:
@@ -890,6 +1056,9 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
         raise SystemExit(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
     urls = recorded_urls(root)
+    bundles = read_bundles(root, {r.name for r in rules})
+    bundle_of = {(b.target, name): b for b in bundles for name in b.rules}
+    made: dict[tuple[str, str], Submission] = {}
     overlaps = overlap_blocks(rules, dupes) if dupes else {}
     entries = []
     for r in rules:
@@ -905,7 +1074,11 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
                     s.blocked.append(f"SigmaHQ changed {s.original[0]} since this update was written; it has to be redone")
             elif s.id in overlaps:
                 s.blocked.append(overlaps[s.id])
+            made[target, r.name] = s
             entry = s.write(out)
+            if (target, r.name) in bundle_of:
+                # Only in this entry: s.blocked says what is wrong with the rule, and the bundle repeats that.
+                entry["blocked"] = [*s.blocked, f"it goes out with others, as {target}/{bundle_of[target, r.name].name}"]
             entry["url"] = urls.get((r.name, TARGETS[target]))
             if target == "sigma" and sigma_clone:
                 problem = sigma_check(out, entry, sigma_clone)
@@ -916,6 +1089,11 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
                 if problem:
                     entry["blocked"].append(problem)
             entries.append(entry)
+    for b in bundles:
+        if b.target not in BUILDERS:
+            continue
+        twin = next((x for x in bundles if x.name == b.name and x.target != b.target), None)
+        entries.append({**bundled(b, [made[b.target, name] for name in b.rules], twin).write(out), "rules": list(b.rules), "url": b.url})
     if elastic_clone:
         problems = elastic_check(out, [e for e in entries if e["target"] == "elastic"], elastic_clone)
         for e in entries:
@@ -942,6 +1120,8 @@ def main() -> int:
     m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check, elastic_clone=args.elastic_check, elastic_results=results)
     for x in m["submissions"]:
         print(f"{x['id']:<62} {x['url'] or ('blocked: ' + '; '.join(x['blocked']) if x['blocked'] else 'ready')}")
+        if x["url"] and x.get("rules") and x["blocked"]:
+            print(f"{'':<62} blocked: {'; '.join(x['blocked'])}")
         for note in x["notes"]:
             print(f"{'':<62} note: {note}")
     return 0

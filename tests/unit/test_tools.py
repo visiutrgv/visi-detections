@@ -292,9 +292,10 @@ class ManifestTests(unittest.TestCase):
         rules = {p.stem for p in (ROOT / "sigma").glob("*.yml")}
         self.assertIsInstance(entries, list)
         for e in entries:
-            self.assertEqual(set(e), {"rule", "target", "url", "note"})
+            bundle = "bundle" in e
+            self.assertEqual(set(e), {"bundle", "target", "url", "note", "title", "intro", "rules"} if bundle else {"rule", "target", "url", "note"})
             self.assertIn(e["target"], targets)
-            self.assertIn(e["rule"], rules)
+            self.assertLessEqual(set(e["rules"]) if bundle else {e["rule"]}, rules)
             self.assertTrue(e["url"] is None or str(e["url"]).startswith("https://github.com/"))
 
 

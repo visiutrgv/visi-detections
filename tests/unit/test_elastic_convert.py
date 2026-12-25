@@ -57,6 +57,34 @@ class Values(unittest.TestCase):
     def test_a_literal_wildcard_becomes_a_regular_expression(self):
         self.assertEqual(query("s:\n    CommandLine|contains: 'rm \\*.log'"), r'process.command_line regex~ """.*rm \*\.log.*"""')
 
+    def test_whole_options_of_a_named_program_become_arguments(self):
+        def q(image, expression, more="", **kw):
+            return query(f"s:\n    Image|endswith: {image}\n    CommandLine|re{more}: '{expression}'", **kw)
+
+        self.assertEqual(q("/vmware", r"\s-vl?(\s|$)"), 'process.name : "vmware" and process.args in ("-v", "-vl")')
+        self.assertEqual(q("/x", r"\s-v($|\s)"), 'process.name : "x" and process.args == "-v"')
+        self.assertEqual(q("/x", r"\s(-n|--no-op)(\s|$)", "|i"), 'process.name : "x" and process.args : ("-n", "--no-op")')
+        self.assertEqual(q("['/x', '/y']", r"\s-[ab](\s|$)"), 'process.name : ("x", "y") and process.args in ("-a", "-b")')
+        # Whatever is not a list of whole options, or may sit inside one argument, stays an expression on the command line.
+        for image, expression in (("/vmware", r"\s-v"), ("/vmware", r"-v(\s|$)"), ("/vmware", r"\s-v\s"), ("/vmware", r"\s-v+(\s|$)"), ("/vmware", r"\s-v.(\s|$)"),
+                                  ("/vmware", r"\s-h\s+ssh(\s|$)"), ("/vmware", r"\s(/tmp)(\s|$)"), ("/vmware", r"\s-v(\s|;|$)"), ("/vmware", r"\s-\w(\s|$)"),
+                                  ("vmware", r"\s-v(\s|$)"), ("/sh", r"\s-v(\s|$)"), ("['/x', '/bash']", r"\s-v(\s|$)"), ("/busybox", r"\s-v(\s|$)"),
+                                  ("/python3", r"\s-v(\s|$)"), ("/flock", r"\s-v(\s|$)"), ("/pwsh", r"\s-v(\s|$)"), ("/py*", r"\s-v(\s|$)")):
+            self.assertIn("process.command_line regex", q(image, expression), (image, expression))
+        self.assertIn("process.command_line regex", q("'\\x.exe'", r"\s-v(\s|$)", product="windows"))
+        self.assertIn("process.command_line regex", query("s:\n    CommandLine|re: '\\s-v(\\s|$)'"))
+
+    def test_only_the_direct_branch_of_the_esxi_check_reads_the_arguments(self):
+        using = {}
+        for path in sorted((ROOT / "sigma").glob("*.yml")):
+            try:
+                text = ec.query_of(ec.render(path.read_text(encoding="utf-8"), path.stem)[1])
+            except ec.ConvertError:
+                continue
+            if "process.args" in text:
+                using[path.stem] = re.findall(r"\(process\.name.*process\.args.*\)", text)
+        self.assertEqual(using, {"linux_shell_vmware_esxi_version_check": ['(process.name : "vmware" and process.args in ("-v", "-vl"))']})
+
     def test_not_and_missing_fields(self):
         q = query("s:\n    CommandLine: 'x'\nf:\n    ParentCommandLine|contains: 'y'\ng:\n    OriginalFileName: null", condition="s and not f and not g")
         self.assertEqual(q, 'process.command_line : "x" and not ?process.parent.command_line : "*y*" and not ?process.pe.original_file_name == null')
@@ -177,6 +205,11 @@ class Events(unittest.TestCase):
         doc = et.ecs(d[0], "windows")
         self.assertEqual(doc["process"]["name"], doc["process"]["executable"].split("\\")[-1])
         self.assertEqual((doc["host"]["os"]["type"], doc["event"]["type"]), ("windows", ["start"]))
+
+    def test_the_arguments_are_the_command_line_cut_at_spaces(self):
+        d = {"Image": "/usr/bin/vmware", "CommandLine": "vmware  -v", "UtcTime": "2026-01-01 00:00:00.000"}
+        self.assertEqual(et.ecs(d, "linux")["process"]["args"], ["vmware", "-v"])
+        self.assertNotIn("args", et.ecs({**d, "CommandLine": "-"}, "linux")["process"])
 
 
 if __name__ == "__main__":

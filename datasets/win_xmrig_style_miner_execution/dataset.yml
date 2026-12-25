@@ -32,8 +32,10 @@ s1_tenant_test:
     The pool regexes were evaluated in PowerQuery on sample command lines: a quoted pool
     on port 3333 matched the pool branch, a pool on port 9000 and a stratum+tcp URL on
     port 443 matched the user-writable-folder branch's pool regex, and
-    tool.exe -o C:\out\x.txt -u w was not taken for a pool. Since the check, stratum+udp
-    is gone and the newer pool ports were added.
-    The query changed again on 2026-12-23, also after that check: xmrig.exe's config file may
-    have any name, and more than one space may follow -o and --url. Since 2026-12-24 the
-    image path has to end in \xmrig.exe, where the checked query looked for it anywhere.
+    tool.exe -o C:\out\x.txt -u w was not taken for a pool. The maintainer checked the query
+    again after stratum+udp was removed and the newer pool ports were added: the rules API
+    accepted it, the pool regex matched host:13333 and a quoted host:9000, and the
+    user-writable-folder regex rejected stratum+udp.
+    The query changed after both checks and has not run on a tenant since: xmrig.exe's config
+    file may have any name, more than one space may follow -o and --url, and the image path
+    has to end in \xmrig.exe, where the checked query looked for it anywhere.

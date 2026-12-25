@@ -18,6 +18,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import upstream_build as ub  # noqa: E402
 
 XMRIG = "linux_xmrig_style_miner_execution"
+PURGE = "linux_competing_cryptominer_purge"
+BUNDLE = "cryptominers_beavertail_esxi"
 
 
 class Real(unittest.TestCase):
@@ -42,7 +44,37 @@ class Real(unittest.TestCase):
         rules = {p.stem for p in (ROOT / "sigma").glob("*.yml")}
         atomics = {p.name for p in (ROOT / "upstream" / "atomics").iterdir() if p.is_dir()}
         self.assertLessEqual(atomics, rules)
-        self.assertEqual(set(self.by), {f"{t}/{r}" for t in ub.TARGETS if t != "atomic" for r in rules} | {f"atomic/{r}" for r in atomics})
+        self.assertEqual(set(self.by), {f"{t}/{r}" for t in ub.TARGETS if t != "atomic" for r in rules} | {f"atomic/{r}" for r in atomics}
+                         | {f"{t}/{BUNDLE}" for t in ub.BUNDLERS})
+
+    def test_the_splunk_bundle_has_the_files_of_its_single_submissions(self):
+        """Five rules in one pull request for each repository, and TIP's rules for an entry hold (tip/app/src/upstream.mjs)."""
+        for target, number in (("security_content", 5), ("attack_data", 16)):
+            x = self.by[f"{target}/{BUNDLE}"]
+            singles = [self.by[f"{target}/{r}"] for r in x["rules"]]
+            self.assertEqual(len(singles), 5)
+            self.assertEqual({(f["path"], f["mode"], f["sha256"]) for f in x["files"]}, {(f["path"], f["mode"], f["sha256"]) for s in singles for f in s["files"]})
+            self.assertEqual(len(x["files"]), number)
+            self.assertEqual(len({f["path"] for f in x["files"]}), number)  # environments/visi_range.md is in four of them
+            self.assertEqual((x["blocked"], x["rule"], x["branch"]), ([], BUNDLE, "visi/cryptominers-beavertail-esxi"))
+            for s in singles:
+                self.assertEqual(s["blocked"], [f"it goes out with others, as {target}/{BUNDLE}"])
+            for f in x["files"]:
+                if f["path"].startswith("detections/"):
+                    doc = yaml.safe_load((self.out / f["src"]).read_text(encoding="utf-8"))
+                    self.assertIn(f"**{doc['name']}** (`{f['path']}`), {doc['type']}, {', '.join(doc['mitre_attack_id'])}.", x["body"])
+        self.assertEqual(self.by[f"security_content/{BUNDLE}"]["needs"], ["splunk_agreement", "attack_data_merged", "splunk_test"])
+        self.assertNotIn("linux_selinux_context_change_on_temp_path", self.by[f"security_content/{BUNDLE}"]["rules"])
+
+    def test_the_messages_of_splunk_findings_have_brackets(self):
+        """Splunk's reviewers: each field in brackets and the message in single quotes (security_content#4481)."""
+        for f in self.by[f"security_content/{BUNDLE}"]["files"]:
+            text = (self.out / f["src"]).read_text(encoding="utf-8")
+            said = re.findall(r"(?m)^    title: (.*)$|^ +message: (.*)$", text)
+            self.assertTrue(said, f["path"])
+            for line in (a or b for a, b in said):
+                self.assertRegex(line, r"^'[^']+'$", f["path"])
+                self.assertEqual(re.findall(r"\$\w+\$", line), re.findall(r"(?<=\[)\$\w+\$(?=\])", line), f["path"])
 
     def test_our_atomic_test_is_ready_and_listed_with_its_pull_request(self):
         x = self.by["atomic/linux_competing_cryptominer_purge"]
@@ -79,7 +111,7 @@ class Real(unittest.TestCase):
                     self.assertIsNone(ub.PRIVATE.search((self.out / f["src"]).read_text(encoding="utf-8")), f["src"])
 
     def test_sigma_rule_loses_only_our_keys(self):
-        for name in {x["rule"] for x in self.m["submissions"]}:
+        for name in {x["rule"] for x in self.m["submissions"] if "rules" not in x}:
             ours = yaml.safe_load((ROOT / "sigma" / f"{name}.yml").read_text(encoding="utf-8"))
             f = self.by[f"sigma/{name}"]["files"][0]
             if f["mode"] == "update":
@@ -140,7 +172,7 @@ class Real(unittest.TestCase):
 
     def test_the_splunk_title_is_the_name_in_the_splunk_file(self):
         for x in self.m["submissions"]:
-            if x["target"] == "security_content" and x["files"]:
+            if x["target"] == "security_content" and x["files"] and "rules" not in x:
                 self.assertEqual(x["title"], f"New detection: {yaml.safe_load(self.text(x['id'], x['files'][0]['path']))['name']}")
         self.assertEqual(self.by["security_content/linux_selinux_context_change_on_temp_path"]["title"], "New detection: Linux SELinux Context Change on Temp Path")
 
@@ -155,7 +187,6 @@ class Real(unittest.TestCase):
         name = "win_xmrig_style_miner_execution"
         x = self.by[f"security_content/{name}"]
         self.assertEqual([f["path"] for f in x["files"]], ["detections/endpoint/windows_xmrig_style_miner_execution.yml"])
-        self.assertEqual(x["blocked"], [])
         url = yaml.safe_load(self.text(x["id"], x["files"][0]["path"]))["tests"][0]["attack_data"][0]["data"]
         self.assertIn(url.removeprefix(ub.MEDIA), [f["path"] for f in self.by[f"attack_data/{name}"]["files"]])
 
@@ -169,7 +200,7 @@ class Real(unittest.TestCase):
 
     def test_a_rule_without_a_splunk_version_is_blocked(self):
         for x in self.m["submissions"]:
-            if x["target"] == "security_content" and ub.Rule(ROOT, x["rule"]).content is None:
+            if x["target"] == "security_content" and "rules" not in x and ub.Rule(ROOT, x["rule"]).content is None:
                 self.assertTrue(any("no Splunk version" in b for b in x["blocked"]))
 
 
@@ -436,6 +467,97 @@ sys.exit(1 if fails or mode == 'error' else 0)
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")
         self.assertEqual(self.build("attack_data")["attack_data"]["url"], "https://github.com/splunk/attack_data/pull/1")
+
+
+class Bundled(unittest.TestCase):
+    """Two rules in one pull request for each Splunk repository."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        for r in (PURGE, XMRIG):
+            for f in (f"sigma/{r}.yml", f"emulation/{r}.yaml", f"content/detections/endpoint/{r}.yml", f"datasets/{r}/dataset.yml"):
+                (self.root / f).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(ROOT / f, self.root / f)
+            for log in ("tp-sysmon_linux.log", "tp-auditd.log"):
+                (self.root / "datasets" / r / log).write_text(f"{r} {log}\n", encoding="utf-8", newline="\n")
+        self.rows = [{"bundle": "two_rules", "target": t, "url": None, "note": "n", "title": "Add 2 things", "intro": "Both in one.", "rules": [PURGE, XMRIG]}
+                     for t in ("splunk/security_content", "splunk/attack_data")]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def build(self, rows=None, targets=("security_content", "attack_data")):
+        (self.root / "upstream.yml").write_text(yaml.safe_dump(self.rows if rows is None else rows, sort_keys=False), encoding="utf-8")
+        out = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o"
+        with mock.patch.object(ub, "BUILDERS", {k: v for k, v in ub.BUILDERS.items() if k in targets}):
+            return {x["id"]: x for x in ub.build(self.root, out)["submissions"]}
+
+    def dataset(self, rule, **fields):
+        p = self.root / "datasets" / rule / "dataset.yml"
+        p.write_text(yaml.safe_dump({**yaml.safe_load(p.read_text(encoding="utf-8")), **fields}, sort_keys=False), encoding="utf-8", newline="\n")
+
+    def test_single_submissions_stay_as_they_are(self):
+        alone, with_bundle = self.build([]), self.build()
+        self.assertEqual(set(with_bundle) - set(alone), {"security_content/two_rules", "attack_data/two_rules"})
+        for sid, x in alone.items():
+            self.assertEqual(x["blocked"], [])
+            self.assertEqual({**with_bundle[sid], "blocked": []}, x)
+
+    def test_a_bundle_names_the_other_pull_request(self):
+        b = self.build()
+        self.assertIn("The datasets are in one pull request to splunk/attack_data.", b["security_content/two_rules"]["body"])
+        self.rows[0]["url"], self.rows[1]["url"] = "https://github.com/splunk/security_content/pull/7", "https://github.com/splunk/attack_data/pull/8"
+        b = self.build()
+        self.assertEqual(b["attack_data/two_rules"]["url"], self.rows[1]["url"])
+        self.assertIn("The datasets are in splunk/attack_data#8.", b["security_content/two_rules"]["body"])
+        self.assertIn("the detections in splunk/security_content#7", b["attack_data/two_rules"]["body"])
+        self.assertEqual({x["url"] for sid, x in b.items() if "two_rules" not in sid}, {None})
+        self.assertIn("The datasets are in splunk/attack_data#8.", self.build(targets=("security_content",))["security_content/two_rules"]["body"])
+
+    def test_what_is_said_about_a_rule_comes_from_the_entry_or_its_description(self):
+        self.assertIn("T1489. The following analytic detects a process kill aimed at a rival cryptominer by name, the clean-up", self.build()["security_content/two_rules"]["body"])
+        self.rows[0]["rules"] = {PURGE: "Kills rivals, thanks @octocat.", XMRIG: ""}
+        body = self.build()["security_content/two_rules"]["body"]
+        self.assertIn("T1489. Kills rivals, thanks", body)
+        self.assertNotIn("@octocat", body)
+        self.assertIn("5 attacks (at least 37 matching events) and 6 benign look-alikes (none)", body)
+
+    def test_one_blocked_rule_blocks_the_bundle(self):
+        self.dataset(PURGE, upstream_hold={"security_content": "The owner decides."})
+        b = self.build()
+        self.assertEqual(b["security_content/two_rules"]["blocked"], [f"{PURGE}: held back: The owner decides."])
+        self.assertEqual(b["attack_data/two_rules"]["blocked"], [])
+        (self.root / f"content/detections/endpoint/{XMRIG}.yml").unlink()
+        self.assertIn(f"{XMRIG}: there is no Splunk version of this rule yet (content/detections/)", self.build()["security_content/two_rules"]["blocked"])
+
+    def test_the_reference_box_needs_every_rule_checked(self):
+        def body():
+            return self.build()["security_content/two_rules"]["body"]
+
+        for r in (PURGE, XMRIG):
+            self.assertIn("- [ ] Verified references match analytic.", body())
+            refs = yaml.safe_load((self.root / f"content/detections/endpoint/{r}.yml").read_text(encoding="utf-8"))["references"]
+            self.dataset(r, references_checked={"by": "Jane Doe", "date": "2026-12-24", "references": refs})
+        self.assertIn("- [x] Verified references match analytic.", body())
+
+    def test_the_two_repositories_must_have_the_same_rules(self):
+        self.assertIn("no bundle two_rules with the same rules for splunk/attack_data", self.build(self.rows[:1])["security_content/two_rules"]["blocked"][0])
+
+    def test_an_entry_that_is_not_in_order_stops_the_build(self):
+        first, second = self.rows
+        for rows, why in (
+            ([{**first, "rules": [PURGE, "linux_nothing"]}], "there is no sigma/linux_nothing.yml"),
+            ([{**first, "rules": [PURGE]}], "two rules or more"),
+            ([{**first, "bundle": XMRIG}], "not the name of a rule"),
+            ([{**first, "bundle": "Two rules"}], "lower case"),
+            ([{**first, "target": "SigmaHQ/sigma"}], "its target must be"),
+            ([{**first, "intro": ""}], "a title and an intro"),
+            ([first, first], "twice for the same target"),
+            ([first, {**first, "bundle": "other_two"}, second], f"{PURGE} is already in two_rules"),
+        ):
+            with self.assertRaisesRegex(SystemExit, re.escape(why)):
+                self.build(rows)
 
 
 if __name__ == "__main__":

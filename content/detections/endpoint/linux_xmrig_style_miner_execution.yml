@@ -1,8 +1,8 @@
 name: Linux XMRig-Style Miner Execution
 id: 0e3bfdf0-d9a0-47be-a963-45e221f6a5f4
-version: 4
+version: 5
 creation_date: '2026-12-15'
-modification_date: '2026-12-23'
+modification_date: '2026-12-24'
 author: Damian Villarreal, VISI
 status: experimental
 type: TTP
@@ -32,7 +32,7 @@ search: |-
     | `security_content_ctime(lastTime)`
     | `linux_xmrig_style_miner_execution_filter`
 how_to_implement: The detection is based on data that originates from Endpoint Detection and Response (EDR) agents. These agents are designed to provide security-related telemetry from the endpoints where the agent is installed. To implement this search, you must ingest logs that contain the process GUID, process name, process path, and parent process. Additionally, you must ingest complete command-line executions. These logs must be processed using the appropriate Splunk Technology Add-ons that are specific to the EDR product. The logs must also be mapped to the `Processes` node of the `Endpoint` data model. Use the Splunk Common Information Model (CIM) to normalize the field names and speed up the data modeling process.
-known_false_positives: Sanctioned mining or benchmarking hosts, and security researchers running XMRig; allow-list them by host in the filter macro. Analysts or incident-response scripts that search for or kill miners by these strings (for example grep "stratum+tcp://" or pkill -f "--donate-level") match on their own command line. Another command-line tool that takes -o and -u with a host on one of the listed ports, and a real client connecting to a host literally named ssh with -h (for example psql -h ssh), can also match, as can curl given --url http://host:3333/ with -u, and laptop undervolting or thermal tools that run modprobe msr allow_writes=on. A renamed binary run with only "-c config.json" or with no arguments is not caught; hunt for processes started from /tmp, /var/tmp, /dev/shm or a hidden directory that keep a CPU busy. If the alert is too noisy, raise it only when a host has two or more results within 10 minutes, since a real miner usually shows up with its wrapper (nohup, runuser, cron) and is relaunched.
+known_false_positives: Sanctioned mining or benchmarking hosts, and security researchers running XMRig; allow-list them by host in the filter macro. Analysts or incident-response scripts that search for or kill miners by these strings (for example grep "stratum+tcp://" or pkill -f "--donate-level") match on their own command line. Another command-line tool that takes -o and -u with a host on one of the listed ports, and a real client connecting to a host literally named ssh with -h (for example psql -h ssh), can also match, as can curl given --url http://host:3333/ with -u, and laptop undervolting or thermal tools that run modprobe msr allow_writes=on. Port 9000 is also the default of MinIO, SonarQube and php-fpm. A renamed binary run with only "-c config.json" or with no arguments is not caught; hunt for processes started from /tmp, /var/tmp, /dev/shm or a hidden directory that keep a CPU busy. If the alert is too noisy, raise it only when a host has two or more results within 10 minutes, since a real miner usually shows up with its wrapper (nohup, runuser, cron) and is relaunched.
 references:
     - https://xmrig.com/docs/miner/command-line-options
     - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
@@ -48,7 +48,7 @@ drilldown_searches:
       earliest_offset: 7d
       latest_offset: "0"
 finding:
-    title: A process with XMRig-style miner arguments was started on $dest$.
+    title: 'A process with XMRig-style miner arguments was started on [$dest$].'
     entity:
         field: dest
         type: system
