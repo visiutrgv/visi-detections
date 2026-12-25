@@ -41,11 +41,15 @@ other fields the rule needs, such as `{ParentImage: /usr/sbin/nginx}`:
 - `no_match`: the same words as text (`echo`, `grep`), programs with a similar name, and
   the nearest thing an administrator really runs.
 
-Process creation rules only; network and DNS rules are tested by their recordings.
+Process creation rules only; network, DNS, registry and file rules are tested by their recordings.
 
 ## 4. Write the rule
 
 - Copy the layout of the closest rule in `sigma/`. New `id` from `uuidgen`, today's date.
+- Registry rules (`registry_set`, Windows): match `TargetObject` with `contains` or `endswith` from the
+  key on, as in `'\CurrentVersion\Run\'`, never with the hive or `\Software\Microsoft\`. Sysmon writes
+  `HKLM\` and `HKU\<SID>\`, never `HKCU`. A `Details` value such as `DWORD (0x00000001)` cannot be converted
+  for SentinelOne. File rules (`file_event`, Windows) match `TargetFilename`. Neither event has a command line.
 - One selection per behavior, named for it. The description numbers the branches, says what
   is not covered and how to tune.
 - Every technique tag has the tag of a tactic it belongs to, for each branch.

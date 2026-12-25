@@ -14,7 +14,7 @@ For each sentinelone/<rule>-latest/<rule>.conf:
 
 - the linter must find no error (as a single-event rule)
 - over the recordings that datasets/<rule>/dataset.yml lists, with their Sysmon fields
-  under SentinelOne names (process, network and DNS events together), the query must match
+  under SentinelOne names (process, network, DNS, registry and file events together), the query must match
   exactly the events the Sigma rule matches: at least min_matches of an attack
   recording, at most max_matches of a benign one
 - the command lines of tests/command_lines/<rule>.yml must match, or not, as written there
@@ -23,7 +23,8 @@ For each sentinelone/<rule>-latest/<rule>.conf:
   it; a value of a contains, startswith or endswith with its first or last character
   missing, where the text may go on (" -u" for " -u "); each tested field with a letter
   more or in capitals, and another program name that ends the same; the other system and
-  another type of event, which must never match
+  another type of event (a deleted registry value, a changed file), which must never match;
+  a new registry value and a changed one, which must both match
 
 Two differences in upper and lower case are in every conversion. A probe that differs
 only by them is not a failure, but how many do is printed on every run:
@@ -45,6 +46,10 @@ What this cannot prove, and only a SentinelOne tenant can:
   renamed by to_s1() as the converter names the fields; an agent may report another
   path (/usr/bin/python3.12 for /usr/bin/python3), direction or DNS name
 - how the agent quotes and joins a command line
+- what registry.value holds for a DWORD, a QWORD, binary data or an empty value: SentinelOne
+  does not document it, so to_s1() leaves the field out there
+- which event an agent reports for a file that is overwritten: Sysmon's event 11 is taken as
+  File Creation, and an agent may say File Modification, which the query does not match
 - what the query does with command lines unlike these: the parts of a regular expression
   (a list of ports, say) are not probed one by one
 - that the tenant's engine reads the query as the evaluator does: its regular
@@ -85,7 +90,7 @@ LINT = f"{SKILLS}/powerquery/scripts/pq_lint.py"
 REPLAY = f"{SKILLS}/detection-lab/scripts/dl_replay.py"
 KNOWN = "tests/s1_known_differences.yml"
 
-PROCESS, NETWORK, DNS = (st.CATEGORY_EVENTIDS[c] for c in ("process_creation", "network_connection", "dns_query"))
+PROCESS, NETWORK, DNS, REGISTRY, FILE = (st.CATEGORY_EVENTIDS[c] for c in ("process_creation", "network_connection", "dns_query", "registry_set", "file_event"))
 # Sysmon field -> SentinelOne field, by event: what tools/s1_convert.py and its backend call the fields that mean this.
 NAMES = {
     PROCESS: {
@@ -98,15 +103,25 @@ NAMES = {
         "SourceIp": "src.ip.address", "SourcePort": "src.port.number", "DestinationIp": "dst.ip.address", "DestinationPort": "dst.port.number",
     },
     DNS: {"Image": "src.process.image.path", "User": "src.process.user", "QueryName": "event.dns.request"},
+    REGISTRY: {"Image": "src.process.image.path", "User": "src.process.user", "TargetObject": "registry.keyPath", "Details": "registry.value"},
+    FILE: {"Image": "src.process.image.path", "User": "src.process.user", "TargetFilename": "tgt.file.path"},
     st.DNS_LOG: {"query": "event.dns.request"},
 }
 KIND = {PROCESS: {"event.category": "process", "event.type": "Process Creation"}, NETWORK: {"event.category": "ip"},
-        DNS: {"event.category": "dns"}, st.DNS_LOG: {"event.category": "dns"}}
-# What no process, network or DNS rule may match; the backend's own network filter also takes dns and url events
+        DNS: {"event.category": "dns"}, st.DNS_LOG: {"event.category": "dns"},
+        REGISTRY: {"event.category": "registry", "event.type": "Registry Value Modified"}, FILE: {"event.category": "file", "event.type": "File Creation"}}
+# Sysmon's event 13 is two types there, and a rule must match both
+SAME_KINDS = {REGISTRY: [{"event.type": "Registry Value Create"}]}
+# What no rule of the category may match; the backend's own network filter also takes dns and url events, and its
+# registry and file filters every event of the category
 OTHER_KINDS = {PROCESS: [{"event.type": "Process Termination"}], NETWORK: [{"event.category": "dns"}, {"event.category": "url"}],
-               DNS: [{"event.category": "url"}], st.DNS_LOG: [{"event.category": "url"}]}
+               DNS: [{"event.category": "url"}], st.DNS_LOG: [{"event.category": "url"}],
+               REGISTRY: [{"event.type": f"Registry {x}"} for x in ("Value Delete", "Key Create", "Key Delete")],
+               FILE: [{"event.type": f"File {x}"} for x in ("Modification", "Rename", "Deletion")]}
 NUMBERS = {"ProcessId", "ParentProcessId", "TerminalSessionId", "SourcePort", "DestinationPort"}
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
+SYSMON_ROOT = re.compile(r"(?:(HKLM)|HKU)\\", re.I)  # where every registry path starts, but for \REGISTRY\A\ (an app's own hive)
+NOT_TEXT = re.compile(r"DWORD \(0x[0-9a-f]+\)|QWORD \(0x[0-9a-f]+-0x[0-9a-f]+\)|Binary Data|\(Empty\)", re.I)  # Details of a value that is not text
 SYSTEMS = {"Linux-Sysmon": "linux", "Microsoft-Windows-Sysmon": "windows"}
 MAPPED = {"endpoint.os", *(f for d in (*KIND.values(),) for f in d), *(f for d in NAMES.values() for f in d.values())}
 WORDS = {"and", "or", "not", "in", "contains", "matches", "true", "false"}
@@ -186,7 +201,8 @@ class Tools:
 # ---------------------------------------------------------------- the events
 
 def to_s1(kind: int | str, d: dict, system: str = "") -> dict:
-    """A Sysmon event's fields (or a DNS log line) under SentinelOne's names. An empty one, or Sysmon's "-", is absent."""
+    """A Sysmon event's fields (or a DNS log line) under SentinelOne's names. An empty one, or Sysmon's "-", is absent,
+    and so is the data of a registry value that is not text."""
     out = {**KIND[kind], **({"endpoint.os": system} if system else {})}
     for ours, theirs in NAMES[kind].items():
         v = d.get(ours)
@@ -196,12 +212,17 @@ def to_s1(kind: int | str, d: dict, system: str = "") -> dict:
             v = DIRECTION[v.lower()]
         elif ours in NUMBERS:
             v = int(v)
+        elif ours == "TargetObject":
+            root = SYSMON_ROOT.match(v)
+            v = ("MACHINE\\" if root[1] else "USER\\") + v[root.end():] if root else v
+        elif ours == "Details" and NOT_TEXT.fullmatch(v):
+            continue
         out[theirs] = v
     return out
 
 
 def read_events(path: Path) -> list[tuple[int | str, str, dict]]:
-    """(EventID or DNS_LOG, system, fields) of the process, network and DNS events of a recording."""
+    """(EventID or DNS_LOG, system, fields) of the events of a recording that rules are about (NAMES)."""
     if not path.is_file():
         raise CannotTest(f"the recording {path.name} is missing")
     with (gzip.open if path.suffix == ".gz" else open)(path, "rb") as f:
@@ -337,6 +358,8 @@ def usable(name: str, value: str) -> bool:
             return bool(ipaddress.ip_address(value))
         except ValueError:
             return False
+    if name == "TargetObject":  # one hive, at the start: another path is none that Sysmon writes
+        return bool(SYSMON_ROOT.match(value)) and len(SYSMON_ROOT.findall(value)) == 1
     return name != "Initiated" or value in DIRECTION
 
 
@@ -344,6 +367,8 @@ def edits(leaf, siblings: tuple, have: str) -> Iterator[str]:
     """Values of the leaf's field, made from have, that may hold the leaf's value or lack it."""
     yield have
     yield from SPARE.get(leaf.field, ())
+    if leaf.field == "TargetObject":  # a value with the hive cannot be cut out of the path
+        yield from ("HKLM\\SOFTWARE\\x", "HKU\\S-1-5-18\\x")
     if isinstance(leaf.value, SigmaRegularExpression):
         yield re.sub(str(leaf.value.regexp), " ", have, flags=re.I if leaf.value.flags else 0)
     if not literal(leaf.value):
@@ -382,7 +407,7 @@ def cuts(leaf, have: str) -> Iterator[tuple[str, str]]:
     rx = re.compile(("" if before else r"\A") + re.escape(text) + ("" if after else r"\Z"), re.I)
     # or with a 5 next to it, where the text must stay as it is for the rest of the rule: an address (192.0.25.9,
     # not 192.0.29), or a space that another value needs too
-    if before:
+    if before and not (leaf.field == "TargetObject" and SYSMON_ROOT.match(text)):  # nothing stands before a hive
         for more in ("", "5"):
             yield "first", rx.sub(lambda m: (m[0][0] if more else "") + more + m[0][1:], have)
     if after:
@@ -393,7 +418,8 @@ def cuts(leaf, have: str) -> Iterator[tuple[str, str]]:
 def probes(tree, category: int | str, system: str, matches: list[dict]) -> tuple[list[Event], list[str]]:
     """(events made from the matches, the values of the rule that no event could be made for)."""
     windows = system == "windows"
-    plain = {"Image": "C:\\Tools\\x.exe" if windows else "/usr/bin/x", "CommandLine": "x", "QueryName": "x", "query": "x"}
+    plain = {"Image": "C:\\Tools\\x.exe" if windows else "/usr/bin/x", "CommandLine": "x", "QueryName": "x", "query": "x",
+             "TargetObject": "HKLM\\SOFTWARE\\x", "Details": "x", "TargetFilename": "C:\\Tools\\x"}
     bases = [*matches, {k: v for k, v in plain.items() if k in NAMES[category]}]
     tested = sorted({leaf.field for leaf, _ in leaves(tree) if getattr(leaf, "field", None)})
     texts = [f for f in tested if f not in SPARE]
@@ -446,12 +472,15 @@ def probes(tree, category: int | str, system: str, matches: list[dict]) -> tuple
             if not have:
                 continue
             add({**d, f: have + "x"}, f"a letter after {f}")
-            add({**d, f: "x" + have}, f"a letter before {f}")
+            if usable(f, "x" + have):
+                add({**d, f: "x" + have}, f"a letter before {f}")
             add({**d, f: have.upper()}, f"{f} in capitals")
             add({**d, f: re.sub(r"([^\\/]*)$", r"not\1", have, count=1)}, f"another name in {f}")
         if sigma_matches(tree, d):
             if system:
                 add(d, "the other system", False, "linux" if windows else "windows")
+            for changed in SAME_KINDS.get(category, ()):
+                add(d, f"as {changed['event.type']}", True, **changed)
             for changed in OTHER_KINDS[category]:
                 add(d, "another type of event", False, **changed)
     return list(out.values()), unprobed
@@ -482,7 +511,8 @@ def load_known(root: Path) -> dict[str, list[dict]]:
 
 def shown(e: Event) -> str:
     d = e.d
-    keys = [k for k in ("CommandLine", "QueryName", "query") if d.get(k)] or [k for k in ("Image", "DestinationIp", "DestinationPort", "Initiated") if d.get(k)]
+    keys = [k for k in ("CommandLine", "QueryName", "query", "TargetObject", "Details", "TargetFilename") if d.get(k)]
+    keys = keys or [k for k in ("Image", "DestinationIp", "DestinationPort", "Initiated") if d.get(k)]
     if e.made and "Image" not in keys and d.get("Image"):
         keys.insert(0, "Image")
     return ", ".join(f"{k} {str(d[k])[:200]!r}" for k in keys) + (f" (made: {e.made})" if e.made else "")

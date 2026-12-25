@@ -23,9 +23,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 import s1_query_test as qt  # noqa: E402
 
 try:
-    from .test_tools import dns_event, event as bare_event, net_event  # noqa: E402
+    from .test_tools import dns_event, event as bare_event, file_event, net_event, registry_event  # noqa: E402
 except ImportError:  # run as a top-level module (unittest discover -s tests/unit)
-    from test_tools import dns_event, event as bare_event, net_event  # noqa: E402
+    from test_tools import dns_event, event as bare_event, file_event, net_event, registry_event  # noqa: E402
 
 try:
     import s1_convert
@@ -223,9 +223,25 @@ class Events(Repo):
         self.write("x.log", "\n".join(lines) + "\n")
         return [(kind, qt.to_s1(kind, d, system)) for kind, system, d in qt.read_events(self.root / "x.log")]
 
+    def test_registry_and_file_events(self):
+        sid = "S-1-5-21-1-2-3-1001"
+        got = self.read(registry_event(f"HKU\\{sid}\\Software\\x", "C:\\x.exe"), registry_event(f"HKU\\{sid}_Classes\\x\\(Default)", "1"), registry_event("HKLM\\SOFTWARE\\HKLM\\x", "a (Empty)"),
+                        registry_event("\\REGISTRY\\A\\{1}\\x", "x"), file_event("C:\\x.vbs"), registry_event("HKLM\\x", "x", eid=12))
+        self.assertEqual([k for k, _ in got], [13, 13, 13, 13, 11])
+        self.assertLessEqual({"event.category": "registry", "event.type": "Registry Value Modified", "endpoint.os": "windows", "registry.keyPath": f"USER\\{sid}\\Software\\x",
+                              "registry.value": "C:\\x.exe", "src.process.image.path": "C:\\Windows\\System32\\reg.exe", "src.process.user": "lab-win-01\\labadmin"}.items(), got[0][1].items())
+        self.assertEqual([e.get("registry.keyPath") for _, e in got[1:4]], [f"USER\\{sid}_Classes\\x\\(Default)", "MACHINE\\SOFTWARE\\HKLM\\x", "\\REGISTRY\\A\\{1}\\x"])
+        self.assertLessEqual({"event.category": "file", "event.type": "File Creation", "tgt.file.path": "C:\\x.vbs", "src.process.image.path": "C:\\Windows\\System32\\cmd.exe"}.items(), got[4][1].items())
+
+    def test_registry_data_that_is_not_text_is_absent(self):
+        for details in ("DWORD (0x00000001)", "QWORD (0x00000000-0x00000001)", "Binary Data", "(Empty)"):
+            self.assertNotIn("registry.value", qt.to_s1(qt.REGISTRY, {"TargetObject": "HKLM\\x", "Details": details}, "windows"), details)
+        for details in ("DWORD (0x00000001) x", "Binary Data.exe", "1"):
+            self.assertEqual(qt.to_s1(qt.REGISTRY, {"TargetObject": "HKLM\\x", "Details": details}, "windows")["registry.value"], details)
+
     def test_the_three_kinds_and_the_query_log(self):
         got = self.read(event("curl x", image="/usr/bin/curl"), net_event("/usr/bin/curl", dest_port=6667, initiated="false"),
-                        dns_event("C:\\x.exe", "a.example"), event("ls").replace("<EventID>1<", "<EventID>11<"), '{"id": 1, "query": "b.example"}')
+                        dns_event("C:\\x.exe", "a.example"), event("ls").replace("<EventID>1<", "<EventID>5<"), '{"id": 1, "query": "b.example"}')
         self.assertEqual([k for k, _ in got], [1, 3, 22, "dns"])
         process, network, dns, log = (e for _, e in got)
         self.assertLessEqual({"event.type": "Process Creation", "tgt.process.image.path": "/usr/bin/curl", "tgt.process.cmdline": "curl x"}.items(), process.items())
@@ -312,6 +328,24 @@ class Probes(unittest.TestCase):
         self.assertTrue({80, 6667} <= {e["dst.port.number"] for e in sent})
         self.assertIn("INCOMING", {e["event.network.direction"] for e in sent})
         self.assertLessEqual({"dns", "url"}, {s["event.category"] for s, e in zip(sent, events) if not e.want})
+
+    def test_registry_and_file_events_stay_what_sysmon_writes(self):
+        run = "HKU\\S-1-5-21-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\x"
+        events, unprobed = self.made("registry_set", qt.REGISTRY, {"TargetObject|contains": ["\\CurrentVersion\\Run\\", "\\Winlogon\\"], "Details|endswith": [".exe", ".vbs"]},
+                                     [{"TargetObject": run, "Details": "C:\\x.exe"}], product="windows")
+        self.assertEqual(unprobed, [])
+        self.assertTrue(all(re.match(r"(?i)(HKLM|HKU)\\", e.d["TargetObject"]) for e in events if "TargetObject" in e.d), [e.d for e in events])
+        types = {(e.s1()["event.type"], e.want) for e in events if e.changed and "event.type" in e.changed}
+        self.assertEqual(types, {("Registry Value Create", True), ("Registry Value Delete", False), ("Registry Key Create", False), ("Registry Key Delete", False)})
+        events, unprobed = self.made("file_event", qt.FILE, {"TargetFilename|contains": "\\Startup\\", "TargetFilename|endswith": [".vbs", ".bat"]}, [{"TargetFilename": "C:\\Startup\\x.vbs"}], product="windows")
+        self.assertEqual(unprobed, [])
+        self.assertEqual({(e.s1()["event.type"], e.want) for e in events if e.changed and "event.type" in e.changed}, {(f"File {x}", False) for x in ("Modification", "Rename", "Deletion")})
+
+    def test_a_value_with_a_hive_is_probed(self):
+        for detection in ({"TargetObject|startswith": "HKLM\\SYSTEM\\"}, {"TargetObject|contains": "HKU\\S-1-5-21-"}, {"TargetObject": "HKLM\\SYSTEM\\x"}):
+            events, unprobed = self.made("registry_set", qt.REGISTRY, detection, [], product="windows")
+            self.assertEqual(unprobed, [])
+            self.assertTrue(any(e.want for e in events) and any(not e.want for e in events))
 
     def test_a_rule_without_a_product_is_not_tested_for_the_system(self):
         events, _ = self.made("dns", qt.st.DNS_LOG, {"query|endswith": ".duckdns.org"}, [{"query": "a.duckdns.org"}], product=None)
@@ -417,7 +451,8 @@ class Names(Repo):
 
     def test_every_field_is_named_as_the_converter_names_it(self):
         for category, product, kind in (("process_creation", "linux", qt.PROCESS), ("network_connection", "windows", qt.NETWORK),
-                                        ("dns_query", "windows", qt.DNS), ("dns", None, qt.st.DNS_LOG)):
+                                        ("dns_query", "windows", qt.DNS), ("dns", None, qt.st.DNS_LOG),
+                                        ("registry_set", "windows", qt.REGISTRY), ("file_event", "windows", qt.FILE)):
             allowed = s1_convert.FIELDS.get(category, qt.NAMES[kind])
             self.assertLessEqual(set(allowed), set(qt.NAMES[kind]), category)
             for field in allowed:
@@ -429,7 +464,7 @@ class Names(Repo):
 
 @unittest.skipUnless(s1_convert and AI_SIEM, "needs the converter and SentinelOne's tools in $AI_SIEM")
 class RealTools(Names):
-    """Converted network and DNS rules, which sigma/ has none of yet, on SentinelOne's evaluator."""
+    """Converted network, DNS, registry and file rules, which sigma/ has none of yet, on SentinelOne's evaluator."""
     test_every_field_is_named_as_the_converter_names_it = None
 
     def verdict(self, category, detection, product, tp, benign) -> str:
@@ -451,6 +486,50 @@ class RealTools(Names):
         self.assertIn("PASS r: 1 attack and 0 benign matches in 3 events", out)
         out = self.verdict("dns", {"query|contains": ".duckdns.org"}, None, ['{"id": 1, "query": "a.duckdns.org.test"}'], ['{"id": 2, "query": "duckdns.org.test"}'])
         self.assertIn("PASS r: 1 attack and 0 benign matches in 2 events", out)
+
+    RUN = "HKU\\S-1-5-21-1-2-3-1001\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\x"
+
+    def registry_verdict(self, detection: dict, change=None) -> str:
+        """The verdict on a registry rule whose query is changed first."""
+        convert = self.convert
+        self.convert = lambda *a: change(convert(*a)) if change else convert(*a)
+        try:
+            return self.verdict("registry_set", detection, "windows", [registry_event(self.RUN, "C:\\Users\\a\\AppData\\x.exe")],
+                                [registry_event("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run\\y", "C:\\Program Files\\y.exe"), registry_event(self.RUN, "DWORD (0x00000001)"), file_event("C:\\x")])
+        finally:
+            self.convert = convert
+
+    def test_registry_rules(self):
+        for detection in ({"TargetObject|contains": "\\CurrentVersion\\Run\\", "Details|contains": ["\\AppData\\", "\\Temp\\"]},
+                          {"TargetObject|contains": ["HKU\\S-1-5-21-", "HKLM\\SYSTEM\\"], "Details|re": r"\.exe$", "Image|endswith": "\\reg.exe"},
+                          {"TargetObject|startswith": "HKU\\S-1-5-21-", "Details|contains": "\\AppData\\"}, {"TargetObject": self.RUN, "Details|contains": "\\AppData\\"}):
+            with self.subTest(detection):
+                out = self.registry_verdict(detection)
+                self.assertRegex(out, r"PASS r: 1 attack and 0 benign matches in 3 events")
+                self.assertNotIn("no probe shows", out)
+
+    def test_a_wrong_registry_query_fails(self):
+        run = {"TargetObject|contains": "\\CurrentVersion\\Run\\", "Details|contains": "\\AppData\\"}
+        hive = {"TargetObject|startswith": "HKU\\S-1-5-21-", "Details|contains": "\\AppData\\"}
+        both = '(event.type in ("Registry Value Create","Registry Value Modified"))'
+        for detection, old, new, says in ((run, both, 'event.category="registry"', "only the query matches"), (run, both, 'event.type="Registry Value Modified"', "the query misses"),
+                                          (run, both, 'event.type="Registry Value Create"', "the query misses"), (hive, "^USER", "^HKU", "the query misses"), (hive, "^USER", "^MACHINE", "the query misses"),
+                                          (hive, "S-1-5-21-", "S-1-5-21", "only the query matches"), (run, r'\\Run\\"', r'\\Run"', "only the query matches")):
+            with self.subTest(old=old, new=new):
+                def change(q):
+                    self.assertIn(old, q)
+                    return q.replace(old, new)
+                out = self.registry_verdict(detection, change)
+                self.assertNotIn("PASS r", out)
+                self.assertIn(says, out)
+
+    def test_file_rules(self):
+        rule = {"TargetFilename|contains": "\\Programs\\Startup\\", "TargetFilename|endswith": [".vbs", ".bat"]}
+        tp, benign = [file_event("C:\\Users\\a\\Start Menu\\Programs\\Startup\\x.VBS")], [file_event("C:\\Users\\a\\x.vbs"), registry_event(self.RUN, "\\Programs\\Startup\\x.vbs")]
+        self.assertIn("PASS r: 1 attack and 0 benign matches in 2 events", self.verdict("file_event", rule, "windows", tp, benign))
+        convert = self.convert
+        with mock.patch.object(self, "convert", lambda *a: convert(*a).replace('event.type="File Creation"', 'event.category="file"')):
+            self.assertIn("only the query matches", self.verdict("file_event", rule, "windows", tp, benign))
 
     def test_literal_wildcards(self):
         for product in ("linux", "windows"):

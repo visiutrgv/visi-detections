@@ -419,17 +419,21 @@ def security_content(r: Rule) -> Submission:
     return s
 
 
-# SigmaHQ folder and file prefix by log source; Sysmon for Linux has no DNS event
+# SigmaHQ folder and file prefix by log source
 SIGMA_PLACES = {
     ("linux", "process_creation"): ("rules/linux/process_creation", "proc_creation_lnx"),
     ("windows", "process_creation"): ("rules/windows/process_creation", "proc_creation_win"),
     ("linux", "network_connection"): ("rules/linux/network_connection", "net_connection_lnx"),
     ("windows", "network_connection"): ("rules/windows/network_connection", "net_connection_win"),
     ("windows", "dns_query"): ("rules/windows/dns_query", "dns_query_win"),
+    ("windows", "registry_set"): ("rules/windows/registry/registry_set", "registry_set"),  # their names have no _win here
+    ("windows", "file_event"): ("rules/windows/file/file_event", "file_event_win"),
     ("", "dns"): ("rules/network/dns", "net_dns"),  # any system: no product
 }
+NOT_PLACED = {"dns_query": "Sysmon for Linux has no DNS event", "registry_set": "Linux has no registry",
+              "file_event": "our file rules are for Windows only"}  # why a Linux rule has no place
 EVENTS = {"process_creation": "process events", "network_connection": "network connection events", "dns_query": "DNS query events",
-          "dns": "DNS query events"}
+          "dns": "DNS query events", "registry_set": "registry value events", "file_event": "file creation events"}
 
 
 def with_author(text: str, author: str) -> str:
@@ -526,13 +530,15 @@ def sigmahq(r: Rule) -> Submission:
     s = Submission("sigma", r, f"New rule: {r.title}")
     place = SIGMA_PLACES.get(("" if r.category == "dns" else r.platform, r.category))
     if not place:
-        why = ": Sysmon for Linux has no DNS event" if r.category == "dns_query" else ""
+        why = f": {NOT_PLACED[r.category]}" if r.category in NOT_PLACED else ""
         s.blocked.append(f"the builder does not place {r.platform} {r.category or 'no category'} rules{why}")
         place = ("rules/unplaced", "unplaced")
     where, prefix = place
     stem = r.name.split("_", 1)[1]
     if r.category == "dns":
         stem = stem.removeprefix("dns_")  # net_dns_ already says it
+    if r.category == "registry_set":
+        stem = stem.removeprefix("registry_")  # so does registry_set_
     doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_")}
     text = r.sigma_text
     # Take our own keys out as text, so the author's layout and comments stay.

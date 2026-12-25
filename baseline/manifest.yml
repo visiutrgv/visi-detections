@@ -1,4 +1,4 @@
-# Shared benign baseline. Every Sigma rule is replayed against every chunk; a rule passes only if it stays at or
+# Shared benign baseline. Every Sigma rule is replayed against every Sysmon chunk of its system; it passes only if it stays at or
 # under max_matches on all of it.
 #
 # Chunks are gzip files kept as GitHub release assets (tag baseline-linux). tools/sigma_test.py downloads each one
@@ -18,7 +18,7 @@ hosts:
 #     url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-linux/2026-12-16_base-web-01-sysmon_linux.log.gz
 #     sha256: <hex of the .gz>
 #     host: base-web-01
-#     format: sysmon_linux      # or auditd
+#     format: sysmon_linux      # or sysmon_windows, or auditd
 #     start: '2026-12-16T00:00:00Z'
 #     end: '2026-12-17T00:00:00Z'
 #     events: 51234

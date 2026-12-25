@@ -9,12 +9,16 @@ detection in it, and scores each one against our rule:
   technique  ATT&CK techniques shared (a sub-technique counts fully, the parent
              technique counts 0.6)
   platform   same log source / platform (Sigma: product + category; Splunk:
-             data source and data model, Endpoint.Processes, Network_Traffic
-             or Network_Resolution; S1: endpoint.os and the event's fields)
+             data source and data model, Endpoint.Processes, .Registry or
+             .Filesystem, Network_Traffic or Network_Resolution; S1:
+             endpoint.os and the event's fields)
   strings    the key strings of our rule (command-line, image and regex
              literals, normalized) against the strings of theirs: Jaccard of
              the two sets, and how much of each side the other covers
   regex      literal fragments of our regular expressions found in theirs
+
+Each project writes a registry path another way (HKLM\\, MACHINE\\, *\\Software\\...),
+so paths are compared without the hive and without SOFTWARE\\Microsoft\\Windows.
 
 Strings that appear in many upstream rules (such as "/bash") are ignored as
 too common to mean anything. It also reports id and name collisions, and with
@@ -91,6 +95,18 @@ def norm(s: str) -> str:
     return s
 
 
+# machine\\ and user\\ are SentinelOne's and the kernel's roots; \\Users\\Public\\ in a value's data is a folder
+REG_HIVE = re.compile(r"^(?:registry\\)?(?:hklm|hku|hkcu|hkcr|hkey_[a-z_]+|machine|user(?=\\(?:s-1-|\*)))\\(?:(?:s-1-[\d-]+|\*|\.default)(?:_classes)?\\)?")
+REG_HEAD = re.compile(r"^(?:software\\)?(?:wow6432node\\)?(?:microsoft\\)?(?:windows(?: nt)?\\)?")
+
+
+def norm_registry(s: str) -> str:
+    """norm() of a registry path or of a value's data, as every project would write it."""
+    s = REG_HIVE.sub("", norm(s)).strip("\\")
+    s = re.sub(r"^[dq]word \((0x[0-9a-f-]+)\)$", r"\1", s)  # Sysmon's form of a number; Splunk has the number alone
+    return REG_HEAD.sub("", s) or s
+
+
 def regex_literals(rx: str, min_len: int = 4) -> list[str]:
     """Runs of literal characters in a regular expression (escapes resolved)."""
     out, cur, i = [], "", 0
@@ -158,7 +174,7 @@ def walk_values(node, field_name: str, strings: set[str], regexes: list[str]):
         if "|re" in field_name:
             regexes.append(s)
         elif field_name != "condition":
-            n = norm(s)
+            n = norm_registry(s) if field_name.split("|")[0] in ("TargetObject", "Details") else norm(s)
             if len(n) >= 3:
                 strings.add(n)
 
@@ -191,6 +207,9 @@ SPL_FIELD_PLATFORM = [
 ]
 
 
+SPL_EVENT = r'EventCode\s*=\s*"?{0}\b|EventCode\s+IN\s*\([^)]*\b{0}\b|Sysmon EventID {0}\b'
+
+
 def splunk_platform(text: str) -> str:
     for name, rx in SPL_FIELD_PLATFORM:
         if rx.search(text):
@@ -210,12 +229,21 @@ def read_splunk(path: Path, rel: str) -> Rule | None:
     r = Rule(path=rel, title=str(doc.get("name", "")), rid=str(doc.get("id", "")), stem=path.stem)
     r.techniques = {str(t).upper() for t in doc.get("mitre_attack_id") or []}
     r.platform = splunk_platform(ds) or splunk_platform(r.title.split(" ")[0])
-    if "Endpoint.Processes" in search or re.search(r"EventCode\s*=\s*1\b|EventID 1\b|ProcessRollup|4688", search + ds):
+    # a search that joins several is about the events it starts from
+    first = re.search(r"\bEndpoint\.(Processes|Registry|Filesystem)\b", search)
+    if first and first.group(1) != "Processes":
+        r.category = {"Registry": "registry_set", "Filesystem": "file_event"}[first.group(1)]
+    elif "Endpoint.Processes" in search or re.search(r"EventCode\s*=\s*1\b|EventID 1\b|ProcessRollup|4688", search + ds):
         r.category = "process_creation"
     elif "Network_Traffic" in search or re.search(r"EventCode\s*=\s*3\b|EventID 3\b", search + ds):
         r.category = "network_connection"
     elif "Network_Resolution" in search or re.search(r"EventCode\s*=\s*22\b|EventID 22\b", search + ds):
         r.category = "dns_query"
+    elif re.search(SPL_EVENT.format(13), search + ds):
+        r.category = "registry_set"
+    elif re.search(SPL_EVENT.format(11), search + ds):
+        r.category = "file_event"
+    text_of = norm_registry if r.category == "registry_set" else norm
     regex_spans = []
     for m in SPL_MATCH.finditer(search):
         if m.group(0).lower().startswith(("match", "rex", "replace")):
@@ -224,13 +252,16 @@ def read_splunk(path: Path, rel: str) -> Rule | None:
     for m in SPL_QUOTED.finditer(search):
         if any(a <= m.start(1) < b for a, b in regex_spans):
             continue
-        n = norm(m.group(1))
+        n = text_of(m.group(1))
         if len(n) >= 3 and not n.startswith("$"):
             r.strings.add(n)
     return r
 
 
 S1_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"|\'((?:[^\'\\]|\\.)*)\'')
+# Which events a query reads, not what it looks for
+S1_EVENTS = {"process creation", "linux", "windows", "dns", "url", "outgoing", "incoming", "registry", "registry value create", "registry value modified",
+             "file", "file creation", "file modification", "file rename"}
 S1_REGEX = re.compile(r'\bmatches\s*(?:\(\s*)?"((?:[^"\\]|\\.)*)"', re.I)
 
 
@@ -258,12 +289,16 @@ def read_s1(conf: Path, rel: str) -> Rule | None:
         r.category = "network_connection"
     elif re.search(r'event\.dns|event\.category\s*=\s*"dns"', low):
         r.category = "dns_query"
+    elif re.search(r'\bregistry\.(keypath|value)|["\']registry value (create|modified)', low):
+        r.category = "registry_set"
+    elif re.search(r'\btgt\.file\.|["\']file creation', low):
+        r.category = "file_event"
     for m in S1_REGEX.finditer(text):
         r.regexes.append(m.group(1).replace("\\\\", "\\"))
     for m in S1_STRING.finditer(text):
         s = m.group(1) if m.group(1) is not None else m.group(2)
-        n = norm(s.replace("\\\\", "\\"))
-        if len(n) >= 3 and n not in ("process creation", "linux", "windows", "dns", "url", "outgoing", "incoming"):
+        n = (norm_registry if r.category == "registry_set" else norm)(s.replace("\\\\", "\\"))
+        if len(n) >= 3 and n not in S1_EVENTS:
             r.strings.add(n)
     return r
 
@@ -297,6 +332,8 @@ def read_elastic(path: Path, rel: str) -> Rule | None:
         r.platform = systems.pop() if len(systems) == 1 else ""
     if ELASTIC_CATEGORY.search(query):
         r.category = "process_creation"
+    elif m := re.match(r"\s*(registry|file) where\b", query):
+        r.category = {"registry": "registry_set", "file": "file_event"}[m.group(1)]
     rest = query
     for m in EQL_REGEX.finditer(query):
         r.regexes.append(m.group(1).strip('"'))
@@ -306,7 +343,7 @@ def read_elastic(path: Path, rel: str) -> Rule | None:
         found += [m.group(1) for m in KQL_WORD.finditer(rest)]
     # event.type == "start" and the like say what is read, not what is looked for.
     plain = {"start", "exec", "exec_event", "processrollup2", "process", "linux", "windows", "macos"}
-    r.strings |= {n for n in map(norm, found) if len(n) >= 3 and n not in plain}
+    r.strings |= {n for n in map(norm_registry if r.category == "registry_set" else norm, found) if len(n) >= 3 and n not in plain}
     return r
 
 
@@ -387,11 +424,12 @@ def tech_score(ours: set[str], theirs: set[str]) -> float:
 def platform_score(ours: Rule, theirs: Rule) -> float:
     if ours.category == "dns":  # a query on any system: every DNS rule reads the same thing
         return 1.0 if theirs.category in ("dns", "dns_query") else 0.0
+    same = theirs.category == ours.category or (ours.category, theirs.category) == ("registry_set", "registry_event")  # which has event 13 too
     if not theirs.platform:
-        return 0.25 if theirs.category == ours.category and ours.category else 0.0
+        return 0.25 if same and ours.category else 0.0
     if theirs.platform != ours.platform:
         return 0.0
-    return 1.0 if theirs.category == ours.category else 0.5
+    return 1.0 if same else 0.5
 
 
 TOKEN_SPLIT = re.compile(r"[\s=/,;:|\"']+")

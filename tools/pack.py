@@ -113,7 +113,7 @@ def result_text(rule: str, summary: dict, evidence: Path | None) -> tuple[str, s
     if not b:
         base = "not run"
     elif b.get("status") == "skip":
-        base = "no baseline chunks yet"
+        base = b.get("skip_reason") or "no baseline chunks yet"
     else:
         base = (f"{'pass' if b.get('status') == 'pass' else 'FAIL'}: {plural(int(b.get('matches') or 0), 'match', 'matches')} "
                 f"in {b.get('events', 0)} events over {b.get('hours', 0)} hours from "

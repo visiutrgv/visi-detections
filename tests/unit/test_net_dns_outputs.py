@@ -53,6 +53,8 @@ class Build(unittest.TestCase):
             ("linux", "network_connection", f"rules/linux/network_connection/net_connection_lnx_{stem}.yml"),
             ("windows", "network_connection", f"rules/windows/network_connection/net_connection_win_{stem}.yml"),
             ("windows", "dns_query", f"rules/windows/dns_query/dns_query_win_{stem}.yml"),
+            ("windows", "registry_set", f"rules/windows/registry/registry_set/registry_set_{stem}.yml"),
+            ("windows", "file_event", f"rules/windows/file/file_event/file_event_win_{stem}.yml"),
             (None, "dns", f"rules/network/dns/net_dns_{stem}.yml"),
         ]:
             with self.subTest(product=product, category=category):
@@ -63,12 +65,25 @@ class Build(unittest.TestCase):
     def test_linux_dns_and_other_categories_are_blocked(self):
         x = self.build("linux", "dns_query")["sigma"]
         self.assertIn("the builder does not place linux dns_query rules: Sysmon for Linux has no DNS event", x["blocked"])
-        x = self.build("linux", "file_event")["sigma"]
-        self.assertIn("the builder does not place linux file_event rules", x["blocked"])
+        for product, category, why in [("linux", "file_event", ": our file rules are for Windows only"), ("linux", "registry_set", ": Linux has no registry"),
+                                       ("windows", "registry_event", "")]:
+            x = self.build(product, category)["sigma"]
+            self.assertIn(f"the builder does not place {product} {category} rules{why}", x["blocked"])
+
+    def test_a_registry_rule_does_not_say_so_twice_in_its_name(self):
+        new = "win_registry_run_key"
+        (self.root / f"datasets/{XMRIG}").rename(self.root / f"datasets/{new}")
+        (self.root / f"sentinelone/{XMRIG}-latest").rename(self.root / f"sentinelone/{new}-latest")
+        for f in (f"sigma/{XMRIG}.yml", f"emulation/{XMRIG}.yaml", f"content/detections/endpoint/{XMRIG}.yml"):
+            (self.root / f).rename(self.root / f.replace(XMRIG, new))
+        p = self.root / f"sigma/{new}.yml"
+        p.write_text(p.read_text(encoding="utf-8").replace("product: linux\n    category: process_creation", "product: windows\n    category: registry_set"), encoding="utf-8")
+        x = next(x for x in ub.build(self.root, Path(self.tmp.name) / "o")["submissions"] if x["target"] == "sigma")
+        self.assertEqual(x["files"][0]["path"], "rules/windows/registry/registry_set/registry_set_run_key.yml")
 
     def test_ai_siem_words_the_events_by_category(self):
         for category, words in [("process_creation", "process events"), ("network_connection", "network connection events"),
-                                ("dns_query", "DNS query events")]:
+                                ("dns_query", "DNS query events"), ("registry_set", "registry value events"), ("file_event", "file creation events")]:
             with self.subTest(category=category):
                 x = self.build("windows", category)["ai-siem"]
                 self.assertIn(f"a STAR rule in PowerQuery for SentinelOne EDR {words}.", x["body"])

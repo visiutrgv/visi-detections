@@ -97,10 +97,7 @@ def full_rule(product: str, category: str, detection: str) -> str:
             f"detection:\n{detection}    condition: s\n")
 
 
-@unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
-class NetworkAndDns(unittest.TestCase):
-    """network_connection (linux, windows) and dns_query (windows) rules."""
-
+class Rendered(unittest.TestCase):
     def render(self, product, category, detection):
         import tempfile
         from s1_convert import render
@@ -114,6 +111,11 @@ class NetworkAndDns(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.render(product, category, detection)
         return str(e.exception)
+
+
+@unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
+class NetworkAndDns(Rendered):
+    """network_connection (linux, windows) and dns_query (windows) rules."""
 
     def test_linux_network_rule(self):
         q, meta = self.render("linux", "network_connection",
@@ -195,7 +197,7 @@ class NetworkAndDns(unittest.TestCase):
             self.assertIn(f"{field} has no SentinelOne mapping", msg)
 
     def test_unsupported_log_sources_are_refused(self):
-        for product, category in [("linux", "dns_query"), ("linux", "file_event"), ("windows", "registry_set"), ("macos", "process_creation"),
+        for product, category in [("linux", "dns_query"), ("linux", "file_event"), ("linux", "registry_set"), ("windows", "registry_event"), ("windows", "file_delete"), ("macos", "process_creation"),
                                   ("Windows", "network_connection"), ("Linux", "process_creation")]:
             self.assertIn("is not supported", self.refused(product, category, "    s:\n        Image: x\n"))
         self.assertIn("no category", self.refused("linux", "", "    s:\n        Image: x\n"))
@@ -203,6 +205,71 @@ class NetworkAndDns(unittest.TestCase):
     def test_initiated_must_be_a_quoted_true_or_false(self):
         self.assertIn("a YAML boolean", self.refused("linux", "network_connection", "    s:\n        Initiated: true\n"))
         self.assertIn("'yes'", self.refused("linux", "network_connection", "    s:\n        Initiated: 'yes'\n"))
+
+
+@unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
+class RegistryAndFile(Rendered):
+    """registry_set and file_event rules, for Windows only."""
+
+    def registry(self, *lines: str) -> str:
+        q = self.render("windows", "registry_set", "    s:\n" + "".join(f"        {x}\n" for x in lines))[0]
+        start = '(event.type in ("Registry Value Create","Registry Value Modified")) and (endpoint.os="windows" and '
+        self.assertTrue(q.startswith(start), q)
+        return q[len(start):-1]
+
+    def refuses(self, *lines: str) -> str:
+        return self.refused("windows", "registry_set", "    s:\n" + "".join(f"        {x}\n" for x in lines))
+
+    def test_registry_rule(self):
+        self.assertEqual(self.registry(r"TargetObject|contains: '\CurrentVersion\Run\'", r"Details|contains: ['\AppData\', '\Temp\']", r"Image|endswith: '\reg.exe'", "User|contains: 'svc'"),
+                         r'(registry.keyPath contains "\\CurrentVersion\\Run\\" and (registry.value contains ("\\AppData\\", "\\Temp\\")) '
+                         r'and src.process.image.path matches "\\\\reg\\.exe$" and src.process.user contains "svc")')
+
+    def test_file_rule(self):
+        q, meta = self.render("windows", "file_event", "    s:\n        TargetFilename|contains: '\\Programs\\Startup\\'\n        TargetFilename|endswith: ['.vbs', '.bat']\n        User|contains: 'svc'\n")
+        self.assertEqual(q, r'event.type="File Creation" and (endpoint.os="windows" and (tgt.file.path contains "\\Programs\\Startup\\" '
+                            r'and (tgt.file.path matches "(\\.vbs|\\.bat)$") and src.process.user contains "svc"))')
+        self.assertEqual(meta["performance_impact"], "Low - string matching on file creation events.")
+        self.assertEqual(self.render("windows", "registry_set", "    s:\n        Details: x\n")[1]["performance_impact"], "Low - string matching on registry value events.")
+
+    def test_hives_get_sentinelones_names(self):
+        for value, want in ((r"|startswith: 'HKLM\SYSTEM\'", r'registry.keyPath matches "^MACHINE\\\\SYSTEM\\\\"'),
+                            (r"|startswith: 'hku\S-1-5-21-'", r'registry.keyPath matches "^USER\\\\S-1-5-21-"'),
+                            (r": 'HKLM\x'", r'registry.keyPath="MACHINE\\x"'),
+                            (r"|cased|contains: 'HKLM\X'", r'registry.keyPath matches:matchcase "^MACHINE\\\\X"'),
+                            # a path starts with its hive; contains "USER\\" would also find ...\CurrentUser\...
+                            (r"|contains: ['HKLM\x\', 'HKU\S-1', '\Run\']", r'(registry.keyPath matches "^MACHINE\\\\x\\\\" or registry.keyPath matches "^USER\\\\S-1" or registry.keyPath contains "\\Run\\")'),
+                            # names of keys, not hives
+                            (r"|contains: '\HKU\x'", r'registry.keyPath contains "\\HKU\\x"'), (r"|contains: 'MyHKLM\x'", r'registry.keyPath contains "MyHKLM\\x"')):
+            with self.subTest(value):
+                self.assertEqual(self.registry("TargetObject" + value), want)
+
+    def test_hives_that_cannot_be_converted_are_refused(self):
+        for value in (r"|contains: 'HKCU\Software'", r"|startswith: 'HKEY_LOCAL_MACHINE\'", r": 'HKCR\x'", r"|contains: ['\Run\', 'hkcu\x']", "|re: '^HKCU.*Run'"):
+            with self.subTest(value):
+                self.assertRegex(self.refuses("TargetObject" + value), r"a value with (?i:HKCU|HKCR|HKEY_LOCAL_MACHINE) is not converted")
+        for value in (r"^HKLM.+Run", r"HK(LM|U)\\.*\\ImagePath", r"HK(?:LM|U)\\", r"^HK[LU]M?\\", r"^HK.*Run", r"HK\w+\\", r"\bHKLM\\"):
+            with self.subTest(value):
+                self.assertIn("in a regular expression", self.refuses(f"TargetObject|re: '{value}'"))
+        # names of keys, not hives
+        for value in (r"\\CurrentVersion\\Run\\", r"\\HK\\windows", r"\\HKUtil", r"MyHK(LM|U)"):
+            with self.subTest(value):
+                self.assertIn("registry.keyPath matches", self.registry(f"TargetObject|re: '{value}'"))
+        self.assertIn("with the backslash after it (HKLM\\)", self.refuses("TargetObject|startswith: 'HKLM'"))
+
+    def test_data_that_is_not_text_is_refused(self):
+        for value in (": 'DWORD (0x00000001)'", ": DWORD (0x00000001)", "|contains: 'DWORD'", "|endswith: '(0x00000001)'", ": 'QWORD (0x00000000-0x00000001)'", "|startswith: 'QWORD ('",
+                      ": 'Binary Data'", ": '(Empty)'", r": ['C:\x', '(Empty)']", r"|re: 'DWORD \(0x0+1\)'", "|contains: '0x00000001'"):
+            with self.subTest(value):
+                self.assertIn("a value that is not text", self.refuses("Details" + value))
+        for value in ("passwords.exe", "-enc 0x41", "%APPDATA%"):
+            self.assertEqual(self.registry(f"Details|contains: '{value}'"), f'registry.value contains "{value}"')
+        self.assertEqual(self.registry("Details: 1"), 'registry.value="1"')  # Sysmon writes the text 1
+
+    def test_only_the_fields_of_an_event(self):
+        for category, fields in (("registry_set", ("EventType", "CommandLine", "ProcessGuid", "TargetFilename")), ("file_event", ("CreationUtcTime", "CommandLine", "ParentImage", "TargetObject"))):
+            for field in fields:
+                self.assertIn(f"{field} has no SentinelOne mapping", self.refused("windows", category, f"    s:\n        {field}|contains: 'x'\n"))
 
 
 class PythonFlagsRegex(unittest.TestCase):

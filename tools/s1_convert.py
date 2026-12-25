@@ -29,9 +29,9 @@ matches:
   `s` flags, so a rule that uses them fails to convert instead of losing them.
 
 Log sources: process_creation (linux, windows), network_connection (linux,
-windows), dns_query (windows only) and dns (no product, field query). Anything
-else fails, and so does CurrentDirectory in a process rule (NO_FIELD). In network
-and DNS rules only the fields the drafter allows are converted (FIELDS); any
+windows), dns_query, registry_set and file_event (windows only) and dns (no product,
+field query). Anything else fails, and so does CurrentDirectory in a process rule
+(NO_FIELD). In the other rules only the fields the drafter allows are converted (FIELDS); any
 other, such as Protocol, which the backend maps to a field EDR events do not have,
 fails with its name. `Initiated: 'true'` becomes event.network.direction =
 "OUTGOING" and 'false' "INCOMING", a VISI step before the backend. Network
@@ -39,6 +39,24 @@ rules match event.category "ip" only (the backend also adds dns and url events,
 which have no direction or port), and User in DNS rules is src.process.user (the
 backend leaves it unmapped). The product must be lowercase, as the backend's OS
 filter is case-sensitive.
+
+Registry and file rules (the field names and event types are those of
+plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md in
+Sentinel-One/ai-siem):
+
+- registry_set matches event.type "Registry Value Create" and "Registry Value
+  Modified", and file_event "File Creation". The backend writes only event.category,
+  which would also match a deleted value, a new key or a deleted file.
+- TargetObject is registry.keyPath, whose roots are MACHINE and USER where Sysmon
+  writes HKLM and HKU, so a value that starts with HKLM\\ or HKU\\ gets the other
+  root. As a hive is always at the start of a path, a `contains` value with one is
+  anchored there. HKCU and HKEY_... fail: Sysmon never writes them, so the rule itself
+  could not match. So do HKCR, which Sysmon has for machine-wide classes only and
+  SentinelOne does not name, and a hive in a regular expression.
+- Details is registry.value, for text values only. How a DWORD, a QWORD, binary data
+  or an empty value looks there is not documented, so a Details value in Sysmon's
+  form for one of them (DWORD (0x00000001), Binary Data, (Empty)) fails.
+- User is src.process.user, which the backend leaves unmapped in registry rules.
 
 The .conf holds only the one-line query: the Custom Detection rules API
 rejects a query with newlines, so the title and Sigma id are in metadata.yaml.
@@ -65,7 +83,7 @@ from sigma.processing.conditions import ExcludeFieldCondition, LogsourceConditio
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import AddConditionTransformation, FieldMappingTransformation
 from sigma.processing.transformations.base import DetectionItemTransformation
-from sigma.types import SigmaBool, SigmaCasedString, SigmaRegularExpressionFlag, SigmaString, SpecialChars
+from sigma.types import SigmaBool, SigmaCasedString, SigmaNumber, SigmaRegularExpression, SigmaRegularExpressionFlag, SigmaString, SpecialChars
 
 ROOT = Path(__file__).resolve().parent.parent
 SIGMA = ROOT / "sigma"
@@ -85,11 +103,14 @@ TACTICS = {
 
 # The supported log sources: category -> products (README.md has the same table)
 LOGSOURCES = {"process_creation": ("linux", "windows"), "network_connection": ("linux", "windows"), "dns_query": ("windows",),
+              "registry_set": ("windows",), "file_event": ("windows",),
               "dns": ("",)}  # dns: the query alone, on any system, so no product
-# Fields a network or DNS rule may test; process rules are not limited here
+# Fields a rule may test; process rules are not limited here
 FIELDS = {
     "network_connection": ("Image", "User", "Initiated", "DestinationIp", "DestinationPort", "SourcePort"),
     "dns_query": ("Image", "User", "QueryName"),
+    "registry_set": ("Image", "User", "TargetObject", "Details"),
+    "file_event": ("Image", "User", "TargetFilename"),
     "dns": ("query",),
 }
 # Process fields the backend maps to a field that means something else: why the rule is refused
@@ -99,9 +120,19 @@ PERFORMANCE = {
     "process_creation": "Low - string matching on process events.",
     "network_connection": "Low - matching on network connection events.",
     "dns_query": "Low - matching on DNS query events.",
+    "registry_set": "Low - string matching on registry value events.",
+    "file_event": "Low - string matching on file creation events.",
     "dns": "Low - matching on DNS query events.",
 }
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
+# What Sysmon events 13 and 11 are in SentinelOne
+EVENT_TYPES = {"registry_set": ["Registry Value Create", "Registry Value Modified"], "file_event": "File Creation"}
+HIVES = {"HKLM": "MACHINE", "HKU": "USER"}  # Sysmon's root of a registry path: SentinelOne's
+OTHER_HIVES = re.compile(r"(?<![A-Za-z0-9])(HKCU|HKCR|HKCC|HKEY_[A-Z_]+)(?![A-Za-z0-9])", re.I)
+# A hive in a regular expression, also one written in pieces: HK(LM|U), HK[LU]M?, HK.*, HK\w+
+REGEX_HIVE = re.compile(r"(?:(?<![A-Za-z0-9])|(?<=\\b))HK(?:(?:LM|U)(?![A-Za-z0-9])|[(\[.]|\\[a-z])", re.I)
+# Sysmon's text for a value that is not a string, whole or cut by a wildcard
+TYPED_DETAILS = re.compile(r"\b[DQ]WORD\b|^\(?0x[0-9a-f]{8}\b|^Binary Data$|^\(Empty\)?$|^Empty\)$", re.I)
 
 
 def name_of(path: Path) -> str:
@@ -190,9 +221,64 @@ class InitiatedDirection(DetectionItemTransformation):
         return item
 
 
+class RegistryPath(DetectionItemTransformation):
+    """Sysmon's TargetObject as SentinelOne's registry.keyPath: the other name of the hive."""
+
+    def apply_detection_item(self, item):
+        if item.field == "TargetObject":
+            item.value = [self.path(v) for v in item.value]
+        return None
+
+    def path(self, v):
+        text = str(v.regexp) if isinstance(v, SigmaRegularExpression) else "".join(p for p in v.s if isinstance(p, str)) if isinstance(v, SigmaString) else ""
+        if m := OTHER_HIVES.search(text):
+            raise SystemExit(f"TargetObject: a value with {m.group(1)} is not converted; Sysmon writes HKLM, HKU\\<SID> for a user's keys, and HKCR for some classes only, "
+                             "so leave the hive out and start at the key, as in |contains: '\\CurrentVersion\\Run\\'")
+        if isinstance(v, SigmaRegularExpression):
+            if REGEX_HIVE.search(text):
+                raise SystemExit("TargetObject: a hive in a regular expression is not converted to SentinelOne's name for it; leave the hive out")
+            return v
+        if not isinstance(v, SigmaString):
+            return v
+        parts = list(v.s)
+        at = int(bool(parts) and parts[0] is SpecialChars.WILDCARD_MULTI)
+        if len(parts) <= at or not isinstance(parts[at], str):
+            return v
+        hive, sep, rest = parts[at].partition("\\")
+        if hive.upper() not in HIVES:
+            return v
+        if not sep:
+            raise SystemExit(f"TargetObject: write the hive with the backslash after it ({hive}\\), or leave it out")
+        parts[at] = HIVES[hive.upper()] + sep + rest
+        if at and parts[-1] is SpecialChars.WILDCARD_MULTI:
+            parts = parts[1:]  # "USER\" further on in a path is part of a key's name, not the hive
+        out = type(v)("")
+        out.s = type(v.s)(parts)
+        return out
+
+
+class RegistryData(DetectionItemTransformation):
+    """Sysmon's Details as SentinelOne's registry.value, for text only."""
+
+    def apply_detection_item(self, item):
+        if item.field != "Details":
+            return None
+        vals = []
+        for v in item.value:
+            regex = isinstance(v, SigmaRegularExpression)
+            text = str(v.regexp) if regex else "".join(p for p in v.s if isinstance(p, str)) if isinstance(v, SigmaString) else ""
+            if TYPED_DETAILS.search(text) or regex and re.search(r"0x|Binary Data|\(Empty", text, re.I):
+                raise SystemExit(f"Details: {text!r} is how Sysmon writes a value that is not text (DWORD, QWORD, binary or empty), and SentinelOne does not "
+                                 "document how registry.value shows one, so this is not converted")
+            vals.append(SigmaString(str(v)) if isinstance(v, SigmaNumber) else v)  # the text "1", not the number
+        item.value = vals
+        return None
+
+
 def visi_pipeline() -> ProcessingPipeline:
-    """The backend's pipeline with the Initiated step first, event.network.direction allowed,
-    network rules on IP events only, and User mapped in DNS rules."""
+    """The backend's pipeline with the Initiated, TargetObject and Details steps first, event.network.direction
+    allowed, network rules on IP events only, registry and file rules on their event types, and User mapped in
+    DNS and registry rules."""
     base = sentinelonepq_pipeline()
     for i, item in enumerate(base.items):
         if item.identifier == "s1_pq_fail_field_not_supported":
@@ -204,15 +290,24 @@ def visi_pipeline() -> ProcessingPipeline:
             base.items[i] = ProcessingItem(identifier="visi_network_objecttype",
                                            transformation=AddConditionTransformation({"event.category": "ip"}),
                                            rule_conditions=[LogsourceCondition(category="network_connection")])
-    # the backend's dns mapping has no User, so it would go out as a bare field; this runs
-    # right after that mapping, before the backend replaces the log source
-    at = next(i for i, item in enumerate(base.items) if item.identifier == "s1_pq_dns_fieldmapping")
-    base.items.insert(at + 1, ProcessingItem(identifier="visi_dns_user",
-                                             transformation=FieldMappingTransformation({"User": "src.process.user"}),
-                                             rule_conditions=[LogsourceCondition(category="dns_query")]))
-    first = ProcessingItem(identifier="visi_initiated_direction", transformation=InitiatedDirection(),
-                           rule_conditions=[LogsourceCondition(category="network_connection")])
-    return ProcessingPipeline(items=[first]) + base
+        # event.category alone also takes deleted values, new keys and deleted files
+        for category, theirs in (("registry_set", "s1_pq_registry_eventtype"), ("file_event", "s1_pq_file_event_objecttype")):
+            if item.identifier == theirs:
+                base.items[i] = ProcessingItem(identifier=f"visi_{category}_eventtype",
+                                               transformation=AddConditionTransformation({"event.type": EVENT_TYPES[category]}),
+                                               rule_conditions=[LogsourceCondition(category=category)])
+    # the backend's dns and registry mappings have no User, so it would go out as a bare field; this runs
+    # right after each mapping, before the backend replaces the log source
+    for category, theirs in (("dns_query", "s1_pq_dns_fieldmapping"), ("registry_set", "s1_pq_registry_fieldmapping")):
+        at = next(i for i, item in enumerate(base.items) if item.identifier == theirs)
+        base.items.insert(at + 1, ProcessingItem(identifier=f"visi_{category.split('_')[0]}_user",
+                                                 transformation=FieldMappingTransformation({"User": "src.process.user"}),
+                                                 rule_conditions=[LogsourceCondition(category=category)]))
+    first = [ProcessingItem(identifier=name, transformation=step, rule_conditions=[LogsourceCondition(category=category)])
+             for name, step, category in (("visi_initiated_direction", InitiatedDirection(), "network_connection"),
+                                          ("visi_registry_path", RegistryPath(), "registry_set"),
+                                          ("visi_registry_data", RegistryData(), "registry_set"))]
+    return ProcessingPipeline(items=first) + base
 
 
 class VisiPQ(SentinelOnePQBackend):

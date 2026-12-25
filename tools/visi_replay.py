@@ -6,7 +6,8 @@
                                          our rules over your own Sysmon (Linux or Windows) logs (one XML
                                          event per line, plain or .gz); prints what fired. Each rule sees
                                          only the events of its category (process creation, network
-                                         connection or DNS query); a `category: dns` rule reads
+                                         connection, DNS query, and on Windows registry value set
+                                         or file created); a `category: dns` rule reads
                                          the DNS log the tests record, not Sysmon, so scan
                                          skips it. Nothing leaves your machine:
                                          Zircolite runs locally and nothing is uploaded.
@@ -45,6 +46,8 @@ KEY_FIELDS = {
     "network_connection": ["UtcTime", "Computer", "User", "Image", "Protocol", "Initiated", "SourceIp", "SourcePort",
                            "DestinationIp", "DestinationPort", "DestinationHostname"],
     "dns_query": ["UtcTime", "Computer", "User", "Image", "QueryName", "QueryStatus", "QueryResults"],
+    "registry_set": ["UtcTime", "Computer", "User", "Image", "TargetObject", "Details"],
+    "file_event": ["UtcTime", "Computer", "User", "Image", "TargetFilename"],
 }
 CASES = [("true positive", "True positive"), ("benign", "Benign"), ("baseline", "Baseline")]
 # Sysmon for Linux logs to syslog by default: "<date> <host> sysmon[123]: <Event>...". Same pattern as
@@ -180,12 +183,18 @@ def cmd_test(args) -> int:
     print()
     print(table(summarize(out.items, names), ["Rule"] + [label for _, label in CASES] + ["Result"]))
     print()
-    if baseline is not None and baseline.chunks:
-        t = sigma_test.baseline_totals(baseline.chunks)
-        print(f"Baseline: {t['events']} events over {t['hours']:g} hours from {t['hosts']} hosts "
-              f"({t['chunks']} files).")
-    elif baseline is not None:
-        print("Baseline: not collected yet, so it was skipped.")
+    if baseline is not None:
+        products = {str((load_rule(sigma / f"{n}.yml").get("logsource") or {}).get("product") or "").lower() for n in names}
+        for product, label in (("linux", "Baseline"), ("windows", "Windows baseline")):
+            if product not in products:
+                continue
+            chunks = baseline.chunks(product)
+            if not chunks:
+                print(f"{label}: not collected yet, so it was skipped.")
+                continue
+            t = sigma_test.baseline_totals(chunks)
+            print(f"{label}: {t['events']} events over {t['hours']:g} hours from {t['hosts']} hosts "
+                  f"({t['chunks']} files).")
     print("All passed." if not failed else f"{failed} check(s) failed.")
     return 1 if failed else 0
 

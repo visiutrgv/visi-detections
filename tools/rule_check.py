@@ -276,6 +276,11 @@ def ways(tree) -> list[dict[str, list[str]]]:
     return out
 
 
+def is_path(field: str) -> bool:
+    """A field that holds one path. Details, a registry value's text, is a path or a command that starts with one."""
+    return field.endswith("Image") or field in ("TargetFilename", "Details")
+
+
 def last(path: str) -> str:
     return re.split(r"[\\/]", path)[-1]
 
@@ -285,7 +290,7 @@ def example(rule: Rule, way: dict[str, list[str]]) -> Probe:
     event = Probe()
     for field, texts in way.items():
         texts = sorted(texts, key=lambda t: (t.startswith("*"), not t.endswith("*")))  # what must stand first, and last
-        if not field.endswith("Image"):
+        if not is_path(field):
             event[field] = " ".join(t.replace("*", "") for t in texts)
             continue
         path = "".join(texts).replace("*", "")
@@ -301,9 +306,9 @@ def placed(field: str, event: Probe, line: bool, there: str, elsewhere: str) -> 
     the event is a match line, not one made by example(). When it has more paths than this one, its `without` is the
     same event with a file of the folder `elsewhere` in this place."""
     asked = dict.get(event, field)
-    if field.endswith("Image"):
+    if is_path(field):
         names = [last(asked), asked.lstrip("\\/")] if asked else NAMES
-        return {"program": [Probe({**event, field: there + x}) for x in names]}
+        return {"path": [Probe({**event, field: there + x}) for x in names]}
     if field == "CurrentDirectory":
         return {"folder": [Probe({**event, field: x}) for x in (there, there[:-1])]}
     if line:  # the file in the place of a path that the line has, or at its end
@@ -368,7 +373,7 @@ def user_folder_filter(rule: Rule):
         asks = leaves(c)
         own = [x for leaf in asks if (x := folder(leaf.value)) and USER_FOLDER.search(x)]
         for field in dict.fromkeys(x.field for x in asks):
-            if field not in ("Image", "ParentImage", "CommandLine", "ParentCommandLine", "CurrentDirectory"):
+            if not is_path(field) and field not in ("CommandLine", "ParentCommandLine", "CurrentDirectory"):
                 continue
             all_of, some_of, unclear = [], [], []  # (folder, an event that is left out, one that is still found)
             for at in dict.fromkeys([*known, *own]):
@@ -563,7 +568,7 @@ def single_space(rule: Rule):
 
     said = []
     for field, v, _ in rule.values:
-        if not isinstance(v, engine().ec.SigmaRegularExpression) or "CommandLine" not in str(field):
+        if not isinstance(v, engine().ec.SigmaRegularExpression) or "CommandLine" not in str(field) and field != "Details":
             continue
         for before, after, plain in one_spaces(str(v.regexp)):
             shown = only_one(v, before, after)
@@ -594,6 +599,31 @@ def relative_path(rule: Rule):
             found.append(at.strip())
     if found:
         yield "note", f"{', '.join(dict.fromkeys(found))} is looked for in the command line, so a relative path after cd is missed; say so under what is not covered (a rule on CurrentDirectory cannot be converted for SentinelOne)"
+
+
+HIVE = re.compile(r"(?<![A-Za-z0-9])(HKCU|HKCR|HKCC|HKEY_[A-Z_]+)(?![A-Za-z0-9])", re.I)
+
+
+@check("registry-hive")
+def registry_hive(rule: Rule):
+    """error: TargetObject is compared with a hive that Sysmon never writes (HKCU, HKEY_...) or has for some classes only (HKCR), or with the start of the path, which for a user's key is HKU and the SID; note: a match starts at HKLM or HKU"""
+    said = []
+    for field, v, negated in rule.values:
+        if field != "TargetObject":
+            continue
+        regex = str(v.regexp) if isinstance(v, engine().ec.SigmaRegularExpression) else None
+        text = regex or literal(v) or ""
+        if m := HIVE.search(text):
+            why = ("Sysmon has HKCR for machine-wide classes only (a user's are under HKU\\<SID>_Classes)" if m.group(1).upper() == "HKCR" else
+                   f"Sysmon never writes {m.group(1)} in TargetObject (it writes HKLM\\... and HKU\\<SID>\\...)")
+            said.append(("error", f"{why}, so {text!r} does not find the key; leave the hive out, as in |contains: '\\CurrentVersion\\Run\\'"))
+        elif negated or not text:
+            continue
+        elif re.match(r"\^(?!\.\*)", text) if regex else not text.startswith("*"):
+            said.append(("error", f"{text!r} must stand at the start of TargetObject, where a user's key has HKU and the SID; use contains or endswith without the hive"))
+        elif re.match(r"\**HK(LM|U)\\", text, re.I):
+            said.append(("note", f"{text!r} is for one hive only; the same key is often in HKLM and in HKU, so start at the key"))
+    yield from dict.fromkeys(said)
 
 
 @check("single-reference")

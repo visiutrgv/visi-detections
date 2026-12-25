@@ -16,7 +16,8 @@ for further entities. Hunting has neither.
   `where match(...)` applies the exact pattern. The wildcard part must let through
   everything the pattern accepts, or the rule silently loses cases. Run
   `python tools/splunk_lines.py <rule>`: it checks the rule's command lines and recorded events
-  against both parts, raw and XML-encoded.
+  against both parts, raw and XML-encoded. It tests process creation rules only; a search over
+  another data model gets a warning, and the replay in CI is its test.
 - Command lines of Sysmon for Linux reach Splunk XML-encoded: `>` is `&gt;`, `<` is `&lt;`, `&` is
   `&amp;`; quotes stay as they are. A pattern with one of these characters must accept both forms.
 - `match()` is case-sensitive unless it starts with `(?i)`, and it searches anywhere unless
