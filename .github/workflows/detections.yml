@@ -1,10 +1,10 @@
 name: detections
 on:
   pull_request:
-    paths: [sigma/**, datasets/**, emulation/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+    paths: [sigma/**, datasets/**, emulation/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, lessons/**, .github/workflows/detections.yml]
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, emulation/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, .github/workflows/detections.yml]
+    paths: [sigma/**, datasets/**, emulation/**, baseline/manifest.yml, content/**, sentinelone/**, tools/**, tests/**, lessons/**, .github/workflows/detections.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +29,10 @@ jobs:
           python -m venv /tmp/s1 && /tmp/s1/bin/pip install -q -r tools/requirements-s1.txt
           /tmp/s1/bin/python tools/s1_convert.py --check
           /tmp/s1/bin/python -m unittest tests.unit.test_s1_convert tests.unit.test_s1_drafted_keys -v
+      - name: Lessons are valid, and no rule repeats a mistake a review found
+        run: |
+          /tmp/s1/bin/python tools/lessons.py validate
+          /tmp/s1/bin/python tools/rule_check.py --all
       - name: Emulations pass the lint (tools/emulation_lint.py)
         run: |
           pip install -q "pyyaml>=6"
