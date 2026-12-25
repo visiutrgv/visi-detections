@@ -8,10 +8,12 @@ import contextlib
 import io
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -42,10 +44,15 @@ def event(cmd: str, image: str = "/usr/bin/true") -> str:
     return bare_event(cmd, image=image).replace("<System>", '<System><Provider Name="Linux-Sysmon"/>')
 
 
-class Fake:
-    """Stands in for SentinelOne's tools: the query is a Python expression on the event."""
+def right(e: dict) -> bool:
+    """What CURL matches."""
+    return e.get("event.type") == "Process Creation" and e.get("endpoint.os") == "linux" and e.get("tgt.process.image.path", "").lower().endswith("/curl")
 
-    def __init__(self, match=lambda e: e.get("tgt.process.image.path", "").endswith("/curl"), findings=()):
+
+class Fake:
+    """Stands in for SentinelOne's tools: the query is a Python function of the event."""
+
+    def __init__(self, match=right, findings=()):
         self.match, self.findings = match, list(findings)
 
     def lint(self, conf):
@@ -93,7 +100,8 @@ class Verdicts(Repo):
         self.rule(self.TP, self.BENIGN)
         code, out = self.run_all()
         self.assertEqual(code, 0, out)
-        self.assertIn("PASS r: 1 attack and 0 benign matches in 2 events, 2 command lines", out)
+        self.assertRegex(out, r"PASS r: 1 attack and 0 benign matches in 2 events, 2 command lines, [1-9]\d* probes")
+        self.assertNotIn("::warning::", out)
 
     def test_a_query_that_differs_fails(self):
         self.rule(self.TP, self.BENIGN)
@@ -110,6 +118,29 @@ class Verdicts(Repo):
         code, out = self.run_all(Fake(lambda e: any(str(v).endswith("/curl") for v in e.values())))
         self.assertEqual(code, 1)
         self.assertIn("tp.log: 1 different from the Sigma rule: only the query matches Image '/usr/bin/curl'", out)
+
+    def test_a_wrong_query_that_the_recordings_do_not_show_fails(self):
+        self.rule(self.TP, self.BENIGN)
+        image = "tgt.process.image.path"
+        for why, wrong in (("a letter after Image", lambda e: right({**e, image: e.get(image, "").replace("curlx", "curl")})),
+                           ("another name in Image", lambda e: right({**e, image: e.get(image, "").replace("notcurl", "curl")})),
+                           ("Image in capitals", lambda e: right(e) and e[image] == e[image].lower()),
+                           ("the other system", lambda e: right({**e, "endpoint.os": "linux"})),
+                           ("another type of event", lambda e: right({**e, "event.type": "Process Creation"}) and e["event.category"] == "process")):
+            with self.subTest(why):
+                code, out = self.run_all(Fake(wrong))
+                self.assertEqual(code, 1)
+                self.assertRegex(out, r"::error::r: probes: \d+ different from the Sigma rule: only the query matches|::error::r: probes: \d+ different from the Sigma rule: the query misses")
+                self.assertIn(f"(made: {why})", out)
+                self.assertEqual(out.count("::error::"), 1)
+
+    def test_a_newline_in_the_query_fails(self):
+        for newline in ("\n", "\r"):
+            self.rule(self.TP, self.BENIGN)
+            (self.root / "sentinelone/r-latest/r.conf").write_bytes(CURL.replace(" and ", newline + "and ", 1).encode() + b"\n")
+            code, out = self.run_all()
+            self.assertEqual(code, 1)
+            self.assertIn("the query has a newline", out)
 
     def test_min_matches(self):
         self.rule(self.TP, self.BENIGN, min_matches=2)
@@ -161,19 +192,24 @@ class Verdicts(Repo):
 
     def test_known_differences(self):
         self.rule(self.TP, self.BENIGN)
-        both = Fake(lambda e: "tgt.process.image.path" in e, [{"rule": "E_X", "severity": "error", "message": "rejected"}])
-        entry = [{"event": {"CommandLine": "ls"}, "query": "match", "reason": "by design"}, {"lint": "E_X", "reason": "their linter is wrong"}]
+        both = Fake(lambda e: right(e) or e.get("tgt.process.cmdline") == "ls", [{"rule": "E_X", "severity": "error", "message": "rejected"}])
+        entry = [{"event": {"CommandLine": "ls"}, "query": "match", "count": 2, "reason": "by design"}, {"lint": "E_X", "reason": "their linter is wrong"}]
         self.write(qt.KNOWN, yaml.safe_dump({"r": entry}))
         code, out = self.run_all(both)
         self.assertEqual(code, 0, out)
         self.assertIn("accepted: only the query matches CommandLine 'ls' (by design)", out)
         self.assertIn("(their linter is wrong)", out)
         self.assertIn("0 benign matches", out)
+        self.write("datasets/r/benign.log", "\n".join([event("ls", image="/usr/bin/ls")] * 3) + "\n")
+        code, out = self.run_all(both)
+        self.assertEqual(code, 1)
+        self.assertIn("4 events differ as {'CommandLine': 'ls'} says, not 2", out)
         code, out = self.run_all()
         self.assertEqual(code, 1)
         self.assertEqual(out.count("does not happen any more"), 2)
-        for bad in ({"event": {"CommandLine": "ls"}, "query": "match"}, {"event": {}, "query": "match", "reason": "x"},
-                    {"event": {"CommandLine": "ls"}, "query": "yes", "reason": "x"}, {"lint": "E_X", "reason": " "}):
+        for bad in ({"event": {"CommandLine": "ls"}, "query": "match", "count": 1}, {"event": {}, "query": "match", "count": 1, "reason": "x"},
+                    {"event": {"CommandLine": "ls"}, "query": "match", "reason": "x"}, {"event": {"CommandLine": "ls"}, "query": "match", "count": 0, "reason": "x"},
+                    {"event": {"CommandLine": "ls"}, "query": "yes", "count": 1, "reason": "x"}, {"lint": "E_X", "reason": " "}):
             self.write(qt.KNOWN, yaml.safe_dump({"r": [bad]}))
             with self.assertRaises(SystemExit):
                 self.run_all()
@@ -235,6 +271,60 @@ class SigmaSide(unittest.TestCase):
             self.says({"Image|exists": True}, {"Image": "x"})
 
 
+class Probes(unittest.TestCase):
+    """The events that are made from a rule and its matches."""
+
+    def made(self, category: str, kind, detection: dict, matches: list[dict], product: str | None = "linux", condition: str = "s"):
+        doc = yaml.safe_load(sigma(category, {}, product))
+        doc["detection"] = {**(detection if "s" in detection else {"s": detection}), "condition": condition}
+        self.tree = qt.SigmaRule.from_yaml(yaml.safe_dump(doc)).detection.parsed_condition[0].parsed
+        return qt.probes(self.tree, kind, product or "", matches)
+
+    def test_each_value_of_a_list_decides_an_event(self):
+        values = ["xmrig", "minerd", " -u ", "pool"]
+        events, unprobed = self.made("process_creation", qt.PROCESS, {"Image|endswith": ["/kill", "/pkill"], "CommandLine|contains": values},
+                                     [{"Image": "/usr/bin/pkill", "CommandLine": "pkill xmrig"}])
+        self.assertEqual(unprobed, [])
+        for value in values:
+            self.assertTrue(any(e.want and [v for v in values if v in e.d["CommandLine"]] == [value] for e in events), value)
+        self.assertTrue(any(e.want and e.d["Image"].endswith("/kill") for e in events))
+
+    def test_a_filter_and_a_required_value_decide_an_event(self):
+        events, unprobed = self.made("process_creation", qt.PROCESS, {"s": {"Image|endswith": "/chcon", "CommandLine|re": r"\s/tmp/"}, "f": {"CommandLine|contains": "container_file_t"}},
+                                     [{"Image": "/usr/bin/chcon", "CommandLine": "chcon -t bin_t /tmp/x"}], condition="s and not f")
+        self.assertEqual(unprobed, [])
+        self.assertTrue(any(not e.want and "container_file_t" in e.d["CommandLine"] and " /tmp/" in e.d["CommandLine"] for e in events))
+        self.assertTrue(any(not e.want and e.d["Image"] == "/usr/bin/chcon" and "/tmp/" not in e.d["CommandLine"] for e in events))
+
+    def test_a_value_without_a_probe_is_named(self):
+        _, unprobed = self.made("process_creation", qt.PROCESS, {"CommandLine|contains": "a?b"}, [])
+        self.assertEqual(len(unprobed), 1)
+        self.assertIn("a?b", unprobed[0])
+
+    def test_network_events_stay_readable(self):
+        events, unprobed = self.made("network_connection", qt.NETWORK, {"Initiated": "true", "DestinationPort": [80, 6667], "DestinationIp|startswith": "192.0.2.", "Image|endswith": "/curl"},
+                                     [{"Initiated": "true", "DestinationPort": "80", "DestinationIp": "192.0.2.9", "Image": "/usr/bin/curl"}])
+        self.assertEqual(unprobed, [])
+        sent = [e.s1() for e in events]
+        self.assertTrue({80, 6667} <= {e["dst.port.number"] for e in sent})
+        self.assertIn("INCOMING", {e["event.network.direction"] for e in sent})
+        self.assertLessEqual({"dns", "url"}, {s["event.category"] for s, e in zip(sent, events) if not e.want})
+
+    def test_a_rule_without_a_product_is_not_tested_for_the_system(self):
+        events, _ = self.made("dns", qt.st.DNS_LOG, {"query|endswith": ".duckdns.org"}, [{"query": "a.duckdns.org"}], product=None)
+        self.assertFalse(any("endpoint.os" in e.s1() for e in events))
+        self.assertIn("a.duckdns.orgx", {e.d["query"] for e in events})
+
+    def test_differences_in_case(self):
+        self.made("process_creation", qt.PROCESS, {"CommandLine|re": r"\s-o\s"}, [], product="windows")
+        self.assertIn("ignores case in the query", qt.by_case(self.tree, {"CommandLine": "x -O y"}, "windows"))
+        self.assertIsNone(qt.by_case(self.tree, {"CommandLine": "x -O y"}, "linux"))
+        self.assertIsNone(qt.by_case(self.tree, {"CommandLine": "x -o y"}, "windows"))
+        self.made("process_creation", qt.PROCESS, {"Image": "/usr/bin/ssh"}, [])
+        self.assertIn("case-sensitive in the query", qt.by_case(self.tree, {"Image": "/USR/BIN/SSH"}, "linux"))
+        self.assertIsNone(qt.by_case(self.tree, {"Image": "/usr/bin/sshd"}, "linux"))
+
+
 class Programs(unittest.TestCase):
     """How the answers of the two programs are read, with stand-ins for them."""
 
@@ -258,6 +348,25 @@ class Programs(unittest.TestCase):
             self.assertEqual(t.matches("q", [{}]), {0})
             with self.assertRaisesRegex(qt.CannotTest, "1 of 2"):
                 t.matches("q", [{}, {}])
+
+    def test_a_clone_with_an_extra_file_is_refused(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            clone = Path(tmp)
+            def git(*args):
+                return subprocess.run(["git", "-c", "core.autocrlf=false", "-c", "user.name=t", "-c", "user.email=t", "-c", "commit.gpgsign=false", *args],
+                                      cwd=clone, check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q")
+            (clone / "a.py").write_text("x", encoding="utf-8")
+            (clone / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "x")
+            with mock.patch.object(qt, "AI_SIEM_SHA", git("rev-parse", "HEAD")):
+                qt.fetch(clone)
+                for extra in ("argparse.py", "ignored.py"):
+                    (clone / extra).write_text("x", encoding="utf-8")
+                    with self.assertRaisesRegex(SystemExit, "extra files"):
+                        qt.fetch(clone)
+                    (clone / extra).unlink()
 
     def test_a_folder_that_is_not_the_pinned_clone_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -320,6 +429,47 @@ class RealTools(Names):
         code, out = self.run_all(qt.Tools(Path(AI_SIEM)), ["r"])
         self.assertEqual(code, 1)
         self.assertIn("E_NOT_IN", out)
+
+
+@unittest.skipUnless(s1_convert and AI_SIEM, "needs the converter and SentinelOne's tools in $AI_SIEM")
+class OurRules(unittest.TestCase):
+    """The queries of sentinelone/ with a mistake in them, on SentinelOne's evaluator."""
+
+    def problems(self, name: str, old: str, new: str, regex: bool = False) -> str:
+        real = qt.Tools(Path(AI_SIEM))
+
+        class Changed(qt.Tools):
+            def __init__(self):
+                self.query = ""
+
+            def lint(self, conf):
+                return []
+
+            def matches(self, query, events):
+                self.query = re.sub(old, new, query) if regex else query.replace(old, new)
+                return real.matches(self.query, events)
+
+        tools = Changed()
+        found = qt.check(ROOT, name, tools, [])[0]
+        self.assertNotEqual(tools.query, (ROOT / f"sentinelone/{name}-latest/{name}.conf").read_text(encoding="utf-8").strip())
+        return "\n".join(found)
+
+    def test_mistakes_the_recordings_do_not_show(self):
+        purge, miner, windows = "linux_competing_cryptominer_purge", "linux_xmrig_style_miner_execution", "win_xmrig_style_miner_execution"
+        for name, old, new, regex in ((miner, "matches:matchcase", "matches", False),  # ai-siem#183
+                                      (purge, "(/pgrep|/busybox)$", "(/pgrep|/busybox)", False),  # ai-siem#181
+                                      (miner, "/xmrig$", "/xmrig", False),
+                                      (purge, ', "bashirc"', "", False), (miner, '"--nicehash", ', "", False),
+                                      (windows, r'matches "\\\\\\\\xmrig\\\\\.exe\$"', r'contains "\\\\xmrig.exe"', True),
+                                      (windows, 'event.type="Process Creation" and ', "", False), (miner, 'endpoint.os="linux" and ', "", False)):
+            with self.subTest(name=name, old=old):
+                self.assertIn("probes: ", self.problems(name, old, new, regex))
+
+    def test_near_misses_of_the_windows_miner(self):
+        query = (ROOT / "sentinelone/win_xmrig_style_miner_execution-latest/win_xmrig_style_miner_execution.conf").read_text(encoding="utf-8").strip()
+        images = ["C:\\T\\xmrig.exe", "C:\\T\\XMRig.EXE", "C:\\T\\xmrig.exe2", "C:\\T\\xmrig.exe.bak", "C:\\T\\notxmrig.exe", "C:\\T\\notxmrig.exe.bak", "C:\\xmrig.exe\\a.exe"]
+        events = [qt.to_s1(qt.PROCESS, {"Image": x, "CommandLine": "x -c a.json"}, "windows") for x in images]
+        self.assertEqual(qt.Tools(Path(AI_SIEM)).matches(query, events), {0, 1})
 
 
 if __name__ == "__main__":

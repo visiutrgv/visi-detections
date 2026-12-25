@@ -18,11 +18,24 @@ For each sentinelone/<rule>-latest/<rule>.conf:
   exactly the events the Sigma rule matches: at least min_matches of an attack
   recording, at most max_matches of a benign one
 - the command lines of tests/command_lines.yml must match, or not, as written there
+- probes, events made from those matches, must match as the Sigma rule says (probes()):
+  for each value of the rule, an event that only that value decides, with it and without
+  it; each tested field with a letter more or in capitals, and another program name that
+  ends the same; the other system and another type of event, which must never match
 
-A difference that is known and accepted is listed in tests/s1_known_differences.yml
-with its reason. It is printed on every run, and one that no longer happens fails.
-A rule with no event of its category in a recording fails, and so does a run
-without a single command line; a rule without any is a warning.
+Two differences in upper and lower case are in every conversion. A probe that differs
+only by them is not a failure, but how many do is printed on every run:
+
+- a Sigma `re` is case-sensitive, and the query of a rule that is not for Linux ignores
+  case there, on purpose (tools/s1_convert.py)
+- a value without a wildcard is compared by `=` or `in`, which are case-sensitive in
+  PowerQuery; Sigma ignores case
+
+Any other difference that is accepted is listed in tests/s1_known_differences.yml with
+its reason and the number of events. It is printed on every run, and a changed number
+fails. A rule with no event of its category in a recording fails, and so does a run
+without a single command line; a rule without any is a warning, as is a value that no
+probe could be made for.
 
 What this cannot prove, and only a SentinelOne tenant can:
 
@@ -30,6 +43,8 @@ What this cannot prove, and only a SentinelOne tenant can:
   renamed by to_s1() as the converter names the fields; an agent may report another
   path (/usr/bin/python3.12 for /usr/bin/python3), direction or DNS name
 - how the agent quotes and joins a command line
+- what the query does with command lines unlike these: the parts of a regular expression
+  (a list of ports, say) are not probed one by one
 - that the tenant's engine reads the query as the evaluator does: its regular
   expressions are Python's here
 - that the rules API accepts the query, and that a match raises an alert
@@ -46,6 +61,9 @@ import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
+from collections import Counter
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -55,7 +73,7 @@ import elastic_test as et  # noqa: E402
 import sigma_test as st  # noqa: E402
 from sigma.conditions import ConditionAND, ConditionNOT, ConditionOR  # noqa: E402
 from sigma.rule import SigmaRule  # noqa: E402
-from sigma.types import SigmaCIDRExpression, SigmaCompareExpression, SigmaNull, SigmaNumber, SigmaRegularExpression, SigmaString  # noqa: E402
+from sigma.types import SigmaCIDRExpression, SigmaCompareExpression, SigmaNull, SigmaNumber, SigmaRegularExpression, SigmaString, SpecialChars  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 AI_SIEM = "https://github.com/Sentinel-One/ai-siem.git"
@@ -82,6 +100,9 @@ NAMES = {
 }
 KIND = {PROCESS: {"event.category": "process", "event.type": "Process Creation"}, NETWORK: {"event.category": "ip"},
         DNS: {"event.category": "dns"}, st.DNS_LOG: {"event.category": "dns"}}
+# What no process, network or DNS rule may match; the backend's own network filter also takes dns and url events
+OTHER_KINDS = {PROCESS: [{"event.type": "Process Termination"}], NETWORK: [{"event.category": "dns"}, {"event.category": "url"}],
+               DNS: [{"event.category": "url"}], st.DNS_LOG: [{"event.category": "url"}]}
 NUMBERS = {"ProcessId", "ParentProcessId", "TerminalSessionId", "SourcePort", "DestinationPort"}
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
 SYSTEMS = {"Linux-Sysmon": "linux", "Microsoft-Windows-Sysmon": "windows"}
@@ -117,8 +138,9 @@ def fetch(dest: Path) -> None:
     head = git("rev-parse", "HEAD", cwd=dest)
     if head != AI_SIEM_SHA:
         raise SystemExit(f"{dest} is at {head}, not at the pinned {AI_SIEM_SHA}; give an empty or a new folder")
-    if git("status", "--porcelain", "--untracked-files=no", cwd=dest):
-        raise SystemExit(f"{dest} has local changes; give an empty or a new folder")
+    # also a file that git does not track or ignores: Python would import one next to the two programs
+    if git("status", "--porcelain", "--untracked-files=all", "--ignored", cwd=dest):
+        raise SystemExit(f"{dest} has changed or extra files; give an empty or a new folder")
 
 
 class Tools:
@@ -209,14 +231,18 @@ def read_events(path: Path) -> list[tuple[int | str, str, dict]]:
 
 # ---------------------------------------------------------------- what the Sigma rule says
 
-def sigma_matches(c, d: dict) -> bool:
-    """The Sigma rule on one event: elastic_test's reading, plus networks and comparisons, which network rules use."""
+def sigma_matches(c, d: dict, instead: Callable = lambda c, d: None) -> bool:
+    """The Sigma rule on one event: elastic_test's reading, plus networks and comparisons, which network rules use.
+    instead(value, d) may answer for one of its values; None leaves it to this."""
     if isinstance(c, ConditionAND):
-        return all(sigma_matches(a, d) for a in c.args)
+        return all(sigma_matches(a, d, instead) for a in c.args)
     if isinstance(c, ConditionOR):
-        return any(sigma_matches(a, d) for a in c.args)
+        return any(sigma_matches(a, d, instead) for a in c.args)
     if isinstance(c, ConditionNOT):
-        return not sigma_matches(c.args[0], d)
+        return not sigma_matches(c.args[0], d, instead)
+    said = instead(c, d)
+    if said is not None:
+        return said
     v, have = getattr(c, "value", None), d.get(getattr(c, "field", None))
     if isinstance(v, SigmaCIDRExpression):
         try:
@@ -234,6 +260,163 @@ def sigma_matches(c, d: dict) -> bool:
     return et.sigma_matches(c, d)
 
 
+def literal(v) -> tuple[str, bool, bool] | None:
+    """(text, whether anything may come before it, and after it) of a value; None when it is not one plain text."""
+    if isinstance(v, SigmaNumber):
+        return str(v.number), False, False
+    if not isinstance(v, SigmaString):
+        return None
+    parts = list(v.s)
+    before = bool(parts) and parts[0] is SpecialChars.WILDCARD_MULTI
+    parts = parts[before:]
+    after = bool(parts) and parts[-1] is SpecialChars.WILDCARD_MULTI
+    parts = parts[:len(parts) - after]
+    return ("".join(parts), before, after) if parts and all(isinstance(p, str) for p in parts) else None
+
+
+def regex_any_case(c, d: dict) -> bool | None:
+    """A Sigma `re` as the converter writes it for any system but Linux."""
+    return bool(re.search(str(c.value.regexp), d.get(c.field) or "", re.I)) if isinstance(c.value, SigmaRegularExpression) else None
+
+
+def exact_with_case(c, d: dict) -> bool | None:
+    """A value without a wildcard, as PowerQuery's = and in compare it."""
+    one = literal(c.value) if isinstance(c.value, SigmaString) else None
+    return d.get(c.field) == one[0] if one and one[1:] == (False, False) else None
+
+
+def by_case(tree, d: dict, system: str) -> str | None:
+    """Which of the two known differences in case changes what the rule says of d, if one does."""
+    says = sigma_matches(tree, d)
+    if system != "linux" and sigma_matches(tree, d, regex_any_case) != says:
+        return "a regular expression of a rule that is not for Linux ignores case in the query, not in Sigma"
+    if sigma_matches(tree, d, exact_with_case) != says:
+        return "= and in are case-sensitive in the query, a value without a wildcard is not in Sigma"
+    return None
+
+
+# ---------------------------------------------------------------- the probes
+
+@dataclass
+class Event:
+    """An event for the query: its Sysmon fields, and whether it must match."""
+    kind: int | str
+    system: str
+    d: dict
+    want: bool
+    made: str = ""  # a probe: how it was made
+    changed: dict = field(default_factory=dict)  # SentinelOne fields that are not as the recording has them
+
+    def s1(self) -> dict:
+        return {**to_s1(self.kind, self.d, self.system), **self.changed}
+
+
+def leaves(c, siblings: tuple = ()) -> Iterator[tuple]:
+    """(value, the values of the same field that it is in a list with) of a condition tree."""
+    if isinstance(c, (ConditionAND, ConditionOR, ConditionNOT)):
+        for a in c.args:
+            same = [b for b in c.args if getattr(b, "field", None) == getattr(a, "field", None)] if isinstance(c, ConditionOR) else [a]
+            yield from leaves(a, tuple(same))
+    else:
+        yield c, siblings or (c,)
+
+
+SPARE = {"Initiated": ("true", "false"), **dict.fromkeys(NUMBERS, ("1", "2")), **dict.fromkeys(("SourceIp", "DestinationIp"), ("198.51.100.1", "192.0.2.1"))}
+
+
+def usable(name: str, value: str) -> bool:
+    if name in NUMBERS:
+        return value.isdecimal()
+    if name.endswith("Ip"):
+        try:
+            return bool(ipaddress.ip_address(value))
+        except ValueError:
+            return False
+    return name != "Initiated" or value in DIRECTION
+
+
+def edits(leaf, siblings: tuple, have: str) -> Iterator[str]:
+    """Values of the leaf's field, made from have, that may hold the leaf's value or lack it."""
+    yield have
+    yield from SPARE.get(leaf.field, ())
+    if isinstance(leaf.value, SigmaRegularExpression):
+        yield re.sub(str(leaf.value.regexp), " ", have, flags=re.I if leaf.value.flags else 0)
+    if not literal(leaf.value):
+        return
+    text, before, after = literal(leaf.value)
+    texts = sorted({x[0] for x in (literal(s.value) for s in siblings) if x}, key=len, reverse=True)
+    rx = re.compile("|".join(map(re.escape, texts)), re.I)
+    folder, name = re.fullmatch(r"(.*?)([^\\/]*)", have, re.S).groups()
+    if before and after:
+        yield rx.sub(lambda _: text, have, count=1) if rx.search(have) else have + " " + text
+        first = rx.search(have)
+        if first:
+            yield have[:first.start()] + text + rx.sub("", have[first.end():])
+        yield {"\\": "C:", ":": "C"}.get(text[0], "") + text + name
+    elif before:
+        yield folder.rstrip("\\/") + text
+        yield have + text
+    elif after:
+        yield text + name
+        yield text + "1"
+    else:
+        yield text
+    yield rx.sub("", have)
+    yield rx.sub(" ", have)
+    yield have + "x"
+    yield "x" + have
+
+
+def probes(tree, category: int | str, system: str, matches: list[dict]) -> tuple[list[Event], list[str]]:
+    """(events made from the matches, the values of the rule that no event could be made for)."""
+    windows = system == "windows"
+    plain = {"Image": "C:\\Tools\\x.exe" if windows else "/usr/bin/x", "CommandLine": "x", "QueryName": "x", "query": "x"}
+    bases = [*matches, {k: v for k, v in plain.items() if k in NAMES[category]}]
+    tested = sorted({leaf.field for leaf, _ in leaves(tree) if getattr(leaf, "field", None)})
+    texts = [f for f in tested if f not in SPARE]
+    out: dict[tuple, Event] = {}
+
+    def add(d: dict, made: str, want: bool | None = None, system: str = system, **changed) -> None:
+        key = (system, *changed.values(), *(d.get(f) for f in tested))
+        out.setdefault(key, Event(category, system, d, sigma_matches(tree, d) if want is None else want, made, changed))
+
+    def decided_by(leaf, siblings: tuple, there: bool) -> dict | None:
+        """An event that the rule would judge otherwise if this value alone were not there (or were)."""
+        for d in bases:
+            for value in dict.fromkeys(edits(leaf, siblings, d.get(leaf.field) or "")):
+                if usable(leaf.field, value):
+                    x = {**d, leaf.field: value}
+                    if sigma_matches(tree, x) != sigma_matches(tree, x, lambda c, _: not there if c is leaf else None):
+                        return x
+        return None
+
+    unprobed, from_values = [], []
+    for leaf, siblings in leaves(tree):
+        for there in (True, False):
+            d = decided_by(leaf, siblings, there)
+            what = f"{'with' if there else 'without'} {leaf.field} {str(getattr(leaf.value, 'regexp', leaf.value))[:60]!r}"
+            if d is None:
+                unprobed.append(what)
+            else:
+                from_values.append(d)
+                add(d, what)
+    for d in [*matches, *from_values]:
+        for f in texts:
+            have = d.get(f)
+            if not have:
+                continue
+            add({**d, f: have + "x"}, f"a letter after {f}")
+            add({**d, f: "x" + have}, f"a letter before {f}")
+            add({**d, f: have.upper()}, f"{f} in capitals")
+            add({**d, f: re.sub(r"([^\\/]*)$", r"not\1", have, count=1)}, f"another name in {f}")
+        if sigma_matches(tree, d):
+            if system:
+                add(d, "the other system", False, "linux" if windows else "windows")
+            for changed in OTHER_KINDS[category]:
+                add(d, "another type of event", False, **changed)
+    return list(out.values()), unprobed
+
+
 def query_fields(query: str) -> set[str]:
     """The field names a one-line filter reads: every word outside its strings that is not an operator."""
     bare = re.sub(r'"(?:\\.|[^"\\])*"', " ", query)
@@ -243,40 +426,46 @@ def query_fields(query: str) -> set[str]:
 # ---------------------------------------------------------------- the test
 
 def load_known(root: Path) -> dict[str, list[dict]]:
-    """tests/s1_known_differences.yml, checked: {rule: [{"lint" or "event" and "query", "reason"}]}."""
+    """tests/s1_known_differences.yml, checked: {rule: [{"lint" or "event", "query" and "count", "reason"}]}."""
     path = root / KNOWN
     doc = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None) or {}
     for name, entries in doc.items():
         for e in entries if isinstance(entries, list) else [None]:
             ok = isinstance(e, dict) and str(e.get("reason") or "").strip() and (
                 (set(e) == {"lint", "reason"}) or
-                (set(e) == {"event", "query", "reason"} and isinstance(e["event"], dict) and e["event"] and e["query"] in ("match", "no_match")))
+                (set(e) == {"event", "query", "count", "reason"} and isinstance(e["event"], dict) and e["event"] and e["query"] in ("match", "no_match")
+                 and type(e["count"]) is int and e["count"] > 0))
             if not ok:
-                raise SystemExit(f"{KNOWN}: {name}: an entry needs lint, or event and query (match or no_match), and a reason: {e}")
+                raise SystemExit(f"{KNOWN}: {name}: an entry needs lint, or event, query (match or no_match) and count, and a reason: {e}")
     return doc
 
 
-def shown(d: dict) -> str:
+def shown(e: Event) -> str:
+    d = e.d
     keys = [k for k in ("CommandLine", "QueryName", "query") if d.get(k)] or [k for k in ("Image", "DestinationIp", "DestinationPort", "Initiated") if d.get(k)]
-    return ", ".join(f"{k} {str(d[k])[:200]!r}" for k in keys)
+    if e.made and "Image" not in keys and d.get("Image"):
+        keys.insert(0, "Image")
+    return ", ".join(f"{k} {str(d[k])[:200]!r}" for k in keys) + (f" (made: {e.made})" if e.made else "")
 
 
 def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], list[str], dict]:
     """(problems, notes, counts) of one rule."""
-    problems, notes, used = [], [], set()
-    counts = {"events": 0, "lines": 0, "attack": 0, "benign": 0}
+    problems, notes, used = [], [], Counter()
+    counts = {"events": 0, "lines": 0, "attack": 0, "benign": 0, "probes": 0}
     conf, sigma, folder = root / "sentinelone" / f"{name}-latest" / f"{name}.conf", root / "sigma" / f"{name}.yml", root / "datasets" / name
     if not conf.is_file():
         raise CannotTest(f"there is no {conf.relative_to(root).as_posix()}; run tools/s1_convert.py")
     if not sigma.is_file():
         raise CannotTest(f"there is no sigma/{name}.yml for it")
     query = conf.read_text(encoding="utf-8").strip()
+    if "\n" in query:  # read_text makes a \r one too
+        return ["the query has a newline, which the Custom Detection rules API rejects"], notes, counts
 
     for f in tools.lint(conf):
         text = f"pq_lint {f.get('rule')}: {f.get('message')}"
         n = next((n for n, k in enumerate(known) if k.get("lint") == f.get("rule")), None)
         if n is not None:
-            used.add(n)
+            used[n] += 1
             notes.append(f"accepted: {text} ({known[n]['reason']})")
         elif f.get("severity") == "error":
             problems.append(text)
@@ -294,25 +483,32 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
         raise CannotTest("the Sigma rule has more than one condition")
     tree = conditions[0].parsed
 
-    def hits(events: list[tuple[int | str, str, dict]], want: list[bool], where: str) -> set[int]:
-        """The events the query matches, an accepted difference counted as the Sigma rule has it."""
-        got = tools.matches(query, [to_s1(k, d, system) for k, system, d in events]) if events else set()
-        wrong = []
-        for n, (_, _, d) in enumerate(events):
-            if (n in got) == want[n]:
+    def hits(events: list[Event], where: str) -> int:
+        """How many events the query matches, an accepted difference counted as the Sigma rule has it."""
+        got = tools.matches(query, [e.s1() for e in events]) if events else set()
+        wrong, case = [], Counter()
+        for n, e in enumerate(events):
+            if (n in got) == e.want:
                 continue
             says = "match" if n in got else "no_match"
-            at = next((i for i, k in enumerate(known) if k.get("query") == says and all(str(d.get(f, "")) == str(v) for f, v in k["event"].items())), None)
-            if at is None:
-                wrong.append(f"{'only the query matches' if n in got else 'the query misses'} {shown(d)}")
-            else:
+            what = f"{'only the query matches' if n in got else 'the query misses'} {shown(e)}"
+            at = next((i for i, k in enumerate(known) if k.get("query") == says and all(str(e.d.get(f, "")) == str(v) for f, v in k["event"].items())), None)
+            why = by_case(tree, e.d, e.system) if e.made and not e.changed and e.system == system else None
+            if at is not None:
                 if at not in used:
-                    notes.append(f"accepted: {'only the query matches' if n in got else 'the query misses'} {shown(d)} ({known[at]['reason']})")
-                used.add(at)
+                    notes.append(f"accepted: {what} ({known[at]['reason']})")
+                used[at] += 1
+            elif why:
+                case[why] += 1
+            else:
+                wrong.append(what)
+        notes.extend(f"{n} of {len(events)} {where} differ from the Sigma rule in case only: {why}" for why, n in case.items())
         if wrong:
             problems.append(f"{where}: {len(wrong)} different from the Sigma rule: " + "; ".join(wrong[:3]) + ("; ..." if len(wrong) > 3 else ""))
-        return {n for n, w in enumerate(want) if w} if not wrong else got
+        return len(got) if wrong else sum(e.want for e in events)
 
+    system = str((yaml.safe_load(sigma.read_text(encoding="utf-8")).get("logsource") or {}).get("product") or "")
+    found: list[dict] = []  # what the Sigma rule matches; the probes are made from it
     meta = yaml.safe_load((folder / "dataset.yml").read_text(encoding="utf-8")) if (folder / "dataset.yml").is_file() else {}
     for kind, word in (("true_positive", "attack"), ("benign", "benign")):
         if not meta.get(kind):
@@ -323,7 +519,9 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
             if not own:
                 problems.append(f"{entry['path']} has no event of the rule's category, so nothing was tested")
                 continue
-            n = len(hits(events, [k == category and sigma_matches(tree, d) for k, _, d in events], entry["path"]))
+            cases = [Event(k, s, d, k == category and sigma_matches(tree, d)) for k, s, d in events]
+            found += [e.d for e in cases if e.want]
+            n = hits(cases, entry["path"])
             counts["events"] += own
             counts[word] += n
             least, most = max(1, int(entry.get("min_matches") or 1)), int(entry.get("max_matches") or 0)
@@ -336,12 +534,19 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
     if cases and category != PROCESS:
         problems.append("tests/command_lines.yml has process command lines for a rule on other events")
     elif cases:
-        system = str(yaml.safe_load(sigma.read_text(encoding="utf-8"))["logsource"]["product"])
-        hits([(PROCESS, system, d) for d, _ in cases], [want for _, want in cases], "command lines")
+        hits([Event(PROCESS, system, d, want) for d, want in cases], "command lines")
+        found += [d for d, want in cases if want]
         counts["lines"] = len(cases)
     elif category == PROCESS:
         notes.append("tests/command_lines.yml has no command lines for it")
+    made, unprobed = probes(tree, category, system, found)
+    hits(made, "probes")
+    counts["probes"] = len(made)
+    if unprobed:
+        notes.append(f"no probe shows what the query does {', '.join(unprobed)}")
     for n, k in enumerate(known):
+        if n in used and used[n] != k.get("count", used[n]):
+            problems.append(f"{KNOWN}: {used[n]} events differ as {k['event']} says, not {k['count']}; look at them again")
         if n not in used:
             problems.append(f"{KNOWN} lists a difference that does not happen any more; remove it: {k.get('lint') or k.get('event')}")
     return problems, notes, counts
@@ -350,7 +555,7 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
 def run(root: Path, tools, names: list[str]) -> int:
     known = load_known(root)
     every = sorted({p.stem for p in (root / "sigma").glob("*.yml")} | {p.parent.name.removesuffix("-latest") for p in (root / "sentinelone").glob("*/*.conf")})
-    failed, total = 0, {"events": 0, "lines": 0}
+    failed, total = 0, {"events": 0, "lines": 0, "probes": 0}
 
     def fail(text: str) -> None:
         nonlocal failed
@@ -366,7 +571,7 @@ def run(root: Path, tools, names: list[str]) -> int:
         for k in total:
             total[k] += counts[k]
         print(f"{'FAIL' if problems else 'PASS'} {name}: {counts['attack']} attack and {counts['benign']} benign matches in {counts['events']} events, "
-              f"{counts['lines']} command lines")
+              f"{counts['lines']} command lines, {counts['probes']} probes")
         for x in notes:
             print(f"::warning::{name}: {x}")
         for x in problems:
@@ -377,7 +582,7 @@ def run(root: Path, tools, names: list[str]) -> int:
         fail("no recorded event was tested")
     if not total["lines"] and not names:
         fail("no command line was tested")
-    print(f"{total['events']} events and {total['lines']} command lines tested, {failed} problems")
+    print(f"{total['events']} events, {total['lines']} command lines and {total['probes']} probes tested, {failed} problems")
     return 1 if failed else 0
 
 

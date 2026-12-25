@@ -39,7 +39,7 @@ or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
 | Output | process_creation | network_connection | dns_query |
 |---|---|---|---|
 | Sigma tests (`tools/sigma_test.py`) | Runs over the EventID 1 lines of each recording | Over the EventID 3 lines only | Over the EventID 22 lines only |
-| SentinelOne (`tools/s1_convert.py`) | `event.type="Process Creation"`, `tgt.process.*`; `endswith` anchored on Linux | `event.category="ip"`, `src.process.*`, `dst.ip.address`, `dst.port.number`; `Initiated` becomes `event.network.direction` (`OUTGOING` or `INCOMING`); `endswith` anchored | `event.category="dns"`, `event.dns.request` (case-insensitive), `src.process.*`; `endswith` anchored |
+| SentinelOne (`tools/s1_convert.py`) | `event.type="Process Creation"`, `tgt.process.*`; `endswith` anchored | `event.category="ip"`, `src.process.*`, `dst.ip.address`, `dst.port.number`; `Initiated` becomes `event.network.direction` (`OUTGOING` or `INCOMING`); `endswith` anchored | `event.category="dns"`, `event.dns.request` (case-insensitive), `src.process.*`; `endswith` anchored |
 | SigmaHQ (`tools/upstream_build.py`) | `rules/{linux,windows}/process_creation/proc_creation_{lnx,win}_*.yml` | `rules/{linux,windows}/network_connection/net_connection_{lnx,win}_*.yml` | `rules/windows/dns_query/dns_query_win_*.yml` |
 | ai-siem pull request | "process events" | "network connection events" | "DNS query events" |
 | Overlap check (`tools/upstream_dupes.py`) | Splunk `Endpoint.Processes` or EventCode 1; S1 `tgt.process` | Splunk `Network_Traffic` or EventCode 3; S1 `dst.ip`, `dst.port` or event.category "ip" | Splunk `Network_Resolution` or EventCode 22; S1 `event.dns` or event.category "dns" |
@@ -74,8 +74,11 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
 2. **SentinelOne conversion is current.** `tools/s1_convert.py --check` fails if
    `sentinelone/` was not regenerated after a Sigma change. `tools/s1_query_test.py`
    then runs each converted query, with SentinelOne's own offline linter and evaluator,
-   over the same recordings and the lines of `tests/command_lines.yml`: it must find
-   exactly the events the Sigma rule finds.
+   over the same recordings and the lines of `tests/command_lines.yml`, where it must find
+   exactly the events the Sigma rule finds, and over events made from those: one for each
+   value of the rule, near misses, other case, the other system and another event type.
+   Two [differences in case](sentinelone/README.md#testing-on-a-tenant) are accepted there
+   and counted in the output.
 3. **Splunk.** `contentctl-ng` builds Splunk's content with ours added, starts a
    throwaway Splunk in the runner, replays each detection's true-positive data and
    requires a result. `tools/splunk_fp_test.py` then replays the benign data and
@@ -188,8 +191,8 @@ The SentinelOne queries are converted from the Sigma rules with
 [pySigma-backend-sentinelone-pq](https://github.com/7RedViolin/pySigma-backend-sentinelone-pq).
 CI runs each query offline with the PowerQuery linter and evaluator that SentinelOne
 publishes in [ai-siem](https://github.com/Sentinel-One/ai-siem), on our Sysmon
-recordings under SentinelOne's field names. That finds conversion mistakes, not what a
-real agent reports, so a query stays marked "not yet tested on a SentinelOne tenant"
+recordings, and events made from them, under SentinelOne's field names. That finds
+conversion mistakes, not what a real agent reports, so a query stays marked "not yet tested on a SentinelOne tenant"
 until someone runs the emulation against a real agent and records the result. See
 [sentinelone/README.md](sentinelone/README.md).
 
