@@ -1,8 +1,8 @@
 name: Linux Python Hidden Extensionless Script
 id: c25dff21-ef98-4217-a0ff-bd9c0092e921
-version: 4
+version: 5
 creation_date: '2026-12-15'
-modification_date: '2026-12-23'
+modification_date: '2026-12-24'
 author: Damian Villarreal, VISI
 status: experimental
 type: Anomaly
@@ -47,7 +47,7 @@ intermediate_findings:
         - field: dest
           type: system
           score: 40
-          message: Python ran the hidden extensionless script in $process$ on $dest$
+          message: 'Python ran the hidden extensionless script in [$process$] on [$dest$].'
 threat_objects:
     - field: process_name
       type: process_name

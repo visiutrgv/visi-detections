@@ -1,8 +1,8 @@
 name: Linux Competing Cryptominer Purge
 id: 735b084f-55e1-40be-b087-3e68d3d5b147
-version: 3
+version: 4
 creation_date: '2026-12-15'
-modification_date: '2026-12-23'
+modification_date: '2026-12-24'
 author: Damian Villarreal, VISI
 status: experimental
 type: TTP
@@ -70,7 +70,7 @@ drilldown_searches:
       earliest_offset: 7d
       latest_offset: "0"
 finding:
-    title: A process kill or service stop aimed at a rival cryptominer was observed on $dest$.
+    title: 'A process kill or service stop aimed at a rival cryptominer was observed on [$dest$].'
     entity:
         field: dest
         type: system
