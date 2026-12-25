@@ -82,13 +82,21 @@ def engine():
 class Probe(dict):
     """An event in which every field that is not given holds a value no rule looks for."""
 
+    without = None  # see placed()
+
     def get(self, key, default=None):
         return dict.get(self, key, ANY)
+
+
+class Unfinished(RuntimeError):
+    """A regex did not end on a text, so the check that needed the answer stops. regex_backtracking() reports it."""
 
 
 class Rule:
     def __init__(self, root: Path, path: Path):
         self.root, self.name = root, path.stem
+        self.answers: dict = {}  # (regex, whether case is ignored, text) -> whether it matches
+        self.unfinished: dict = {}  # (regex, whether case is ignored) -> what went wrong
         self.text = path.read_text(encoding="utf-8")
         self.raw = yaml.safe_load(self.text)
         dataset = root / "datasets" / self.name / "dataset.yml"
@@ -115,18 +123,40 @@ class Rule:
 
     def matches(self, event: dict, off=None) -> bool:
         """Whether the rule matches; `off` is a part of its condition that is taken not to hold."""
-        ec, holds = engine().ec, engine().sigma_matches
+        return self.holds(self.tree, event, off)
 
-        def walk(c):
-            if c is off:
-                return False
-            if isinstance(c, ec.ConditionFieldEqualsValueExpression):
-                return holds(c, event)
-            if isinstance(c, ec.ConditionNOT):
-                return not walk(c.args[0])
-            return (all if isinstance(c, ec.ConditionAND) else any)(map(walk, c.args))
+    def holds(self, c, event: dict, off=None) -> bool:
+        """Whether a part of the condition holds: sigma_matches() with a time limit for each regex."""
+        ec = engine().ec
+        if c is off:
+            return False
+        if isinstance(c, ec.ConditionFieldEqualsValueExpression):
+            have = event.get(c.field)
+            if isinstance(c.value, ec.SigmaRegularExpression) and not ec.is_blank(c.value) and have not in (None, "", "-"):
+                return self.search(c.value, [have])[0]
+            return engine().sigma_matches(c, event)
+        if isinstance(c, ec.ConditionNOT):
+            return not self.holds(c.args[0], event, off)
+        return (all if isinstance(c, ec.ConditionAND) else any)(self.holds(a, event, off) for a in c.args)
 
-        return walk(self.tree) if off is not None else holds(self.tree, event)
+    def search(self, v, texts: list[str]) -> list[bool]:
+        """Whether a regex of the rule matches each text."""
+        regex = str(v.regexp), bool(v.flags)
+        if regex in self.unfinished:
+            raise Unfinished
+        new = [t for t in dict.fromkeys(texts) if (*regex, t) not in self.answers]
+        try:
+            for t, found in zip(new, CLOCK.search(*regex, new) if new else []):
+                self.answers[(*regex, t)] = found
+                if found is None:
+                    self.unfinished[regex] = f"did not finish in {SECONDS} seconds on {t[:200]!r}, so not every check could run; make its repeated parts unable to match the same text in two ways"
+                    raise Unfinished
+        except Unfinished:
+            raise
+        except RuntimeError as e:
+            self.unfinished[regex] = f"could not be timed: {e}"
+            raise Unfinished from e
+        return [self.answers[(*regex, t)] for t in texts]
 
     @cached_property
     def values(self) -> list[tuple[str, object, bool]]:
@@ -266,9 +296,10 @@ def example(rule: Rule, way: dict[str, list[str]]) -> Probe:
     return event
 
 
-def placed(field: str, event: Probe, line: bool, there: str) -> dict[str, list[Probe]]:
+def placed(field: str, event: Probe, line: bool, there: str, elsewhere: str) -> dict[str, list[Probe]]:
     """The event with a file of the folder `there` in the field, written in the ways that come first to mind. `line`:
-    the event is a match line, not one made by example()."""
+    the event is a match line, not one made by example(). When it has more paths than this one, its `without` is the
+    same event with a file of the folder `elsewhere` in this place."""
     asked = dict.get(event, field)
     if field.endswith("Image"):
         names = [last(asked), asked.lstrip("\\/")] if asked else NAMES
@@ -278,7 +309,20 @@ def placed(field: str, event: Probe, line: bool, there: str) -> dict[str, list[P
     if line:  # the file in the place of a path that the line has, or at its end
         spots = [m.span() for m in re.finditer(r"(?<=[\s=\"'])([A-Za-z]:)?[\\/][^\s\"']*", asked or "")]
         spots = spots or [(len(asked or ""),) * 2]
-        return {"argument": [Probe({**event, field: asked[:a] + (" " if a == b else "") + there + x + asked[b:]}) for a, b in spots for x in NAMES]} if asked else {}
+
+        def put(paths) -> Probe:
+            out, at = "", 0
+            for (a, b), path in zip(spots, paths):
+                out, at = out + asked[at:a] + (" " if a == b else "") + path, b
+            return Probe({**event, field: out + asked[at:]})
+
+        found = []
+        for n, x in itertools.product(range(len(spots) if asked else 0), NAMES):
+            own = [asked[a:b] for a, b in spots]
+            mine, other = (put([*own[:n], at + x, *own[n + 1:]]) for at in (there, elsewhere))
+            mine.without = other if len(spots) > 1 else None
+            found.append(mine)
+        return {"argument": found} if found else {}
     image = field.replace("CommandLine", "Image")
     out = {"argument": [], "program": []}
     for name in NAMES:
@@ -296,7 +340,7 @@ def placed(field: str, event: Probe, line: bool, there: str) -> dict[str, list[P
 @check("user-folder-filter")
 def user_folder_filter(rule: Rule):
     """error: a filter leaves out everything the rule finds in a folder where the attacker can write too, tried with its values and match lines; note: it leaves out a part of that, or a folder below one"""
-    ec, et = engine().ec, engine()
+    ec = engine().ec
 
     def filters(c):
         if isinstance(c, ec.ConditionFieldEqualsValueExpression):
@@ -309,10 +353,14 @@ def user_folder_filter(rule: Rule):
     def leaves(c):
         return [c] if isinstance(c, ec.ConditionFieldEqualsValueExpression) else [x for a in c.args for x in leaves(a)]
 
+    def finds(e) -> bool:
+        """The rule finds the event, and because of the path that placed() put there, not for another path in it."""
+        return rule.matches(e) and not (e.without and rule.matches(e.without))
+
     known = USER_FOLDERS["windows" if rule.windows else "linux"]
     elsewhere = "D:\\visi\\" if rule.windows else "/opt/visi/"
     for c in filters(rule.tree):
-        if et.sigma_matches(c, Probe()):
+        if rule.holds(c, Probe()):
             continue  # it holds for an event that has nothing in it: not a filter on a folder
         events = [(example(rule, way), False) for way in ways(rule.tree)]
         capped = len(events) >= MOST
@@ -333,18 +381,18 @@ def user_folder_filter(rule: Rule):
                     def by_folder(e) -> bool:
                         """The filter holds, and what it asks of this field would not hold in another folder."""
                         other = {**e, field: e[field].replace(there, elsewhere).replace(there[:-1], elsewhere)}
-                        return et.sigma_matches(c, e) and any(et.sigma_matches(x, e) and not et.sigma_matches(x, other) for x in asks if x.field == field)
+                        return rule.holds(c, e) and any(rule.holds(x, e) and not rule.holds(x, other) for x in asks if x.field == field)
 
                     tried: dict[str, list[Probe]] = {}
                     for event, line in events:
-                        for kind, found in placed(field, event, line, there).items():
+                        for kind, found in placed(field, event, line, there, elsewhere).items():
                             tried.setdefault(kind, []).extend(found)
                     for found in tried.values():
                         out = [e for e in found if by_folder(e)]
                         if not out:
                             continue
                         lost = [e for e in out if rule.matches(e, off=c)]
-                        still = next((e for e in found if rule.matches(e)), None) if lost else None
+                        still = next((e for e in found if finds(e)), None) if lost else None
                         verdicts.append((0 if lost and not still else 1 if lost else 2, (at, (lost or out)[0][field], still and still[field])))
                 if verdicts:
                     how, what = min(verdicts, key=lambda x: x[0])
@@ -380,45 +428,70 @@ def shell_builtin(rule: Rule):
 OTHER = "\u2026"  # stands for text that a regex leaves open
 
 
+def takes(node, ch: str) -> bool:
+    """Whether one part of a parsed regex takes this character."""
+    sc = engine().ec.sc
+    op, av = node
+    kinds = {sc.CATEGORY_SPACE: ch.isspace(), sc.CATEGORY_DIGIT: ch.isdigit(), sc.CATEGORY_WORD: ch.isalnum() or ch == "_"}
+    kinds |= {sc.CATEGORY_NOT_SPACE: not kinds[sc.CATEGORY_SPACE], sc.CATEGORY_NOT_DIGIT: not kinds[sc.CATEGORY_DIGIT], sc.CATEGORY_NOT_WORD: not kinds[sc.CATEGORY_WORD]}
+    if op is sc.IN:
+        hit = any(o is sc.LITERAL and a == ord(ch) or o is sc.RANGE and a[0] <= ord(ch) <= a[1] or o is sc.CATEGORY and kinds[a] for o, a in av)
+        return hit != (av[0][0] is sc.NEGATE)
+    return op is sc.LITERAL and av == ord(ch) or op is sc.NOT_LITERAL and av != ord(ch) or op is sc.ANY and ch != "\n"
+
+
+def inside(node) -> tuple[list, int]:
+    """The parts within a part of a parsed regex, and how often they may follow each other."""
+    sc = engine().ec.sc
+    op, av = node
+    if op is sc.SUBPATTERN:
+        return [av[3]], 1
+    if op is sc.BRANCH:
+        return av[1], 1
+    if op in (sc.MAX_REPEAT, sc.MIN_REPEAT, getattr(sc, "POSSESSIVE_REPEAT", None)):
+        return [av[2]], av[1]
+    return ([av] if op is getattr(sc, "ATOMIC_GROUP", None) else []), 1
+
+
+def texts(seq, real: bool = False) -> list[str]:
+    """Short examples of what a part of a regex matches. What it leaves open is OTHER, or with `real` a few characters."""
+    sc = engine().ec.sc
+    out = [""]
+    for op, av in seq:
+        parts, _ = inside((op, av))
+        if parts:
+            found = [t for x in parts for t in texts(x, real)]
+            if op not in (sc.SUBPATTERN, sc.BRANCH) and isinstance(av, tuple):  # a repeat
+                found = ([""] if av[0] == 0 else []) + [(t * min(max(av[0], 1), 64))[:500] if real else t for t in found]
+        elif op in (sc.AT, sc.ASSERT, sc.ASSERT_NOT):
+            continue
+        elif op is sc.LITERAL:
+            found = [chr(av)]
+        elif real:
+            listed = [chr(a if o is sc.LITERAL else a[0]) for o, a in av if o in (sc.LITERAL, sc.RANGE)] if op is sc.IN and av[0][0] is not sc.NEGATE else []
+            found = list(dict.fromkeys([*[c for c in "a1- /;(" if takes((op, av), c)][:3], *listed[:6]])) or [""]
+        elif op is sc.IN and av[0][0] is not sc.NEGATE and takes((op, av), " "):
+            found = [" "]
+        elif op is sc.IN and len(av) <= 4 and all(o is sc.LITERAL for o, _ in av):
+            found = [chr(a) for _, a in av]
+        else:
+            found = [OTHER]
+        out = list(dict.fromkeys(a + b for a in out for b in found))[:64]
+    return out
+
+
+def parsed(regex: str):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        return engine().ec.sp.parse(regex)
+
+
 def one_spaces(regex: str) -> list[tuple[list[str], list[str], bool]]:
     r"""Each place where a regex takes one space and no more: what may stand before it, what may stand after it, and
     whether it is a plain space (not a class with a space in it, such as [= ] or \s)."""
-    sc, sp = engine().ec.sc, engine().ec.sp
+    sc = engine().ec.sc
     repeats = {sc.MAX_REPEAT, sc.MIN_REPEAT, getattr(sc, "POSSESSIVE_REPEAT", None)}
     atomic = getattr(sc, "ATOMIC_GROUP", None)
-
-    def takes_space(node) -> bool:
-        op, av = node
-        if op is sc.IN:
-            hit = any(o is sc.LITERAL and a == 32 or o is sc.RANGE and a[0] <= 32 <= a[1]
-                      or o is sc.CATEGORY and a in (sc.CATEGORY_SPACE, sc.CATEGORY_NOT_WORD, sc.CATEGORY_NOT_DIGIT) for o, a in av)
-            return hit != (av[0][0] is sc.NEGATE)
-        return op is sc.LITERAL and av == 32 or op is sc.NOT_LITERAL and av != 32
-
-    def texts(seq) -> list[str]:
-        """Short examples of what a part of the regex matches."""
-        out = [""]
-        for op, av in seq:
-            if op is sc.SUBPATTERN:
-                parts = texts(av[3])
-            elif op is sc.BRANCH:
-                parts = [t for b in av[1] for t in texts(b)]
-            elif op in repeats:
-                parts = ([""] if av[0] == 0 else []) + texts(av[2])
-            elif op is atomic:
-                parts = texts(av)
-            elif op in (sc.AT, sc.ASSERT, sc.ASSERT_NOT):
-                continue
-            elif op is sc.LITERAL:
-                parts = [chr(av)]
-            elif op is sc.IN and av[0][0] is not sc.NEGATE and takes_space((op, av)):
-                parts = [" "]
-            elif op is sc.IN and len(av) <= 4 and all(o is sc.LITERAL for o, _ in av):
-                parts = [chr(a) for _, a in av]
-            else:
-                parts = [OTHER]
-            out = list(dict.fromkeys(a + b for a in out for b in parts))[:64]
-        return out
 
     def loose(seq, outside: bool, back: bool) -> bool:
         """Whether more spaces may always stand at the start of a part (back: at its end)."""
@@ -439,7 +512,7 @@ def one_spaces(regex: str) -> list[tuple[list[str], list[str], bool]]:
             return loose(av, rest, back)
         if op in repeats:
             low, _, body = av
-            if len(body) == 1 and (body[0][0] is sc.ANY or takes_space(body[0])) or " " in texts(body):
+            if len(body) == 1 and (body[0][0] is sc.ANY or takes(body[0], " ")) or " " in texts(body):
                 return True
             return loose(body, rest, back) and (low > 0 or rest)
         return False
@@ -447,10 +520,9 @@ def one_spaces(regex: str) -> list[tuple[list[str], list[str], bool]]:
     def walk(seq, before, after, left, right):
         seq = list(seq)
         for n, (op, av) in enumerate(seq):
-            high = av[1] if op in repeats else 1
-            parts = [av[3]] if op is sc.SUBPATTERN else av[1] if op is sc.BRANCH else [av[2]] if op in repeats else [av] if op is atomic else []
-            one = takes_space((op, av))
-            if not parts and not one or high > 1 and len(av[2]) == 1 and takes_space(av[2][0]):
+            parts, high = inside((op, av))
+            one = takes((op, av), " ")
+            if not parts and not one or high > 1 and len(av[2]) == 1 and takes(av[2][0], " "):
                 continue
             b = list(dict.fromkeys(x + y for x in before for y in texts(seq[:n])))[:64]
             a = list(dict.fromkeys(x + y for x in texts(seq[n + 1:]) for y in after))[:64]
@@ -465,9 +537,7 @@ def one_spaces(regex: str) -> list[tuple[list[str], list[str], bool]]:
                 else:
                     yield from walk(x, b, a, ahead, behind)
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", FutureWarning)
-        return list(walk(sp.parse(regex), [""], [""], True, True))
+    return list(walk(parsed(regex), [""], [""], True, True))
 
 
 @check("single-space")
@@ -476,28 +546,27 @@ def single_space(rule: Rule):
     sign = r"(?:--?|/)" if rule.windows else "--?"
     option = re.compile(rf"[\"']?{sign}[\w?{OTHER}]"), re.compile(rf"[\"']?{sign}[\w?{OTHER}][\w{OTHER}-]*")
 
-    def only_one(rx, before, after) -> list[tuple[str, str]]:
+    def only_one(v, before, after) -> list[tuple[str, str]]:
         """The examples that match with one space here and not with two; none when any matches with both."""
+        pairs = list(itertools.product(before, after))
+        filled = [[(b.replace(OTHER, x), a.replace(OTHER, x)) for x in ("x", "1", "/x")] for b, a in pairs]
+        one, two = (iter(rule.search(v, [b + gap + a for three in filled for b, a in three])) for gap in (" ", "  "))
         out = []
-        for b, a in itertools.product(before, after):
-            for fill in ("x", "1", "/x"):
-                x, y = b.replace(OTHER, fill), a.replace(OTHER, fill)
-                if rx.search(f"{x} {y}"):
-                    if rx.search(f"{x}  {y}"):
-                        return []
-                    out.append((b, a))
-                    break
+        for pair, three in zip(pairs, filled):
+            both = [(next(one), next(two)) for _ in three]
+            first = next((y for x, y in both if x), None)
+            if first:
+                return []
+            if first is False:
+                out.append(pair)
         return out
 
     said = []
     for field, v, _ in rule.values:
         if not isinstance(v, engine().ec.SigmaRegularExpression) or "CommandLine" not in str(field):
             continue
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", FutureWarning)
-            rx = re.compile(str(v.regexp), re.I if v.flags else 0)
         for before, after, plain in one_spaces(str(v.regexp)):
-            shown = only_one(rx, before, after)
+            shown = only_one(v, before, after)
             pairs = [(b.split(" ")[-1], a.split(" ")[0]) for b, a in shown]
             beside = [(b, a) for b, a in pairs if option[0].match(a) or option[1].fullmatch(b)]
             if beside:
@@ -579,12 +648,77 @@ def by_a_program(script: str) -> bool:
     return simple(script) and not re.match(r"\d*[<>]|\(", script) and script.split()[0] not in NO_PROGRAM
 
 
+OPENERS, CLOSERS = {"if", "case", "for", "while", "until", "select", "{"}, {"fi", "esac", "done", "}"}
+BEFORE = {"if", "while", "until", "then", "do", "else", "elif", "time", "!", "{"}  # a command follows
+
+
+def complete(bare: str) -> bool:
+    """Whether each if, for, {... of a script without its quotes is closed, and its last word asks for no command."""
+    depth, first, word = 0, True, ""  # first: a command may start here
+    for word in re.findall(r"[;&|()\n]|[^\s;&|()]+", bare):
+        depth += first and (word in OPENERS) - (word in CLOSERS)
+        first = word in ";&|()\n" or first and word in BEFORE | CLOSERS
+    return not depth and not (first and word in BEFORE)
+
+
+def ending(script: str) -> str:
+    """How a script ends, for what may stand after it: "open" (in a quote, a bracket, an if..., or after an operator that
+    wants more: no shell takes it), "comment", "here-document", "&" (a & or ; that ends the command), or ""."""
+    waits, bare, n, comment = [], "", 0, False  # waits: what must still be closed
+    while n < len(script):
+        c, two, top = script[n], script[n:n + 2], waits[-1] if waits else ""
+        n += 1
+        if c == "\\" and top != "'":
+            if n == len(script):
+                return "open"
+            n += 1
+            bare += "x"
+        elif top == "$'" and c == "'" or c == top:
+            waits.pop()
+            bare += "x" if c != ")" else c
+        elif top in ("'", "$'"):
+            pass
+        elif two in ("$(", "${"):
+            waits.append(")" if two == "$(" else "}")
+            n += 1
+            bare += "x("[: 2 if two == "$(" else 1]
+        elif c in ('"', "`"):
+            waits.append(c)
+        elif top in ('"', "}"):
+            pass
+        elif two == "$'" or c == "'":
+            waits.append("$'" if c == "$" else c)
+            n += c == "$"
+        elif c == "#" and (n == 1 or script[n - 2] in " \t\n;&|()"):
+            end = script.find("\n", n)
+            comment, n = end < 0, end if end >= 0 else len(script)
+        else:
+            if c == "(":
+                waits.append(")")
+            bare += c
+    bare = bare.strip()
+    if waits or not bare or not complete(bare) or re.search(r"(&&|\||\|&|;;|;&|[<>]&?)$", bare):
+        return "open"
+    if re.search(r"(?<!<)<<(?!<)", bare):
+        return "here-document"
+    return "comment" if comment else "&" if bare[-1] in ";&" else ""
+
+
 def boundary_variants(script: str) -> list[str]:
-    """The same command where a shell runs it as well."""
-    out = [f"true;{script}", f"true && {script}", f"true&&{script}", f"false||{script}", f"{script};true", f"{script}&&true", f"{script}|cat", f"{script} | cat",
-           f"{script}&", f"({script})", f"x=$({script})"]
-    out += [f"{q}{script}{q}" for q in "\"'" if q not in script]
-    out += [f"x=`{script}`"] if "`" not in script else []
+    """The same command where a shell runs it as well, in forms that a shell accepts."""
+    how = ending(script)
+    if how == "open":
+        return []
+    out = [f"true;{script}", f"true && {script}", f"true&&{script}", f"false||{script}"]
+    if how == "&":  # nothing but the next command may follow
+        out += [f"{script} true"]
+    elif not how:
+        out += [f"{script};true", f"{script}&&true", f"{script}|cat", f"{script} | cat", f"{script}&"]
+    if how in ("", "&"):  # after the others, a bracket would be part of the text
+        first = " " if script[0] == "(" else ""  # not $((
+        out += [f"({first}{script})", f"x=$({first}{script})"] + ([f"x=`{script}`"] if "`" not in script and "\\\\" not in script else [])
+    out += [f"'{script}'"] if "'" not in script else []
+    out += [f'"{script}"'] if '"' not in script and not ("'" in script and re.search(r"\$[({]|`", script)) else []
     out += [f"{x} {script}" for x in ("sudo", "sudo -n", "nohup")] if by_a_program(script) else []
     return out
 
@@ -606,6 +740,10 @@ def shell_variants(rule: Rule):
     lines = {(e["Image"], *found): e for e, want in rule.lines if want and rule.matches(e) and (found := script_of(e))}
     spaced, text = [], []
     for (image, prefix, script), event in lines.items():
+        if ending(script) == "open":
+            yield "note", f"no other forms of {event['CommandLine']!r} were tried: a shell does not accept its script as it is written"
+            continue
+
         def wrong(variants, want):
             return [prefix + x for x in variants if rule.matches({**event, "CommandLine": prefix + x}) != want]
 
@@ -628,7 +766,7 @@ def shell_variants(rule: Rule):
 
 def looks_for_a_shell(rule: Rule) -> bool:
     """The rule is on the command line, and one of its conditions on Image takes a shell and not any program."""
-    ec, holds = engine().ec, engine().sigma_matches
+    ec = engine().ec
 
     def leaves(c, negated=False):
         if isinstance(c, ec.ConditionFieldEqualsValueExpression):
@@ -636,7 +774,7 @@ def looks_for_a_shell(rule: Rule) -> bool:
         return [x for a in c.args for x in leaves(a, negated != isinstance(c, ec.ConditionNOT))]
 
     def takes(c, names) -> bool:
-        return any(holds(c, {"Image": f + x}) for f in ("/usr/bin/", "/bin/") for x in names)
+        return any(rule.holds(c, {"Image": f + x}) for f in ("/usr/bin/", "/bin/") for x in names)
 
     return any(f == "CommandLine" for f, _, _ in rule.values) and any(takes(c, SHELLS) and not takes(c, UNKNOWN) for c in leaves(rule.tree))
 
@@ -651,6 +789,10 @@ print("ready", flush=True)
 for line in sys.stdin:
     pattern, nocase, limit, texts = json.loads(line)
     rx = re.compile(pattern, re.I if nocase else 0)
+    if limit is None:  # Clock.search
+        for text in texts:
+            print(int(bool(rx.search(text))), flush=True)
+        texts = []
     for start, pad, size in texts:
         text = start + (pad * (size // len(pad) + 1))[:size] + "!"
         before = time.process_time()
@@ -699,25 +841,33 @@ class Clock:
                 pass  # it had not read everything
             self.process = None
 
-    def slow(self, pattern: str, nocase: bool, limit: float, texts: list[tuple[str, str, int]]) -> tuple[int, float | None] | None:
-        """The first text, given as (start, what is repeated, up to how many characters), on which the regex takes more
-        processor seconds than the limit: its number and the seconds, None when it did not end."""
-        n = 0
+    def ask(self, *question) -> list[float | None]:
+        """The numbers that RUN prints; None is the last one when it says nothing for SECONDS."""
+        out = []
         try:
             if not self.process:
                 self.start()
-            self.process.stdin.write(json.dumps([pattern, nocase, limit, texts]) + "\n")
+            self.process.stdin.write(json.dumps(question) + "\n")
             self.process.stdin.flush()
-            took = 0.0
             while (said := self.lines.get(timeout=SECONDS)) != "done":
-                n, took = n + 1, float(said)
-            return (n - 1, took) if took > limit else None
+                out.append(float(said))
         except queue.Empty:
             self.stop()
-            return n, None
+            out.append(None)
         except (OSError, ValueError, TypeError) as e:
             self.stop()
             raise RuntimeError(f"{type(e).__name__}: {e}") from e
+        return out
+
+    def search(self, pattern: str, nocase: bool, texts: list[str]) -> list[bool | None]:
+        """Whether the regex matches each text, up to the first on which it does not end: None."""
+        return [None if x is None else bool(x) for x in self.ask(pattern, nocase, None, texts)]
+
+    def slow(self, pattern: str, nocase: bool, limit: float, texts: list[tuple[str, str, int]]) -> tuple[int, float | None] | None:
+        """The first text, given as (start, what is repeated, up to how many characters), on which the regex takes more
+        processor seconds than the limit: its number and the seconds, None when it did not end."""
+        took = self.ask(pattern, nocase, limit, texts)
+        return (len(took) - 1, took[-1]) if took and (took[-1] is None or took[-1] > limit) else None
 
 
 CLOCK = Clock()
@@ -726,21 +876,42 @@ CLOCK = Clock()
 PADS = (" ", "\n", ";", "(", "{", "/", "1", "a", "'", ";/", "{/", "a/", "/a ", "-a ", "-c ", "a:", "a=", "; ", "1.", '{"path":"/a/b"},')
 
 
-def repeated_texts(rule: Rule) -> list[tuple[str, str, int]]:
+def repeated_parts(regex: str) -> set[tuple[str, str]]:
+    """(what may stand before it, an example of it or of a word in it) for each part of a regex that may repeat."""
+    sc = engine().ec.sc
+    found = set()
+
+    def walk(seq, before, starts):
+        seq = list(seq)
+        found.update((start, word + " ") for start in starts for t in texts(seq, True) for word in t.split())
+        for n, node in enumerate(seq):
+            parts, high = ([node[1][1]], 1) if node[0] in (sc.ASSERT, sc.ASSERT_NOT) else inside(node)
+            b = list(dict.fromkeys(x + y for x in before for y in texts(seq[:n], True)))[:4] if parts else []
+            for x in parts:
+                if high > 1:
+                    found.update((start, t) for start in b for t in texts(x, True) if t)
+                walk(x, b, b if high > 1 else starts)
+
+    walk(parsed(regex), [""], [])
+    return found
+
+
+def repeated_texts(rule: Rule, regex: str) -> list[tuple[str, str, int]]:
     """(start, what is repeated, characters) of command lines that repeat an option or a word 40 times."""
-    texts = set()
+    parts = repeated_parts(regex)
+    lines = {(start, pad, 40 * len(pad)) for start, pad in parts}
     starts = {"x ", "sh -c "}
-    words = {"-a", "-o a", "-o 1", "a=1", "1=1", "--a=b", "/a", "a", " ", ";", "'"}
+    words = {"-a", "-o a", "-o 1", "a=1", "1=1", "--a=b", "/a", "a", " ", ";", "'", *(pad.strip() for _, pad in parts if pad.strip())}
     for event, _ in rule.lines:
         tokens = event["CommandLine"].split()
         starts.update({tokens[0] + " ", " ".join(tokens[:2]) + " "} if tokens else set())
         words.update(tokens[1:])
         words.update(" ".join(tokens[n:n + 2]) for n in range(1, len(tokens) - 1))
-    texts.update((start, pad, 40 * len(pad)) for start in ("", *starts) for pad in PADS)
+    lines.update((start, pad, 40 * len(pad)) for start in ("", *starts) for pad in PADS)
     for word in words:
-        texts.update((start, word + " ", 40 * (len(word) + 1)) for start in starts)
-        texts.add(("", word, 40 * len(word)))
-    return sorted(texts)
+        lines.update((start, word + " ", 40 * (len(word) + 1)) for start in starts)
+        lines.add(("", word, 40 * len(word)))
+    return sorted(lines)
 
 
 def long_texts(rule: Rule, size: int) -> list[tuple[str, str, int]]:
@@ -754,16 +925,20 @@ def long_texts(rule: Rule, size: int) -> list[tuple[str, str, int]]:
 
 @check("regex-backtracking")
 def regex_backtracking(rule: Rule):
-    """error: a regex takes forever on a command line that repeats an option or a word many times; note: it is slow on one line of 20,000 characters"""
+    """error: a regex takes forever on a test line, or on a command line that repeats an option or a word many times; note: it is slow on one line of 20,000 characters"""
     ec = engine().ec
     regexes = list(dict.fromkeys((str(v.regexp), bool(v.flags)) for _, v, _ in rule.values if isinstance(v, ec.SigmaRegularExpression)))
     if not regexes:
         return
-    short = repeated_texts(rule)
     for pattern, nocase in regexes:
+        if said := rule.unfinished.get((pattern, nocase)):
+            yield "error", f"the regex {pattern!r} {said}"
+            continue
         try:
-            if CLOCK.slow(pattern, nocase, SECONDS, short):
-                yield "error", f"the regex {pattern!r} did not finish in {SECONDS} seconds on a command line with a word repeated 40 times; make its repeated parts unable to match the same text in two ways"
+            short = repeated_texts(rule, pattern)
+            if found := CLOCK.slow(pattern, nocase, SECONDS, short):
+                start, pad, _ = short[found[0]]
+                yield "error", f"the regex {pattern!r} did not finish in {SECONDS} seconds on {start!r} with {pad!r} 40 times after it; make its repeated parts unable to match the same text in two ways"
                 continue
             for size in (LONG // 4, LONG):  # the shorter lines find the worst ones sooner
                 texts = long_texts(rule, size)
@@ -803,10 +978,16 @@ def problems(root: Path, path: Path) -> list[dict]:
     for name, f in CHECKS.items():
         reason = waivers.get(name)
         waived = " ".join(reason.split()) if isinstance(reason, str) and len(reason.strip()) >= 15 else None
-        found = list(f(rule))
+        found = []
+        try:
+            for x in f(rule):
+                found.append(x)
+        except Unfinished:
+            if "regex-backtracking" in waivers:  # else that check, the last one, has the error
+                add(name, "error", "did not run to its end: a regex " + "; ".join(rule.unfinished.values()), waived)
         for severity, message in found:
             add(name, severity, message, waived)
-        if waived and not found:
+        if waived and not found and not rule.unfinished:
             add("check-waivers", "note", f"dataset.yml waives {name}, which finds nothing; drop the waiver")
     return out
 

@@ -5,9 +5,12 @@ from __future__ import annotations
 import contextlib
 import io
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -18,6 +21,39 @@ sys.path.insert(0, str(ROOT / "tools"))
 import rule_check as rc  # noqa: E402
 
 SHELL = {"Image|endswith": ["/sh", "/bash"]}
+# Scripts that a shell accepts, and how each ends (rule_check.ending).
+SCRIPTS = {
+    "nohup /tmp/x &": "&", "nohup /tmp/x >/dev/null 2>&1 &": "&", "cd /tmp; ./x;": "&", "while true; do x; done &": "&",
+    "curl x 2>&1": "", "curl x >/dev/null": "", "curl x &>/dev/null": "", "echo x >&2": "", "bash -i >& /dev/tcp/192.0.2.1/1 0>&1": "",
+    "echo 'a b'": "", 'echo "it\'s"': "", "echo 'a$(b'": "", 'echo "$(cat "/etc/passwd")"': "", "echo $'it\\'s'": "", "echo '&'": "", "echo \\&": "", "pkill -f 'a|b'": "",
+    "kill x # note": "comment", "kill x # it's a note": "comment", "kill x & # note": "comment", "echo a#b": "", "echo '#' x": "",
+    "grep x <<< y": "", "grep x <<< 'y z'": "", "cat <<EOF\nx\nEOF": "here-document", "cat <<'E'\nx\nE\nkill 5": "here-document",
+    "find / -name x -exec rm {} \\;": "", "(a; b)": "", "(a); b": "", "x=$(id)": "", "x=`id`": "", "echo ${x#y} ${#x}": "", "{ a; b; }": "", "echo do": "", "echo }": "",
+    "if a; then b; else c; fi": "", "if { a; }; then { b; }; fi": "", "for x in a b; do echo $x; done | sort": "", "case x in a) b;; *) c;; esac": "", "f() { x; }; f": "",
+    "awk '{print $1}' x": "", "a\nb # c\nd": "", "echo a \\\\": "", "[[ -f x && -f y ]] || z": "",
+}
+
+
+def bash() -> str | None:
+    """Bash or Git Bash; not the one of Windows, which starts WSL."""
+    git = shutil.which("git")
+    for x in (shutil.which("bash"), *([str(p / "bin" / "bash.exe") for p in Path(git).parents] if git else [])):
+        if x and Path(x).is_file() and not re.search(r"system32|windowsapps", x, re.I):
+            return x
+    return None
+
+
+def refused(scripts: list[str]) -> list[str]:
+    """The scripts that bash -nc does not accept without a word."""
+    loop = """while IFS= read -r -d '' x; do said=$(bash -nc "$x" 2>&1) && [ -z "$said" ] && echo 1 || echo 0; done"""
+
+    def run(some):
+        out = subprocess.run([bash(), "-c", loop], input="".join(x + "\0" for x in some).encode(), capture_output=True, check=True).stdout.split()
+        assert len(out) == len(some)
+        return [x for x, ok in zip(some, out) if ok != b"1"]
+
+    with ThreadPoolExecutor(8) as pool:
+        return [x for found in pool.map(run, [scripts[n::8] for n in range(8)]) for x in found]
 
 
 class Case(unittest.TestCase):
@@ -133,6 +169,18 @@ class Folders(Case):
         self.one("note", "the rule still finds 'nc /tmp/", self.said("user-folder-filter", {
             "selection": {"Image|endswith": ["/nc", "/socat", "/curl", "/tar"], "CommandLine|contains": "/tmp/"}, "filter": {"Image|endswith": "/tar", "CommandLine|contains": "/tmp/"}}, "selection and not filter"))
 
+    def test_a_line_with_a_second_path(self):
+        cache = {"filter": {"CommandLine|re": r"^\S+\s+/home/[^/]+/\.cache/"}}
+        for asked in ({"CommandLine|re": r"^\S+\s+/home/"}, {"CommandLine|contains": " /home/"}, {}):
+            for line in ("python3 /home/u/x", "python3 /home/u/x --log /var/log/x", "python3 /home/u/x /home/u/y", "python3 /home/u/x > /dev/null"):
+                said = self.said("user-folder-filter", {"selection": {"Image|endswith": "/python3", **asked}, **cache}, "selection and not filter", match=[("/usr/bin/python3", line)])
+                self.one("error", "/home/<user>/.cache/", said)
+        d = {"selection": {"Image|endswith": "/tool", "CommandLine|re": "--(out|in)"}, "filter": {"CommandLine|re": r"--out\s+/tmp/"}}
+        lines = [("/usr/bin/tool", "tool --out /opt/a --in /opt/b"), ("/usr/bin/tool", "tool --in /tmp/b")]
+        self.one("note", "the rule still finds 'tool --in /tmp/", self.said("user-folder-filter", d, "selection and not filter", match=lines))
+        d = {"selection": {"Image|endswith": "/cp", "CommandLine|re": r"\s/home/"}, "filter": {"CommandLine|re": r"^cp\s+/home/[^/]+/\.cache/"}}
+        self.one("note", "the rule still finds 'cp /etc/x /home/", self.said("user-folder-filter", d, "selection and not filter", match=[("/usr/bin/cp", "cp /etc/x /home/u/y")]))
+
     def test_two_filters_that_together_leave_nothing(self):
         d = {"selection": {"Image|endswith": ["/perl", "/python3"], "CommandLine|contains": "-x"}, "filter_a": {"Image|endswith": "/perl", "CommandLine|contains": " /tmp/"}, "filter_b": {"Image|endswith": "/python3", "CommandLine|contains": " /tmp/"}}
         self.assertEqual([s for s, _ in self.said("user-folder-filter", d, "selection and not filter_a and not filter_b")], ["error", "error"])
@@ -174,6 +222,28 @@ class Shells(Case):
             regex = r"(\s-c\s+|[;&|({\x60]\s*)[\x22\x27]?" + re.escape(line).replace(r"\ ", r"\s+") + r"([\s;&|)\x60\x22\x27]|$)"
             self.assertEqual([x for x in self.shell(regex, f"bash -c {line}") if x[0] == "error"], [], line)
         self.one("error", "sudo pkill x", [x for x in self.shell(r"(\s-c\s+|[;&|({\x60]\s*)[\x22\x27]?pkill\s+x([\s;&|)\x60\x22\x27]|$)", "bash -c pkill x") if x[0] == "error"])
+
+    def test_a_command_in_the_background(self):
+        regex = r"\b(nohup|setsid)\s+[\x22\x27]?/tmp/\S+(\s[^;|]*)?[^&>\s]?\s*(?<![&>])&(?![&>\d])"
+        self.assertEqual(self.shell(regex, "sh -c nohup /tmp/x &", "sh -c nohup /tmp/x >/dev/null 2>&1 &"), [])
+        self.one("error", "'sh -c nohup /tmp/x & true'", self.shell(r"nohup\s+/tmp/x\s+&[)\x60\x22\x27]?$", "sh -c nohup /tmp/x &"))
+
+    def test_how_a_script_ends(self):
+        for script, how in SCRIPTS.items():
+            self.assertEqual(rc.ending(script), how, script)
+        for script in ("a &&", "a |", "a |&", "a >", "a && # b", "echo 'x", 'echo "x', "echo $(x", "echo `x", "(a", "{ a; b;", "if a; then b", "if a; then", "while a; do b;", "a \\", "# a"):
+            self.assertEqual(rc.ending(script), "open", script)
+        self.one("note", "a shell does not accept its script", self.shell(r"vmware\s+-v", "sh -c vmware -v &&"))
+
+    @unittest.skipUnless(bash(), "no bash")
+    def test_a_shell_accepts_every_form(self):
+        self.assertEqual(refused(list(SCRIPTS)), [])
+        self.assertEqual(refused(["a &;true", "a &&&true"]), ["a &;true", "a &&&true"])  # what the check once wrote
+        lines = [x for name in ("linux_competing_cryptominer_purge", "linux_shell_vmware_esxi_version_check") for x in rc.Rule(ROOT, ROOT / "sigma" / f"{name}.yml").lines]
+        ours = [found[1] for e, want in lines if want and (found := rc.script_of(e))]
+        self.assertTrue(ours)
+        self.assertEqual([x for x in ours if rc.ending(x) == "open"], [])
+        self.assertEqual(refused(list(dict.fromkeys(y for x in [*SCRIPTS, *ours[:3]] for y in rc.boundary_variants(x)))), [])
 
     def test_a_shell_branch_needs_a_line(self):
         self.one("error", "has no match line for one", self.shell(r"\svmware\s"))
@@ -269,6 +339,22 @@ class Lines(Case):
         with mock.patch.object(rc, "SECONDS", 1):
             self.one("error", "did not finish", self.said("regex-backtracking", {"selection": {"CommandLine|re": old}}, match=[("/usr/bin/python3", "python3 -W ignore /home/u/x")]))
         self.assertEqual(self.said("regex-backtracking", {"selection": {"CommandLine|re": r"^\S+\s+(-\S+\s+)*x$"}}), [])
+
+    def test_backtracking_without_a_line_that_shows_it(self):
+        with mock.patch.object(rc, "SECONDS", 0.5):
+            for regex, line in ((r"^\S+\s+((-[WX]\s+[^\s/]\S*|-[A-Za-z]+)\s+)*(/home/[^/\s]+)/x$", "python3 /home/u/x"),
+                                (r"tool\s+run\s+now\s+(-[bBdEiOq]\s+\S+\s+|-\w+\s+)*x$", "tool run now x"), (r"tool(\s+--\w{3,}(=\S+)?|\s+\S+)*\s+x$", "tool x")):
+                self.one("error", "did not finish", self.said("regex-backtracking", {"selection": {"CommandLine|re": regex}}, match=[("/x", line)]))
+
+    def test_a_regex_that_hangs_on_its_own_line(self):
+        d = {"selection": {"CommandLine|re": r"xtool(\s+(-\w+|\S+)+)*\s+--wipe$"}}
+        lines = {"match": [("/x", "xtool --wipe")], "no_match": [("/x", "xtool --config-file-name-long /srv/data/averylongdirectoryname/file.conf --wiped")]}
+        with mock.patch.object(rc, "SECONDS", 0.5):
+            self.assertEqual([(x["check"], x["severity"]) for x in self.found(d, **lines)], [("regex-backtracking", "error")])
+            self.one("error", "on 'xtool --config", self.said("regex-backtracking", d, **lines))
+            self.one("error", "on 'xtool --config", self.said("regex-backtracking", {**d, "filter": {"Image|startswith": "/opt/"}}, "selection and not filter", **lines))
+            waived = self.found(d, dataset={"check_waivers": {"regex-backtracking": "no engine of ours backtracks"}}, **lines)
+            self.assertIn("command-lines", {x["check"] for x in waived if x["severity"] == "error" and not x["waived"]})  # the lines are still not tested
 
     def test_backtracking_on_digits_and_brackets(self):
         with mock.patch.object(rc, "SECONDS", 0.5):
