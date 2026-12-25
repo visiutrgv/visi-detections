@@ -29,6 +29,11 @@ jobs:
           python -m venv /tmp/s1 && /tmp/s1/bin/pip install -q -r tools/requirements-s1.txt
           /tmp/s1/bin/python tools/s1_convert.py --check
           /tmp/s1/bin/python -m unittest tests.unit.test_s1_convert tests.unit.test_s1_drafted_keys -v
+      # SentinelOne's linter and evaluator, cloned at the commit in the script; AGPL, so not kept here.
+      - name: The SentinelOne queries find the same recorded events as the Sigma rules
+        run: |
+          /tmp/s1/bin/python tools/s1_query_test.py --ai-siem /tmp/ai-siem
+          AI_SIEM=/tmp/ai-siem /tmp/s1/bin/python -m unittest tests.unit.test_s1_query_test -v
       - name: Emulations pass the lint (tools/emulation_lint.py)
         run: |
           pip install -q "pyyaml>=6"

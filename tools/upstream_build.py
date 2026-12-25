@@ -395,6 +395,13 @@ EVENTS = {"process_creation": "process events", "network_connection": "network c
           "dns": "DNS query events"}
 
 
+def with_author(text: str, author: str) -> str:
+    """A metadata.yaml of sentinelone/ as ai-siem gets it: our copy leaves the author out (tools/s1_convert.py)."""
+    if "author" in ((yaml.safe_load(text) or {}).get("metadata_details") or {}):
+        return text
+    return text.rstrip("\n") + f"\n  author: {json.dumps(author, ensure_ascii=False)}\n"
+
+
 def ai_siem(r: Rule) -> Submission:
     s = Submission("ai-siem", r, f"Add community detection: {r.title}")
     events = EVENTS.get(r.category, "process events")
@@ -407,10 +414,9 @@ def ai_siem(r: Rule) -> Submission:
     folder = f"detections/community/{r.name}-latest"
     # one line, the query only: ai-siem's Custom Detection rules API rejects a query with newlines
     s.add(f"{folder}/{r.name}.conf", conf.read_text(encoding="utf-8"))
-    text = meta.read_text(encoding="utf-8")
-    details = (yaml.safe_load(text) or {}).get("metadata_details") or {}
-    if "author" not in details:
-        text = text.rstrip("\n") + f"\n  author: {json.dumps(r.author, ensure_ascii=False)}\n"
+    ours = meta.read_text(encoding="utf-8")
+    details = (yaml.safe_load(ours) or {}).get("metadata_details") or {}
+    text = with_author(ours, r.author)
     if (yaml.safe_load(text).get("metadata_details") or {}).get("author") != (details.get("author") or r.author):
         s.blocked.append("metadata.yaml is not in the form the builder expects")
     s.add(f"{folder}/metadata.yaml", text)

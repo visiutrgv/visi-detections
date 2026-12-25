@@ -71,7 +71,10 @@ Every pull request runs [.github/workflows/detections.yml](.github/workflows/det
    match (at least `min_matches` times) and every benign file must stay quiet
    (at most `max_matches`, normally 0).
 2. **SentinelOne conversion is current.** `tools/s1_convert.py --check` fails if
-   `sentinelone/` was not regenerated after a Sigma change.
+   `sentinelone/` was not regenerated after a Sigma change. `tools/s1_query_test.py`
+   then runs each converted query, with SentinelOne's own offline linter and evaluator,
+   over the same recordings and the lines of `tests/command_lines.yml`: it must find
+   exactly the events the Sigma rule finds.
 3. **Splunk.** `contentctl-ng` builds Splunk's content with ours added, starts a
    throwaway Splunk in the runner, replays each detection's true-positive data and
    requires a result. `tools/splunk_fp_test.py` then replays the benign data and
@@ -159,9 +162,17 @@ names and addresses are replaced with placeholders.
 
 The SentinelOne queries are converted from the Sigma rules with
 [pySigma-backend-sentinelone-pq](https://github.com/7RedViolin/pySigma-backend-sentinelone-pq).
-Their logic is tested through the Sigma rule; the query itself is marked "not yet
-tested on a SentinelOne tenant" until someone runs the emulation against a real
-agent and records the result. See [sentinelone/README.md](sentinelone/README.md).
+CI runs each query offline with the PowerQuery linter and evaluator that SentinelOne
+publishes in [ai-siem](https://github.com/Sentinel-One/ai-siem), on our Sysmon
+recordings under SentinelOne's field names. That finds conversion mistakes, not what a
+real agent reports, so a query stays marked "not yet tested on a SentinelOne tenant"
+until someone runs the emulation against a real agent and records the result. See
+[sentinelone/README.md](sentinelone/README.md).
+
+```sh
+pip install -r tools/requirements-s1.txt
+python tools/s1_query_test.py --ai-siem /tmp/ai-siem
+```
 
 ## Elastic
 
@@ -230,6 +241,10 @@ the files in each project's layout, the description, and the reasons a rule is n
 ready for that project, such as an upstream rule that already covers it. The result is
 on the branch `upstream-ready`. Nothing is sent by itself: a VISI officer reads and
 approves each submission in TIP, and only then is the pull request opened.
+
+Merged is not the end: [tools/upstream_sync.py](tools/upstream_sync.py) compares our
+rules in ai-siem with what we would submit today and warns when one side has changed,
+theirs or ours.
 
 A rule can also have an Atomic Red Team test, written by hand in
 [upstream/atomics/](upstream/atomics/README.md); it goes the same way.

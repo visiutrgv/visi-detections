@@ -36,8 +36,10 @@ field. Changes to the backend's output:
 
 ## Testing on a tenant
 
-The query logic is tested here through its Sigma rule. To test the query itself
-on a SentinelOne tenant you control:
+CI runs each query offline over the rule's recordings (`tools/s1_query_test.py`). That
+does not show what a real agent reports or how the tenant reads the query. Accepted
+differences from the Sigma rule are in `../tests/s1_known_differences.yml`. To test a
+query on a SentinelOne tenant you control:
 
 1. Install the agent on a disposable VM you may attack (Linux or Windows, as the rule's product), with no other data on it.
 2. Paste `<rule>.conf` into Event Search for the last hour, or create a STAR

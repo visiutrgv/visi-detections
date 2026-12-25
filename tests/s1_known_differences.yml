@@ -1,0 +1,11 @@
+# Differences between a SentinelOne query and its Sigma rule that are known and accepted.
+# tools/s1_query_test.py prints each one with its reason, and fails on one that no longer happens.
+#
+# <rule>:
+#   - event: {CommandLine: "..."}   # the Sysmon fields of the event, any that identify it
+#     query: match                  # what the query does with it: match or no_match
+#     reason: why that is accepted
+#   - lint: W_SOMETHING             # a finding of pq_lint.py
+#     reason: why that is accepted
+#
+# There is none now.
