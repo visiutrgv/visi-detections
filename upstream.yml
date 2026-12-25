@@ -71,3 +71,11 @@
   target: redcanaryco/atomic-red-team
   url: https://github.com/redcanaryco/atomic-red-team/pull/3543
   note: new test for T1496.001; opened by hand 2026-12-23, before TIP knew this target
+- rule: linux_shell_vmware_esxi_version_check
+  target: Sentinel-One/ai-siem
+  url: https://github.com/Sentinel-One/ai-siem/pull/191
+  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested wider boundaries for its shell regex, which are only here so far; merged 2026-12-24
+- rule: linux_selinux_context_change_on_temp_path
+  target: Sentinel-One/ai-siem
+  url: https://github.com/Sentinel-One/ai-siem/pull/192
+  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested naming relative paths under what is not covered, which is only here so far; merged 2026-12-24

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import upstream_sync as us  # noqa: E402
 
 AUTHOR = "Jane Doe (VISI)"
-RULES = ("linux_same", "linux_ours_newer", "linux_theirs_edited", "linux_both", "linux_removed", "linux_open", "linux_never_ours", "linux_not_offered")
+RULES = ("linux_same", "linux_ours_newer", "linux_theirs_edited", "linux_both", "linux_removed", "linux_open", "linux_never_ours", "linux_not_offered",
+         "linux_folder_gone", "linux_new_author")
 
 
 def git(cwd: Path, *args: str) -> None:
@@ -51,6 +53,10 @@ class Sync(unittest.TestCase):
             write(theirs, f"detections/community/{name}-latest/{name}.conf", text + "\n")
             write(theirs, f"detections/community/{name}-latest/metadata.yaml", meta(text, author=True))
 
+        def rule(name: str, author: str) -> None:
+            write(cls.ours, f"sigma/{name}.yml", yaml.safe_dump({"title": name, "author": author, "logsource": {"product": "linux", "category": "process_creation"},
+                                                                 "tags": ["attack.t1059"]}))
+
         def commit(repo: Path) -> None:
             git(repo, "add", "-A")
             git(repo, "commit", "-q", "-m", "x")
@@ -59,8 +65,7 @@ class Sync(unittest.TestCase):
             repo.mkdir()
             git(repo, "init", "-q", "-b", "main")
         for name in RULES:
-            write(cls.ours, f"sigma/{name}.yml", yaml.safe_dump({"title": name, "author": AUTHOR, "logsource": {"product": "linux", "category": "process_creation"},
-                                                                 "tags": ["attack.t1059"]}))
+            rule(name, AUTHOR)
             mine(name, "v1")
             if name not in ("linux_open", "linux_never_ours", "linux_not_offered"):
                 upstream(name, "v1")
@@ -74,10 +79,12 @@ class Sync(unittest.TestCase):
         commit(theirs)
         mine("linux_ours_newer", "v2")
         mine("linux_both", "v2")
+        rule("linux_new_author", "Someone Else (VISI)")
         commit(cls.ours)
         upstream("linux_theirs_edited", "edited")
         upstream("linux_both", "edited")
         (theirs / "detections/community/linux_removed-latest/linux_removed.conf").unlink()
+        shutil.rmtree(theirs / "detections/community/linux_folder_gone-latest")
         commit(theirs)
         cls.theirs = theirs
         cls.up = us.Upstream(theirs.as_uri(), "main", cls.tmp / "cache" / "x")
@@ -101,6 +108,12 @@ class Sync(unittest.TestCase):
         self.assertEqual(self.states("linux_same")["README.md"], "extra file")
         self.assertEqual(self.states("linux_removed"), {"linux_removed.conf": "removed", "metadata.yaml": "same"})
         self.assertEqual(self.states("linux_gone"), {"": "unknown"})
+
+    def test_a_folder_that_was_there_is_reported_without_an_entry_in_upstream_yml(self):
+        self.assertEqual(self.states("linux_folder_gone"), {"linux_folder_gone.conf": "removed", "metadata.yaml": "removed"})
+
+    def test_an_earlier_version_has_the_author_of_its_time(self):
+        self.assertEqual(self.states("linux_new_author"), {"linux_new_author.conf": "same", "metadata.yaml": "we moved on"})
 
     def test_a_rule_that_was_not_offered_there_is_left_out(self):
         self.assertEqual(self.states("linux_not_offered"), {})

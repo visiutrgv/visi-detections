@@ -39,6 +39,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import upstream_build as ub  # noqa: E402
 
@@ -61,9 +63,9 @@ class Version:
     date: str
 
 
-def log(repo: Path, ref: str, path: str) -> list[tuple[str, str]]:
-    """(commit, date) of every commit that changed path, newest first."""
-    said = git(repo, "log", "--full-history", "--format=%H %cs", ref, "--", path).decode()
+def log(repo: Path, ref: str, *paths: str) -> list[tuple[str, str]]:
+    """(commit, date) of every commit that changed one of the paths, newest first."""
+    said = git(repo, "log", "--full-history", "--format=%H %cs", ref, "--", *paths).decode()
     return [tuple(x.split(" ", 1)) for x in said.splitlines()]
 
 
@@ -77,13 +79,20 @@ class Target:
 
 
 def ai_siem_past(r: ub.Rule, path: str) -> Iterator[Version]:
-    ours = f"sentinelone/{r.name}-latest/{Path(path).name}"
-    for commit, date in log(r.root, "HEAD", ours):
+    ours, sigma = f"sentinelone/{r.name}-latest/{Path(path).name}", f"sigma/{r.name}.yml"
+    about = ours.endswith("/metadata.yaml")  # submitted with the author, which only the Sigma rule has
+    found: list[Version] = []
+    for commit, date in log(r.root, "HEAD", ours, *([sigma] if about else [])):
         data = git(r.root, "show", f"{commit}:{ours}", ok=True)
         if data:  # empty: the commit that removed it
-            if ours.endswith("/metadata.yaml"):
-                data = ub.with_author(data.decode("utf-8"), r.author).encode("utf-8")
-            yield Version(ub.git_blob(data), commit, date)
+            if about:
+                rule = yaml.safe_load(git(r.root, "show", f"{commit}:{sigma}", ok=True).decode("utf-8")) or {}
+                data = ub.with_author(data.decode("utf-8"), str(rule.get("author") or r.author)).encode("utf-8")
+            v = Version(ub.git_blob(data), commit, date)
+            if found and found[-1].blob == v.blob:
+                found.pop()  # a change of the Sigma rule that left the file alone: the older commit made it
+            found.append(v)
+    yield from found
 
 
 TARGETS = {
@@ -109,6 +118,10 @@ class Upstream:
         """{path: blob id} of the files under folder."""
         rows = (x.split("\t", 1) for x in git(self.dest, "ls-tree", "-r", self.ref, "--", folder + "/").decode("utf-8").splitlines())
         return {path: about.split()[2] for about, path in rows}
+
+    def had(self, folder: str) -> bool:
+        """Whether the folder was ever in the branch."""
+        return bool(log(self.dest, self.ref, folder + "/"))
 
     def past(self, path: str) -> Iterator[Version]:
         for commit, date in log(self.dest, self.ref, path):
@@ -151,7 +164,7 @@ def sync(root: Path, target: str, up: Upstream, names: list[str], diff: bool = F
             continue
         r = ub.Rule(root, path.stem)
         there = up.files(t.folder(r))
-        if not there and r.name not in offered:
+        if not there and r.name not in offered and not up.had(t.folder(r)):
             continue
         submitted = {p: data for p, mode, data in ub.BUILDERS[target](r).files if mode in ("add", "update")}
         if not submitted:
