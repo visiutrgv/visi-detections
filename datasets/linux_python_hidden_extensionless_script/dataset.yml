@@ -35,9 +35,11 @@ s1_tenant_test:
     agent reports /usr/bin/python3 as /usr/bin/python3.12, which the interpreter check
     matches. The four positive cases shared one parent and raised a single alert. Over the
     30 days before the test the query matched nothing on the lab tenant (about 300 Linux
-    Python process starts). Since the test the query uses matches:matchcase for its
-    regexes, as the Sigma rule's regexes are case-sensitive, and also accepts -W and -X
-    with a value.
-    The query changed again on 2026-12-23, also after that test: the tool-folder exclusion
+    Python process starts). The maintainer ran the query again after its regexes became
+    matches:matchcase and -W and -X with a value were accepted: 5 positive cases (python3
+    ~/.<name>, -u ~/.<dir>/pay, -X utf8, -Xutf8 and -W ignore) matched and raised one alert,
+    and a .py file in a hidden folder, a script under ~/.local/, python3 -c and
+    -W ignore -m json.tool ~/.<name> did not match.
+    The query changed after both tests and has not run on a tenant since: the tool-folder exclusion
     (~/.local, ~/.cache and others) and the .pyp branch are gone, so of the cases above a
     script directly in ~/.local/ now matches, and -c and -m are ruled out by the option list.

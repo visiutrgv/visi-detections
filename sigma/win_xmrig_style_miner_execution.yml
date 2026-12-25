@@ -28,7 +28,7 @@ references:
     - https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-16
-modified: 2026-12-23
+modified: 2026-12-24
 tags:
     - attack.impact
     - attack.t1496.001
@@ -86,7 +86,7 @@ falsepositives:
     - Analysts or IR scripts that search for miner strings (for example findstr /c:"--donate-level" or a PowerShell Select-String); their own command line contains the string
     - Another CLI that takes -o and -u with a host on one of the listed ports
     - An installed agent under C:\ProgramData that is started with -o host:port and -u user
-    - Clients such as curl.exe given --url http://host:3333/ together with -u user:pass
+    - Clients such as curl.exe given --url http://host:3333/ together with -u user:pass; port 9000 is also the default of MinIO, SonarQube and php-fpm
 level: high
 x_expected_alert_scenario: A process on a Windows host was started with XMRig miner arguments (a stratum or IP:port pool with a wallet user, donate-level, thread-hint or RandomX flags, an xmrig.exe config file, or a pool and wallet from a binary in a user-writable folder).
 x_tuning: >-
