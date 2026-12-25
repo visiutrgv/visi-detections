@@ -59,6 +59,20 @@ class Convert(unittest.TestCase):
         q = self.convert("linux", "    s:\n        CommandLine|contains:\n            - 'a b'\n            - 'c'\n")
         self.assertIn('tgt.process.cmdline contains ("a b", "c")', q)
 
+    def test_a_literal_wildcard_is_the_character(self):
+        for product in ("linux", "windows"):
+            for modifier, value, regex in (("endswith", r"'a\*b'", r"a\\*b$"), ("endswith", r"' \?'", r" \\?$"), ("startswith", r"'a\*b'", r"^a\\*b"),
+                                           ("endswith", r"['\a\?', '\b']", r"(\\\\a\\?|\\\\b)$"), ("startswith", r"['a\?', 'b']", r"^(a\\?|b)")):
+                with self.subTest(product=product, modifier=modifier, value=value):
+                    q = self.convert(product, f"    s:\n        CommandLine|{modifier}: {value}\n")
+                    self.assertIn(f'tgt.process.cmdline matches "{regex}"', q)
+        q = self.convert("linux", "    s:\n        CommandLine|endswith|cased: 'a\\*b'\n")
+        self.assertIn(r'tgt.process.cmdline matches:matchcase "a\\*b$"', q)
+
+    def test_a_double_backslash_stays_double_in_the_list_form(self):
+        q = self.convert("windows", "    s:\n        CommandLine|contains: ['\\\\\\\\srv\\', 'x']\n")  # \\\\srv\ in the rule
+        self.assertIn(r'tgt.process.cmdline contains ("\\\\srv\\", "x")', q)
+
     def test_linux_regex_is_case_sensitive(self):
         q = self.convert("linux", "    s:\n        CommandLine|re: '\\s-h ssh(\\s|$)'\n")
         self.assertIn("tgt.process.cmdline matches:matchcase ", q)

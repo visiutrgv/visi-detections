@@ -145,10 +145,15 @@ def _plain(v) -> bool:
     return isinstance(v, SigmaString) and not v.contains_special()
 
 
+def _text(v: SigmaString) -> str:
+    """The text of a plain value. str() would write a literal * back as \\*, and a double backslash as Sigma escapes it."""
+    return "".join(v.s)
+
+
 def _suffix(v) -> str | None:
     """The literal x of a Sigma `endswith` value (*x), or None."""
     if isinstance(v, SigmaString) and v.startswith(SpecialChars.WILDCARD_MULTI) and _plain(v[1:]):
-        return str(v[1:])
+        return _text(v[1:])
     return None
 
 
@@ -156,15 +161,15 @@ def _prefix(v) -> str | None:
     """The literal x of a Sigma `startswith` value (x*), or None."""
     if (isinstance(v, SigmaString) and len(v) > 1 and v.endswith(SpecialChars.WILDCARD_MULTI)
             and not v.startswith(SpecialChars.WILDCARD_MULTI) and _plain(v[:-1])):
-        return str(v[:-1])
+        return _text(v[:-1])
     return None
 
 
-def _infix(v) -> str | None:
-    """The literal x of a Sigma `contains` value (*x*), or None."""
+def _infix(v) -> SigmaString | None:
+    """The plain value x of a Sigma `contains` value (*x*), or None."""
     if (isinstance(v, SigmaString) and len(v) > 2 and v.startswith(SpecialChars.WILDCARD_MULTI)
             and v.endswith(SpecialChars.WILDCARD_MULTI) and _plain(v[1:-1])):
-        return str(v[1:-1])
+        return v[1:-1]
     return None
 
 
@@ -252,7 +257,7 @@ class VisiPQ(SentinelOnePQBackend):
         kind = self._kind(cond)
         field = self.escape_and_quote_field(cond.args[0].field)
         if kind == "contains":
-            vals = ", ".join(self.convert_value_str(SigmaString(_infix(a.value)), state) for a in cond.args)
+            vals = ", ".join(self.convert_value_str(_infix(a.value), state) for a in cond.args)
             return f"{field} contains ({vals})"
         if kind == "endswith":
             alts = "|".join(self._re(_suffix(a.value)) for a in cond.args)
