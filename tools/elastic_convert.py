@@ -13,8 +13,12 @@ The query is EQL on process events. It means what the Sigma rule means:
 - Sigma compares without regard to case: EQL `:` with * for contains,
   startswith and endswith. An Image that ends in /name is process.name.
 - A Sigma `re` finds its pattern anywhere and minds case; EQL `regex` must
-  match the whole value and knows no ^ $ \\s \\d. The pattern is parsed with
+  match the whole value and knows no ^ and $. The pattern is parsed with
   Python's own parser and written again for that (class Regex).
+- A `re` that looks for whole options, such as '\\s-vl?(\\s|$)', next to the
+  name of a Linux program becomes `process.args in ("-v", "-vl")`, which is how
+  Elastic's rules test a flag. Not next to a shell or another program that
+  gets a command as one argument: `sh -c "x -v"` has no argument -v.
 
 What cannot be written so that it means the same (an unknown field, a
 lookahead, another log category) raises ConvertError with the reason, and the
@@ -64,6 +68,10 @@ FIELDS = {
     "CurrentDirectory": "process.working_directory",
     "OriginalFileName": "process.pe.original_file_name",
 }
+# Programs that may get a whole command as one argument: an option in it is no element of process.args.
+TAKES_COMMAND = {"sh", "bash", "dash", "ash", "zsh", "ksh", "mksh", "csh", "tcsh", "fish", "busybox", "toybox", "su", "sudo", "runuser", "doas",
+                 "ssh", "script", "watch", "xargs", "parallel", "env", "timeout", "nohup", "setsid", "systemd-run", "tmux", "screen", "eval", "find",
+                 "perl", "ruby", "node", "php", "lua", "awk", "gawk", "expect", "crontab", "at", "docker", "podman", "kubectl", "nsenter", "chroot"}
 BASENAME = {"process.executable": "process.name", "process.parent.executable": "process.parent.name"}
 # Fields that not every data source of the rule has; EQL's ? makes a missing one null instead of an error.
 OPTIONAL = {"process.working_directory", "process.pe.original_file_name", "process.parent.command_line"}
@@ -166,6 +174,44 @@ class Regex:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)
             return bool(re.search(pattern, ""))
+
+    @staticmethod
+    def options(pattern: str) -> list[str] | None:
+        """The options that pattern finds as whole words, such as -v and -vl for '\\s-vl?(\\s|$)'; None when it asks for anything else."""
+        space, end = [(sc.IN, [(sc.CATEGORY, sc.CATEGORY_SPACE)])], [(sc.AT, sc.AT_END)]
+
+        def words(seq) -> list[str] | None:
+            out = [""]
+            for node in seq:
+                op, av = node
+                if op is sc.LITERAL:
+                    more = [chr(av)]
+                elif op is sc.IN and all(k is sc.LITERAL for k, _ in av):
+                    more = [chr(v) for _, v in av]
+                elif op in (sc.MAX_REPEAT, sc.MIN_REPEAT) and tuple(av[:2]) == (0, 1):
+                    more = words(av[2])
+                    more = more and ["", *more]
+                else:
+                    each = [words(b) for b in Regex.branches(node) or []]
+                    more = None if None in each else [w for b in each for w in b]
+                if not more or len(out) * len(more) > 16:
+                    return None
+                out = [a + b for a in out for b in more]
+            return out
+
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)
+                tree = sp.parse(pattern)
+        except re.error:
+            return None
+        seq = list(tree)
+        if tree.state.flags & ~re.UNICODE or len(seq) < 3 or seq[:1] != space:
+            return None
+        if sorted(Regex.branches(seq[-1]) or [], key=str) != sorted([space, end], key=str):
+            return None
+        found = words(seq[1:-1])
+        return list(dict.fromkeys(found)) if found and all(re.fullmatch(r"--?[A-Za-z0-9][\w-]*", w) for w in found) else None
 
     @staticmethod
     def named_class(pattern: str) -> bool:
@@ -352,6 +398,29 @@ class Query:
             return field, ":", quote(str(v))  # every field here is text
         raise ConvertError(f"a value of the kind {type(v).__name__}")
 
+    def programs(self, c) -> set[str]:
+        """The program names that c allows, when it is nothing but a list of them."""
+        if isinstance(c, ConditionOR):
+            names = [self.programs(a) for a in self.flat(c, ConditionOR)]
+            return set().union(*names) if all(names) else set()
+        if not isinstance(c, ConditionFieldEqualsValueExpression) or c.field != "Image" or not isinstance(c.value, SigmaString) or is_blank(c.value):
+            return set()
+        field, op, text = self.value(self.field(c.field), c.value)
+        return {text.strip('"').lower()} if (field, op) == ("process.name", ":") else set()
+
+    def parts(self, c: ConditionAND, depth: int) -> list[str]:
+        """The conditions of an AND. One that looks for whole options of a named program reads process.args."""
+        args = self.flat(c, ConditionAND)
+        names = next((n for n in map(self.programs, args) if n), set())
+        plain = self.separator == "/" and names and not any(n in TAKES_COMMAND or re.match(r"python|pypy", n) or set(n) & set("*?") for n in names)
+        out = []
+        for a in args:
+            v = a.value if plain and isinstance(a, ConditionFieldEqualsValueExpression) and a.field == "CommandLine" else None
+            found = Regex.options(str(v.regexp)) if isinstance(v, SigmaRegularExpression) and set(v.flags or ()) <= {SigmaRegularExpressionFlag.IGNORECASE} else None
+            # `in` minds case as the Sigma expression does; `:` does not.
+            out.append(self.listed("process.args", ":" if v.flags else "in", [quote(w) for w in found], depth) if found else self.render(a, depth))
+        return out
+
     def leaf(self, c: ConditionFieldEqualsValueExpression) -> str:
         field = self.field(c.field)
         if isinstance(c.value, SigmaNull):
@@ -389,7 +458,7 @@ class Query:
                 return self.listed(*items[0], lists[items[0]], depth) if isinstance(items[0], tuple) else self.render(items[0], depth)
             return "(\n" + " or\n".join(f"{pad}  {x}" for x in out) + f"\n{pad})"
         if isinstance(c, ConditionAND):
-            out = [self.render(a, depth + 1) for a in self.flat(c, ConditionAND)]
+            out = self.parts(c, depth + 1)
             line = " and ".join(out)
             if "\n" not in line and len(pad) + len(line) + 8 <= WIDTH:
                 return f"({line})"
@@ -418,7 +487,7 @@ class Query:
     def text(self) -> str:
         c = self.tree
         if isinstance(c, ConditionAND):
-            return " and\n".join("  " + self.render(a, 1) for a in self.flat(c, ConditionAND))
+            return " and\n".join("  " + x for x in self.parts(c, 1))
         return "  " + self.render(c, 1)
 
 

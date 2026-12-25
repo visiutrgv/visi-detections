@@ -19,7 +19,9 @@ tools/upstream_build.py needs before it says that a query was run):
   here in Python) over all recordings of its platform together
 
 The recordings come from Sysmon, not from Elastic Defend: this proves the
-query, not what an Elastic agent would have recorded.
+query, not what an Elastic agent would have recorded. Sysmon also has no list of
+arguments: process.args is the command line cut at its spaces, so an argument
+with a space in it is several here and one in Elastic Defend.
 
 A rule without an Elastic version is reported and does not fail the run: it is
 listed as blocked by tools/upstream_build.py.
@@ -51,7 +53,7 @@ MAPPING = {"dynamic": False, "properties": {
     "@timestamp": {"type": "date"}, "n": {"type": "integer"},
     "event": {"properties": {"category": KEYWORD, "type": KEYWORD, "action": KEYWORD}},
     "host": {"properties": {"os": {"properties": {"type": KEYWORD}}}},
-    "process": {"properties": {**PROCESS, "working_directory": KEYWORD, "pe": {"properties": {"original_file_name": KEYWORD}},
+    "process": {"properties": {**PROCESS, "args": KEYWORD, "working_directory": KEYWORD, "pe": {"properties": {"original_file_name": KEYWORD}},
                                "parent": {"properties": PROCESS}}},
 }}
 AWKWARD = [
@@ -128,6 +130,8 @@ def ecs(d: dict, platform: str) -> dict:
     doc = {"@timestamp": d["UtcTime"].replace(" ", "T") + "Z", "host": {"os": {"type": platform}},
            "event": {"category": ["process"], "type": ["start"], "action": "Process creation" if windows else "exec"},
            "process": {**process("", d, windows), "parent": process("Parent", d, windows)}}
+    if doc["process"].get("command_line"):
+        doc["process"]["args"] = doc["process"]["command_line"].split()
     if d.get("CurrentDirectory") not in (None, "", "-"):
         doc["process"]["working_directory"] = d["CurrentDirectory"]
     if d.get("OriginalFileName") not in (None, "", "-"):

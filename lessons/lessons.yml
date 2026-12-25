@@ -273,8 +273,9 @@
 - id: elastic-idioms
   lesson: >-
     In an Elastic rule, name the event actions of every data source it claims, as existing rules for
-    several sources do (SentinelOne needs executed and process_started). Match a single flag in
-    process.args, not with a regex on the whole line.
+    several sources do (SentinelOne needs executed and process_started). Match a flag of a named
+    program in process.args, but one inside sh -c in process.command_line: it is all
+    one argument there.
   why: >-
     Three rules claimed SentinelOne data but listed only the event actions of other sources, so they
     could not fire on it. A fourth tested for -v with a regex where process.args holds each argument
@@ -345,13 +346,13 @@
   from: own-test
 - id: review-follow-up
   lesson: >-
-    Apply an accepted fix to every rule with the same fault and to every target that holds a copy,
-    merged ones too. Push it before or with the reply that promises it, and say that earlier tenant
-    tests do not cover it.
+    Apply an accepted fix to every rule with the fault and every target that holds a copy, merged
+    ones too. Push it before or with the reply that promises it, and say that earlier tenant tests do
+    not cover it. Promise no test that you have no system or data for.
   why: >-
     A maintainer had to repeat the same point on the next pull requests. Fixes from the Elastic
-    review reached SigmaHQ and Splunk but not the merged SentinelOne files, and one reply promised a
-    fix that was not pushed.
+    review reached SigmaHQ and Splunk but not the merged SentinelOne files. One reply promised a fix
+    that was not pushed and a test on Elastic Defend data, which we do not have.
   stage: reply
   targets: [all]
   source:
