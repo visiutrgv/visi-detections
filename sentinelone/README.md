@@ -20,10 +20,12 @@ other log source fails, as does a
 network or DNS rule that tests a field with no SentinelOne mapping
 (`Protocol`, `DestinationHostname`, `SourceIp`, `ProcessGuid`, `QueryStatus`,
 `QueryResults`, or any field outside the drafter's list); the error names the
-field. Changes to the backend's output:
+field. A process rule that tests `CurrentDirectory` fails too: SentinelOne documents
+no field for it, and the backend would test the program's path instead. Changes to
+the backend's output:
 
-- `endswith` is an anchored `matches` ("(/curl|/wget)$") in Linux rules and in
-  every network and DNS rule; Windows process rules keep `contains`.
+- `endswith` and `startswith` are anchored `matches` ("(/curl|/wget)$"), which
+  ignore case as they do in Sigma. The backend writes `contains`.
 - A Sigma `re` is `matches:matchcase` in Linux rules and plain `matches`
   (ignores case) in Windows rules, so `QueryName` is matched without case.
 - `Initiated: 'true'` becomes `event.network.direction="OUTGOING"` and
@@ -36,8 +38,17 @@ field. Changes to the backend's output:
 
 ## Testing on a tenant
 
-The query logic is tested here through its Sigma rule. To test the query itself
-on a SentinelOne tenant you control:
+CI runs each query offline over the rule's recordings, its command lines and events made
+from them (`tools/s1_query_test.py`). That does not show what a real agent reports or how
+the tenant reads the query. The queries differ from the Sigma rules in these ways:
+
+- A Windows rule's regular expressions ignore case, on purpose. For example,
+  `win_xmrig_style_miner_execution` also matches `-O <pool>:3333 -U <wallet>`, which its
+  Sigma rule does not.
+- A value without a wildcard is compared with its case (`=` and `in`), where Sigma ignores it.
+- What a rule lists in `../tests/s1_known_differences.yml`; nothing now.
+
+To test a query on a SentinelOne tenant you control:
 
 1. Install the agent on a disposable VM you may attack (Linux or Windows, as the rule's product), with no other data on it.
 2. Paste `<rule>.conf` into Event Search for the last hour, or create a STAR

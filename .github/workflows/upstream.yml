@@ -6,9 +6,9 @@ name: upstream submissions
 on:
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tests/command_lines/**, tools/upstream_build.py, tools/upstream_dupes.py, tools/upstream_sync.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   pull_request:
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tools/upstream_build.py, tools/upstream_dupes.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tests/command_lines/**, tools/upstream_build.py, tools/upstream_dupes.py, tools/upstream_sync.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   schedule:
     - cron: "0 13 * * 2"
   workflow_dispatch:
@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+          fetch-depth: 0  # upstream_sync.py looks for the version of ours that upstream has
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -63,6 +64,11 @@ jobs:
             --dupes --cache /tmp/upstream --sigma-check /tmp/sigma --atomic-check /tmp/atomic --elastic-check /tmp/elastic --elastic-results /tmp/elastic.json | tee /tmp/list.txt
           test -s /tmp/upstream-ready/manifest.json
           { echo '```'; cat /tmp/list.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Merged rules against what upstream has now (warning only)
+        run: |
+          python tools/upstream_sync.py --cache /tmp/upstream --github-warnings > /tmp/sync.txt || echo "::warning::upstream_sync.py did not finish"
+          cat /tmp/sync.txt
+          { echo '```'; grep -v '^::' /tmp/sync.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: upstream-ready

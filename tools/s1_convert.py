@@ -11,15 +11,14 @@ for. The conversion uses pySigma's SentinelOne PowerQuery backend.
 A rule is converted, not tested on a SentinelOne tenant; metadata.yaml says so
 until a tenant test is recorded in the rule's dataset.yml (s1_tenant_test).
 
-Two changes to the backend's output, so the query matches the Sigma rule CI
-tests (review of Sentinel-One/ai-siem#181):
+Changes to the backend's output, so the query matches what the Sigma rule CI tests
+matches:
 
-- The backend writes `endswith` as `contains`, so `Image|endswith: /sh` also
-  matched /usr/bin/sha1sum. For Linux rules, and for network_connection and
-  dns_query rules on any product, `endswith` becomes an anchored `matches`
-  regex ("(/pkill|/kill)$"). Plain `matches` ignores case, as a Sigma
-  `endswith` does. Windows process rules keep `contains`. In network and DNS
-  rules `startswith` is anchored the same way ("^(192\\.0\\.2\\.|203\\.0\\.113\\.)").
+- The backend writes `endswith` and `startswith` as `contains`, so `Image|endswith: /sh`
+  also matched /usr/bin/sha1sum (review of Sentinel-One/ai-siem#181). Here they are
+  anchored `matches` regexes ("(/pkill|/kill)$", "^(192\\.0\\.2\\.|203\\.0\\.113\\.)"), in
+  every rule. Plain `matches` ignores case, as a Sigma `endswith` does; one with
+  `cased` becomes `matches:matchcase`.
 - Several `contains` on one field become the list form, field contains
   ("a", "b"), which the PowerQuery linter prefers.
 - A Sigma `re` is case-sensitive, but PowerQuery `matches` ignores case
@@ -30,9 +29,10 @@ tests (review of Sentinel-One/ai-siem#181):
   `s` flags, so a rule that uses them fails to convert instead of losing them.
 
 Log sources: process_creation (linux, windows), network_connection (linux,
-windows), dns_query (windows only) and dns (no product, field query). Anything else fails. In network and DNS
-rules only the fields the drafter allows are converted (FIELDS); any other,
-such as Protocol, which the backend maps to a field EDR events do not have,
+windows), dns_query (windows only) and dns (no product, field query). Anything
+else fails, and so does CurrentDirectory in a process rule (NO_FIELD). In network
+and DNS rules only the fields the drafter allows are converted (FIELDS); any
+other, such as Protocol, which the backend maps to a field EDR events do not have,
 fails with its name. `Initiated: 'true'` becomes event.network.direction =
 "OUTGOING" and 'false' "INCOMING", a VISI step before the backend. Network
 rules match event.category "ip" only (the backend also adds dns and url events,
@@ -65,7 +65,7 @@ from sigma.processing.conditions import ExcludeFieldCondition, LogsourceConditio
 from sigma.processing.pipeline import ProcessingItem, ProcessingPipeline
 from sigma.processing.transformations import AddConditionTransformation, FieldMappingTransformation
 from sigma.processing.transformations.base import DetectionItemTransformation
-from sigma.types import SigmaBool, SigmaRegularExpressionFlag, SigmaString, SpecialChars
+from sigma.types import SigmaBool, SigmaCasedString, SigmaRegularExpressionFlag, SigmaString, SpecialChars
 
 ROOT = Path(__file__).resolve().parent.parent
 SIGMA = ROOT / "sigma"
@@ -77,6 +77,7 @@ TACTICS = {
     "reconnaissance": "TA0043 - Reconnaissance", "resource_development": "TA0042 - Resource Development",
     "initial_access": "TA0001 - Initial Access", "execution": "TA0002 - Execution", "persistence": "TA0003 - Persistence",
     "privilege_escalation": "TA0004 - Privilege Escalation", "defense_evasion": "TA0005 - Defense Evasion",
+    "stealth": "TA0005 - Stealth", "defense_impairment": "TA0112 - Defense Impairment",
     "credential_access": "TA0006 - Credential Access", "discovery": "TA0007 - Discovery", "lateral_movement": "TA0008 - Lateral Movement",
     "collection": "TA0009 - Collection", "command_and_control": "TA0011 - Command and Control", "exfiltration": "TA0010 - Exfiltration",
     "impact": "TA0040 - Impact",
@@ -91,6 +92,9 @@ FIELDS = {
     "dns_query": ("Image", "User", "QueryName"),
     "dns": ("query",),
 }
+# Process fields the backend maps to a field that means something else: why the rule is refused
+NO_FIELD = {"CurrentDirectory": "SentinelOne documents no field for a process's working directory, and the pySigma backend "
+                                "would test tgt.process.image.path, the program's own path, instead"}
 PERFORMANCE = {
     "process_creation": "Low - string matching on process events.",
     "network_connection": "Low - matching on network connection events.",
@@ -117,8 +121,8 @@ def attack_lines(tags: list[str]) -> str:
             if tid not in NAMES:
                 raise SystemExit(f"add {tid} to tools/attack_names.yml")
             out.append(f"{tid} - {NAMES[tid]}")
-        elif t.startswith("attack.") and t[7:] in TACTICS:
-            out.append(TACTICS[t[7:]])
+        elif t.startswith("attack.") and t[7:].replace("-", "_") in TACTICS:
+            out.append(TACTICS[t[7:].replace("-", "_")])
     return "\n".join(out) + "\n" if out else ""
 
 
@@ -141,10 +145,15 @@ def _plain(v) -> bool:
     return isinstance(v, SigmaString) and not v.contains_special()
 
 
+def _text(v: SigmaString) -> str:
+    """The text of a plain value. str() would write a literal * back as \\*, and a double backslash as Sigma escapes it."""
+    return "".join(v.s)
+
+
 def _suffix(v) -> str | None:
     """The literal x of a Sigma `endswith` value (*x), or None."""
     if isinstance(v, SigmaString) and v.startswith(SpecialChars.WILDCARD_MULTI) and _plain(v[1:]):
-        return str(v[1:])
+        return _text(v[1:])
     return None
 
 
@@ -152,15 +161,15 @@ def _prefix(v) -> str | None:
     """The literal x of a Sigma `startswith` value (x*), or None."""
     if (isinstance(v, SigmaString) and len(v) > 1 and v.endswith(SpecialChars.WILDCARD_MULTI)
             and not v.startswith(SpecialChars.WILDCARD_MULTI) and _plain(v[:-1])):
-        return str(v[:-1])
+        return _text(v[:-1])
     return None
 
 
-def _infix(v) -> str | None:
-    """The literal x of a Sigma `contains` value (*x*), or None."""
+def _infix(v) -> SigmaString | None:
+    """The plain value x of a Sigma `contains` value (*x*), or None."""
     if (isinstance(v, SigmaString) and len(v) > 2 and v.startswith(SpecialChars.WILDCARD_MULTI)
             and v.endswith(SpecialChars.WILDCARD_MULTI) and _plain(v[1:-1])):
-        return str(v[1:-1])
+        return v[1:-1]
     return None
 
 
@@ -207,17 +216,13 @@ def visi_pipeline() -> ProcessingPipeline:
 
 
 class VisiPQ(SentinelOnePQBackend):
-    """The SentinelOne PowerQuery backend with anchored `endswith` (anchor=True),
-    list-form `contains`, case-sensitive `re` (matchcase, default anchor) and
-    Initiated as event.network.direction."""
+    """The SentinelOne PowerQuery backend with anchored `endswith` and `startswith`, list-form
+    `contains`, case-sensitive `re` (matchcase) and Initiated as event.network.direction."""
 
-    def __init__(self, *args, anchor: bool = False, matchcase: bool | None = None, anchor_start: bool = False, **kwargs):
+    def __init__(self, *args, matchcase: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self.backend_processing_pipeline = visi_pipeline()
-        self.anchor = anchor
-        # anchored `startswith` (network and DNS rules only)
-        self.anchor_start = anchor_start
-        self.matchcase = anchor if matchcase is None else matchcase
+        self.matchcase = matchcase
 
     def _args(self, cond):
         if not isinstance(cond, ConditionOR) or len(cond.args) < 2:
@@ -230,13 +235,13 @@ class VisiPQ(SentinelOnePQBackend):
 
     def _kind(self, cond):
         args = self._args(cond)
-        if args is None:
+        if args is None or any(isinstance(a.value, SigmaCasedString) for a in args):
             return None
         if all(_infix(a.value) is not None for a in args):
             return "contains"
-        if self.anchor and all(_suffix(a.value) is not None for a in args):
+        if all(_suffix(a.value) is not None for a in args):
             return "endswith"
-        if self.anchor_start and all(_prefix(a.value) is not None for a in args):
+        if all(_prefix(a.value) is not None for a in args):
             return "startswith"
         return None
 
@@ -252,7 +257,7 @@ class VisiPQ(SentinelOnePQBackend):
         kind = self._kind(cond)
         field = self.escape_and_quote_field(cond.args[0].field)
         if kind == "contains":
-            vals = ", ".join(self.convert_value_str(SigmaString(_infix(a.value)), state) for a in cond.args)
+            vals = ", ".join(self.convert_value_str(_infix(a.value), state) for a in cond.args)
             return f"{field} contains ({vals})"
         if kind == "endswith":
             alts = "|".join(self._re(_suffix(a.value)) for a in cond.args)
@@ -273,13 +278,20 @@ class VisiPQ(SentinelOnePQBackend):
         return f'{field} {op} "{regex}"'
 
     def convert_condition_field_eq_val_str(self, cond, state):
-        x = _suffix(cond.value) if self.anchor else None
+        x = _suffix(cond.value)
         if x is not None:
             return f'{self.escape_and_quote_field(cond.field)} matches "{self._re(x)}$"'
-        x = _prefix(cond.value) if self.anchor_start else None
+        x = _prefix(cond.value)
         if x is not None:
             return f'{self.escape_and_quote_field(cond.field)} matches "^{self._re(x)}"'
         return super().convert_condition_field_eq_val_str(cond, state)
+
+    def convert_condition_field_eq_val_str_case_sensitive(self, cond, state):
+        end, start = _suffix(cond.value), _prefix(cond.value)
+        if end is None and start is None:
+            return super().convert_condition_field_eq_val_str_case_sensitive(cond, state)
+        regex = f"^{self._re(start)}" if end is None else f"{self._re(end)}$"
+        return f'{self.escape_and_quote_field(cond.field)} matches:matchcase "{regex}"'
 
 
 def tuning(raw: dict) -> str:
@@ -323,6 +335,11 @@ def check_logsource(name: str, raw: dict) -> str:
                 if f not in FIELDS[category]:
                     raise SystemExit(f"{name}: {f or 'a keyword search'} has no SentinelOne mapping in {category} rules; "
                                      f"allowed fields: {', '.join(FIELDS[category])}")
+    if category == "process_creation":
+        for key, det in (raw.get("detection") or {}).items():
+            for f in detection_fields(det) if key not in ("condition", "timeframe") else ():
+                if f in NO_FIELD:
+                    raise SystemExit(f"{name}: {f} cannot be converted: {NO_FIELD[f]}")
     return category
 
 
@@ -330,8 +347,7 @@ def render(rule_path: Path) -> dict[str, str]:
     raw = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
     category = check_logsource(rule_path.name, raw)
     linux = raw["logsource"].get("product") == "linux"
-    query = VisiPQ(anchor=linux or category in FIELDS, matchcase=linux,
-                   anchor_start=category in FIELDS).convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
+    query = VisiPQ(matchcase=linux).convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
     if len(query) != 1:
         raise SystemExit(f"{rule_path.name}: expected one query, got {len(query)}")
     name = name_of(rule_path)

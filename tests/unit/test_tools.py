@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -95,8 +96,10 @@ for n, line in enumerate(open(a.events, encoding="utf-8"), 1):
         hits.append(dict(row_id=n, OriginalLogfile=a.events, **fields))
 out = [{"title": rule["title"], "id": rule.get("id"), "rule_level": rule.get("level"),
         "count": len(hits), "matches": hits}] if hits else []
-json.dump(out, open(a.o, "w", encoding="utf-8"))
+with open(a.o, "w", encoding="utf-8") as f:
+    json.dump(out, f)
 '''
+FAKE_CODE = compile(FAKE_ZIRCOLITE, "zircolite.py", "exec")
 
 
 def event(cmd: str, image: str = "/usr/bin/true", host: str = "lab-linux-01", rid: int | None = None) -> str:
@@ -165,6 +168,25 @@ def quiet():
     return contextlib.redirect_stdout(io.StringIO())
 
 
+real_run = subprocess.run
+
+
+def run_here(cmd: list[str], **kw) -> subprocess.CompletedProcess:
+    """subprocess.run for the fake Zircolite, in this process: starting Python each time took most of this suite's
+    time. ReplayCliTests and the test of a crash start it for real."""
+    if cmd[0] != sys.executable or Path(cmd[1]).read_text(encoding="utf-8") != FAKE_ZIRCOLITE:
+        return real_run(cmd, **kw)
+    code, err = 0, io.StringIO()
+    with mock.patch.object(sys, "argv", cmd[1:]), contextlib.redirect_stderr(err):
+        try:
+            exec(FAKE_CODE, {"__name__": "__main__"})
+        except SystemExit as e:  # sys.exit("why") is code 1, with the reason on stderr
+            code = e.code if isinstance(e.code, int) else int(e.code is not None)
+            if isinstance(e.code, str):
+                err.write(e.code)
+    return subprocess.CompletedProcess(cmd, code, "", err.getvalue())
+
+
 class Tree:
     """A throwaway repo: sigma/, datasets/, baseline/ and the fake Zircolite."""
 
@@ -206,10 +228,11 @@ class Tree:
         path.write_text(yaml.safe_dump(m), encoding="utf-8")
         return path
 
-    def run(self, names=None, manifest: Path | None = None, evidence: Path | None = None):
+    def run(self, names=None, manifest: Path | None = None, evidence: Path | None = None, start: bool = False):
+        """start: run the fake Zircolite as a program of its own."""
         baseline = sigma_test.Baseline(manifest) if manifest else None
         try:
-            with quiet():
+            with quiet(), contextlib.nullcontext() if start else mock.patch.object(sigma_test.subprocess, "run", run_here):
                 return sigma_test.run(self.zircolite, self.sigma, self.datasets, names, baseline, evidence,
                                       zircolite_version="fake")
         finally:
@@ -500,7 +523,7 @@ class RunTests(unittest.TestCase):
     def test_tp_failure_and_zircolite_crash(self):
         self.t.rule("misses", tp=[event("ls")])
         self.t.rule("crashes", text=RULE + "x_fake_crash: true\n")
-        failed, out = self.t.run(evidence=self.evidence)
+        failed, out = self.t.run(evidence=self.evidence, start=True)
         self.assertEqual(failed, 3)  # misses: tp; crashes: tp and benign
         ev = json.loads((self.evidence / "crashes.json").read_text(encoding="utf-8"))
         self.assertIn("boom", ev["files"][0]["error"])
@@ -643,9 +666,10 @@ class BaselinePlatform(unittest.TestCase):
 
     def run_check(self, product):
         import datetime as dt
-        import tempfile as _t
         from types import SimpleNamespace
-        d = Path(_t.mkdtemp())
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
         rule = d / "r.yml"
         rule.write_text(f"title: t\nlogsource:\n    product: {product}\n    category: process_creation\n", encoding="utf-8")
         lines = []

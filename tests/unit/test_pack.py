@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,10 +41,13 @@ def sh(root: Path, *args: str) -> None:
 
 
 class PackRepo(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        r = self.root
+    """Each test has its own copy of one repository, which is made once: git is slow at it on Windows."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.made = r = Path(tmp.name) / "repo"
         for d in ("sigma", "sentinelone/linux_a-latest", "content/detections/endpoint", "emulation", "datasets/linux_a",
                   "datasets/linux_b"):
             (r / d).mkdir(parents=True)
@@ -62,9 +66,15 @@ class PackRepo(unittest.TestCase):
         (r / "README.md").write_text("readme\n", encoding="utf-8")
         (r / "owners.json").write_text(json.dumps({"linux_a": [{"username": "jdoe", "name": "Jane Doe"}]}),
                                        encoding="utf-8")
-        sh(r, "init", "-q")
+        sh(r, "init", "-q", "--template=")
         sh(r, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "add", "-A")
         sh(r, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "-q", "-m", "init")
+        sh(r, "gc", "-q")  # a few files to copy, not one for each object
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name) / "repo"
+        shutil.copytree(self.made, self.root)
 
     def tearDown(self):
         self.tmp.cleanup()

@@ -35,4 +35,5 @@ s1_tenant_test:
     tool.exe -o C:\out\x.txt -u w was not taken for a pool. Since the check, stratum+udp
     is gone and the newer pool ports were added.
     The query changed again on 2026-12-23, also after that check: xmrig.exe's config file may
-    have any name, and more than one space may follow -o and --url.
+    have any name, and more than one space may follow -o and --url. Since 2026-12-24 the
+    image path has to end in \xmrig.exe, where the checked query looked for it anywhere.

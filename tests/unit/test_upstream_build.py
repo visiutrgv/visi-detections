@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import yaml
 
@@ -137,6 +138,18 @@ class Real(unittest.TestCase):
         self.assertIn("- [ ] Confirm updates to lookups", x["body"])
         self.assertIn(f"/tree/main/datasets/{XMRIG}", x["body"])
 
+    def test_the_splunk_title_is_the_name_in_the_splunk_file(self):
+        for x in self.m["submissions"]:
+            if x["target"] == "security_content" and x["files"]:
+                self.assertEqual(x["title"], f"New detection: {yaml.safe_load(self.text(x['id'], x['files'][0]['path']))['name']}")
+        self.assertEqual(self.by["security_content/linux_selinux_context_change_on_temp_path"]["title"], "New detection: Linux SELinux Context Change on Temp Path")
+
+    def test_the_selinux_rule_is_held_back_from_splunk_only(self):
+        name = "linux_selinux_context_change_on_temp_path"
+        for target, why in (("security_content", "No report shows attackers using chcon, runcon or setfattr on temp folders"), ("attack_data", "Its detection is held back from Splunk")):
+            self.assertIn(f"held back: {why}", self.by[f"{target}/{name}"]["blocked"][0])
+        self.assertFalse(any("held back" in b for b in self.by[f"sigma/{name}"]["blocked"] + self.by[f"ai-siem/{name}"]["blocked"]))
+
     def test_the_windows_miner_rule_finds_its_splunk_version(self):
         """Its file is named after the title, windows_..., as Splunk wants it."""
         name = "win_xmrig_style_miner_execution"
@@ -175,9 +188,11 @@ class Changed(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def build(self):
+    def build(self, *targets: str):
+        """The submissions by target; name the ones a test looks at, and the others are not built."""
         out = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o"
-        return {x["target"]: x for x in ub.build(self.root, out)["submissions"]}
+        with mock.patch.object(ub, "BUILDERS", {k: v for k, v in ub.BUILDERS.items() if not targets or k in targets}):
+            return {x["target"]: x for x in ub.build(self.root, out)["submissions"]}
 
     def edit(self, path, old, new):
         p = self.root / path
@@ -188,7 +203,7 @@ class Changed(unittest.TestCase):
     def test_an_unscrubbed_recording_is_blocked(self):
         p = self.root / "datasets" / XMRIG / "tp-sysmon_linux.log"
         p.write_bytes(p.read_bytes() + b"<Computer>visi-detect-recorder</Computer>\n")
-        self.assertTrue(any("must be scrubbed" in b for b in self.build()["attack_data"]["blocked"]))
+        self.assertTrue(any("must be scrubbed" in b for b in self.build("attack_data")["attack_data"]["blocked"]))
 
     def test_a_placeholder_author_blocks_every_target(self):
         self.edit(f"sigma/{XMRIG}.yml", "author: Damian Villarreal (VISI)", "author: VISI drafter")
@@ -196,9 +211,9 @@ class Changed(unittest.TestCase):
             self.assertIn("the rule has no named author", x["blocked"])
 
     def test_a_changed_rule_changes_the_hash(self):
-        before = self.build()
+        before = self.build("sigma")
         self.edit(f"sigma/{XMRIG}.yml", "level: high", "level: medium")
-        self.assertNotEqual(before["sigma"]["sha256"], self.build()["sigma"]["sha256"])
+        self.assertNotEqual(before["sigma"]["sha256"], self.build("sigma")["sigma"]["sha256"])
 
     def test_ai_drafted_rules_say_so_and_mentions_are_broken(self):
         p = self.root / "sigma" / f"{XMRIG}.yml"
@@ -206,6 +221,37 @@ class Changed(unittest.TestCase):
         b = self.build()
         self.assertIn("first drafted with Claude", b["sigma"]["body"])
         self.assertNotIn("@octocat", b["sigma"]["body"])
+
+    def dataset(self, **fields):
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        doc = {**yaml.safe_load(p.read_text(encoding="utf-8")), **fields}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+
+    def test_the_reference_box_is_ticked_only_when_a_person_checked_each(self):
+        content = yaml.safe_load((self.root / f"content/detections/endpoint/{XMRIG}.yml").read_text(encoding="utf-8"))
+        checked = {"by": "Jane Doe", "date": "2026-12-24", "references": content["references"]}
+
+        def built(value):
+            self.dataset(references_checked=value)
+            x = self.build("security_content")["security_content"]
+            self.assertEqual(x["blocked"], [])
+            return "- [x] Verified references match analytic." in x["body"], "- [ ] Verified references match analytic." in x["body"], x["notes"]
+
+        self.assertEqual(built(checked), (True, False, []))
+        for bad, why in ((None, "nobody has recorded"), ({**checked, "references": content["references"][1:]}, f"does not have {content['references'][0]}"), (True, "must have by, date and references"),
+                         ({**checked, "by": ""}, "must have by")):
+            ticked, unticked, notes = built(bad)
+            self.assertEqual((ticked, unticked, len(notes)), (False, True, 1))
+            self.assertIn(why, notes[0])
+
+    def test_a_rule_held_back_is_blocked_for_that_target(self):
+        self.dataset(upstream_hold={"security_content": "The owner decides."})
+        b = self.build()
+        self.assertEqual(b["security_content"]["blocked"], ["held back: The owner decides."])
+        self.assertEqual(b["attack_data"]["blocked"], [])
+        for bad in ({"splunk": "x"}, "x", {"sigma": ""}):
+            self.dataset(upstream_hold=bad)
+            self.assertIn("upstream_hold in dataset.yml must be", self.build("sigma")["sigma"]["blocked"][0])
 
     def drop_tenant_test(self, result=None):
         p = self.root / "datasets" / XMRIG / "dataset.yml"
@@ -218,16 +264,16 @@ class Changed(unittest.TestCase):
 
     def test_without_a_tenant_test_sentinelone_says_it_is_untested(self):
         self.drop_tenant_test()
-        self.assertIn("has not been run on a SentinelOne tenant", self.build()["ai-siem"]["body"])
+        self.assertIn("has not been run on a SentinelOne tenant", self.build("ai-siem")["ai-siem"]["body"])
 
     def test_a_failed_tenant_test_blocks_sentinelone(self):
         self.drop_tenant_test("fail")
-        self.assertIn("the query failed its test on a SentinelOne tenant", self.build()["ai-siem"]["blocked"])
+        self.assertIn("the query failed its test on a SentinelOne tenant", self.build("ai-siem")["ai-siem"]["blocked"])
 
     def test_a_sandbox_check_is_described_and_odd_values_are_ignored(self):
         p = self.root / "datasets" / XMRIG / "dataset.yml"
         doc = yaml.safe_load(p.read_text(encoding="utf-8"))
-        before = self.build()["sigma"]["body"]
+        before = self.build("sigma")["sigma"]["body"]
         self.assertIn("No malware was run. Programs", before)
         self.assertNotIn("checked against real malware", before)
         doc["sandbox_check"] = {"date": "2026-12-23", "family": "CoinMiner", "malwarebazaar_sha256": "ab" * 32, "matches": 3, "events": 40, "note": "x"}
@@ -240,12 +286,12 @@ class Changed(unittest.TestCase):
             self.assertIn("No malware was run on the recorder", body, target)
         doc["sandbox_check"] = {"family": "Bad `name` @x", "malwarebazaar_sha256": "nothex", "matches": 3, "events": 40}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
-        body = self.build()["sigma"]["body"]
+        body = self.build("sigma")["sigma"]["body"]
         self.assertIn("matched 3 of the 40 Sysmon events of a sample and its child", body)
         self.assertNotIn("@x", body)
         doc["sandbox_check"] = {"matches": 0, "events": 40}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
-        self.assertNotIn("checked against real malware", self.build()["sigma"]["body"])
+        self.assertNotIn("checked against real malware", self.build("sigma")["sigma"]["body"])
 
     def atomic(self, command="echo one\necho two\n", technique="T1496.001", original=None, body="I added a test.", **more):
         folder = self.root / "upstream" / "atomics" / XMRIG
@@ -260,33 +306,33 @@ class Changed(unittest.TestCase):
     def test_an_atomic_test_their_runner_would_break_is_blocked(self):
         self.assertNotIn("atomic", self.build())
         self.atomic()
-        self.assertEqual(self.build()["atomic"]["blocked"], [])
+        self.assertEqual(self.build("atomic")["atomic"]["blocked"], [])
         bad = ("for i in 1 2; do\necho $i\ndone", "sleep 1 &\necho x", "sleep 1 &\n", "echo a\\nb", "# note\necho x", "echo a # note\necho x",
                "echo a |\ncat", "echo a\n\necho b", "case x in\nx) echo;;\nesac", "f()\n{ echo; }", "cat <<EOF\nx\nEOF")
         for command in bad:
             self.atomic(command)
-            self.assertEqual(len(self.build()["atomic"]["blocked"]), 1, command)
+            self.assertEqual(len(self.build("atomic")["atomic"]["blocked"]), 1, command)
         for command in ("for i in 1 2; do echo $i; done\nsleep 1 & echo x", "echo nothing to do\necho x", "find . -exec ls {} \\;\necho x", "echo '# a'\necho 'b # c'\necho d # e"):
             self.atomic(command)
-            self.assertEqual(self.build()["atomic"]["blocked"], [], command)
+            self.assertEqual(self.build("atomic")["atomic"]["blocked"], [], command)
 
     def test_prerequisites_and_inputs_of_an_atomic_test_are_checked_too(self):
         loop = "for i in 1; do\necho $i\ndone"
         for key in ("prereq_command", "get_prereq_command"):
             self.atomic(dependencies=[{"description": "d", "prereq_command": "true", "get_prereq_command": "true", key: loop}])
-            self.assertIn(f"the {key} of", self.build()["atomic"]["blocked"][0])
+            self.assertIn(f"the {key} of", self.build("atomic")["atomic"]["blocked"][0])
         self.atomic("for i in #{names}; do echo $i; done\necho x", input_arguments={"names": {"default": "a b"}})
-        self.assertEqual(self.build()["atomic"]["blocked"], [])
+        self.assertEqual(self.build("atomic")["atomic"]["blocked"], [])
         self.atomic(auto_generated_guid="b1c0a5e0-0000-4000-8000-000000000000")
-        self.assertIn("auto_generated_guid", self.build()["atomic"]["blocked"][0])
+        self.assertIn("auto_generated_guid", self.build("atomic")["atomic"]["blocked"][0])
 
     def test_an_atomic_test_for_the_wrong_technique_or_with_lab_details_is_blocked(self):
         self.atomic(technique="T1489")
-        self.assertIn("its path says T1496.001", self.build()["atomic"]["blocked"][0])
+        self.assertIn("its path says T1496.001", self.build("atomic")["atomic"]["blocked"][0])
         self.atomic("ping 10.66.1.1")
-        self.assertIn("lab detail", self.build()["atomic"]["blocked"][0])
+        self.assertIn("lab detail", self.build("atomic")["atomic"]["blocked"][0])
         self.atomic(body="Run on labrunner, see https://github.com/visiutrgv/visi-detections.")
-        self.assertIn("the description has a lab detail that must be removed (labrunner)", self.build()["atomic"]["blocked"])
+        self.assertIn("the description has a lab detail that must be removed (labrunner)", self.build("atomic")["atomic"]["blocked"])
 
     def test_a_test_added_to_their_file_is_an_update_that_keeps_theirs(self):
         # Their own tests may use what ours may not: only new ones are held to it.
@@ -294,15 +340,15 @@ class Changed(unittest.TestCase):
         folder = self.atomic(original=theirs)
         old = yaml.safe_dump({"attack_technique": "T1496.001", "atomic_tests": theirs}).encode()
         (folder / "original.yaml").write_bytes(old)
-        x = self.build()["atomic"]
+        x = self.build("atomic")["atomic"]
         self.assertEqual((x["files"][0]["mode"], x["files"][0]["base"], x["blocked"]), ("update", ub.git_blob(old), []))
         self.assertIn("+", x["files"][0]["diff"])
         self.atomic()
-        self.assertIn("changes or removes a test", self.build()["atomic"]["blocked"][0])
+        self.assertIn("changes or removes a test", self.build("atomic")["atomic"]["blocked"][0])
 
     def test_a_rule_elastic_cannot_express_is_blocked_with_the_reason(self):
         self.edit(f"sigma/{XMRIG}.yml", "selection_config_flag:\n        CommandLine|contains", "selection_config_flag:\n        Hashes|contains")
-        x = self.build()["elastic"]
+        x = self.build("elastic")["elastic"]
         self.assertEqual((x["files"], x["blocked"]), ([], ["there is no Elastic version of this rule: no Elastic field for Hashes"]))
 
     def test_the_elastic_text_has_the_counts_of_the_run_and_nothing_else_makes_it_ready(self):
@@ -389,7 +435,7 @@ sys.exit(1 if fails or mode == 'error' else 0)
 
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")
-        self.assertEqual(self.build()["attack_data"]["url"], "https://github.com/splunk/attack_data/pull/1")
+        self.assertEqual(self.build("attack_data")["attack_data"]["url"], "https://github.com/splunk/attack_data/pull/1")
 
 
 if __name__ == "__main__":

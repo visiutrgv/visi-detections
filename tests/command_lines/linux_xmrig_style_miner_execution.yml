@@ -1,0 +1,12 @@
+match:
+  - [/tmp/miner, "./miner -o 192.0.2.1:3333 -u wallet"]
+  - [/tmp/miner, "./miner -o  192.0.2.1:3333 -u wallet"]
+  - [/tmp/miner, "./miner --url=192.0.2.1:3333 --user=wallet"]
+  - [/tmp/miner, "./miner -h ssh"]
+  - [/usr/bin/xmrig, "xmrig --config=/etc/xmrig.conf"]
+  - [/usr/bin/xmrig, "xmrig -c /etc/xmrig.json"]
+no_match:
+  - [/usr/bin/ssh, "ssh -h ssh"]
+  - [/usr/bin/psql, "psql -h ssh-gw"]
+  - [/usr/bin/curl, "curl -o out.txt -u me http://192.0.2.1:80/"]
+  - [/usr/bin/xmrig, "xmrig --version"]

@@ -23,3 +23,19 @@ benign:
 also_recorded:
 - tp-auditd.log
 - benign-auditd.log
+s1_tenant_test:
+  date: '2026-12-24'
+  result: pass
+  by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#192
+  notes: >-
+    Real-time Custom Detection rule on a SentinelOne lab tenant, with the real chcon and
+    runcon and a harmless stand-in named setfattr on a Linux endpoint. All 4 positive events
+    matched and a live alert was raised (chcon -t and chcon --reference, runcon -t, and
+    setfattr on security.selinux). chcon with container_file_t, chcon on a path under /srv,
+    setfattr on a user attribute and chcon --help did not match. Over the 30 days before the
+    test the query matched nothing on that tenant, which has little Linux traffic.
+upstream_hold:
+  security_content: >-
+    No report shows attackers using chcon, runcon or setfattr on temp folders, and the only
+    reference shows another method. The owner decides whether to offer it as a general behavior rule.
+  attack_data: Its detection is held back from Splunk, and a dataset is not offered without one.

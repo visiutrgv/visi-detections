@@ -32,20 +32,46 @@ class Convert(unittest.TestCase):
     def convert(self, product, detection):
         from sigma.collection import SigmaCollection
         from s1_convert import VisiPQ
-        return VisiPQ(anchor=product == "linux").convert(SigmaCollection.from_yaml(rule(product, detection)))[0]
+        return VisiPQ(matchcase=product == "linux").convert(SigmaCollection.from_yaml(rule(product, detection)))[0]
 
     def test_linux_endswith_is_anchored(self):
         q = self.convert("linux", "    s:\n        Image|endswith:\n            - '/sh'\n            - '/bash'\n")
         self.assertIn('tgt.process.image.path matches "(/sh|/bash)$"', q)
         self.assertNotIn("contains", q)
 
-    def test_windows_endswith_stays_contains(self):
+    def test_windows_endswith_is_anchored_and_ignores_case(self):
         q = self.convert("windows", "    s:\n        Image|endswith: '\\xmrig.exe'\n")
-        self.assertNotIn("matches", q)
+        self.assertIn(r'tgt.process.image.path matches "\\\\xmrig\\.exe$"', q)
+        q = self.convert("windows", "    s:\n        Image|endswith: ['\\a.exe', '\\b.exe']\n")
+        self.assertIn(r'tgt.process.image.path matches "(\\\\a\\.exe|\\\\b\\.exe)$"', q)
+
+    def test_startswith_is_anchored(self):
+        self.assertIn('tgt.process.image.path matches "^/tmp/"', self.convert("linux", "    s:\n        Image|startswith: '/tmp/'\n"))
+        self.assertIn(r'tgt.process.image.path matches "^(C:\\\\a|D:\\\\b)"', self.convert("windows", "    s:\n        Image|startswith: ['C:\\a', 'D:\\b']\n"))
+
+    def test_cased_values_keep_their_case(self):
+        q = self.convert("windows", "    s:\n        Image|endswith|cased: ['/Sh', '/Ab']\n        CommandLine|startswith|cased: 'Ab'\n")
+        self.assertIn('tgt.process.image.path matches:matchcase "/Sh$"', q)
+        self.assertIn('tgt.process.image.path matches:matchcase "/Ab$"', q)
+        self.assertIn('tgt.process.cmdline matches:matchcase "^Ab"', q)
 
     def test_several_contains_use_the_list_form(self):
         q = self.convert("linux", "    s:\n        CommandLine|contains:\n            - 'a b'\n            - 'c'\n")
         self.assertIn('tgt.process.cmdline contains ("a b", "c")', q)
+
+    def test_a_literal_wildcard_is_the_character(self):
+        for product in ("linux", "windows"):
+            for modifier, value, regex in (("endswith", r"'a\*b'", r"a\\*b$"), ("endswith", r"' \?'", r" \\?$"), ("startswith", r"'a\*b'", r"^a\\*b"),
+                                           ("endswith", r"['\a\?', '\b']", r"(\\\\a\\?|\\\\b)$"), ("startswith", r"['a\?', 'b']", r"^(a\\?|b)")):
+                with self.subTest(product=product, modifier=modifier, value=value):
+                    q = self.convert(product, f"    s:\n        CommandLine|{modifier}: {value}\n")
+                    self.assertIn(f'tgt.process.cmdline matches "{regex}"', q)
+        q = self.convert("linux", "    s:\n        CommandLine|endswith|cased: 'a\\*b'\n")
+        self.assertIn(r'tgt.process.cmdline matches:matchcase "a\\*b$"', q)
+
+    def test_a_double_backslash_stays_double_in_the_list_form(self):
+        q = self.convert("windows", "    s:\n        CommandLine|contains: ['\\\\\\\\srv\\', 'x']\n")  # \\\\srv\ in the rule
+        self.assertIn(r'tgt.process.cmdline contains ("\\\\srv\\", "x")', q)
 
     def test_linux_regex_is_case_sensitive(self):
         q = self.convert("linux", "    s:\n        CommandLine|re: '\\s-h ssh(\\s|$)'\n")
@@ -130,17 +156,11 @@ class NetworkAndDns(unittest.TestCase):
         self.assertNotIn("matchcase", q)
         self.assertNotIn("contains", q)
 
-    def test_process_startswith_is_unchanged(self):
-        from sigma.collection import SigmaCollection
-        from s1_convert import VisiPQ
-        det = "    s:\n        Image|startswith: '/tmp/'\n"
-        for product in ("linux", "windows"):
-            q, _ = self.render(product, "process_creation", det)
-            self.assertNotIn("matches", q)
-            # the same query as without startswith anchoring
-            linux = product == "linux"
-            old = VisiPQ(anchor=linux, matchcase=linux).convert(SigmaCollection.from_yaml(full_rule(product, "process_creation", det)))
-            self.assertEqual(q, old[0])
+    def test_a_process_rule_on_the_working_directory_is_refused(self):
+        for det in ("    s:\n        CurrentDirectory|startswith: '/tmp/'\n", "    s:\n        - Image: x\n        - CurrentDirectory: '/tmp'\n"):
+            msg = self.refused("linux", "process_creation", det)
+            self.assertIn("CurrentDirectory cannot be converted", msg)
+            self.assertIn("no field for a process's working directory", msg)
 
     def test_network_rules_match_ip_events_only(self):
         # dns and url events carry the process but no direction or port
@@ -161,9 +181,9 @@ class NetworkAndDns(unittest.TestCase):
         self.assertIn('src.process.user contains "svc"', q)
         self.assertNotRegex(q, r"(^|[ (])User ")
 
-    def test_windows_process_rules_are_unchanged(self):
+    def test_windows_process_rule(self):
         q, meta = self.render("windows", "process_creation", "    s:\n        Image|endswith: '\\xmrig.exe'\n")
-        self.assertIn('tgt.process.image.path contains "\\\\xmrig.exe"', q)
+        self.assertIn(r'tgt.process.image.path matches "\\\\xmrig\\.exe$"', q)
         self.assertEqual(meta["performance_impact"], "Low - string matching on process events.")
 
     def test_fields_without_a_mapping_are_refused_by_name(self):

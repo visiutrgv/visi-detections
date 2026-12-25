@@ -1,0 +1,498 @@
+# What reviews of our rules taught us. README.md here says what each field means.
+# Entries are in the order learned; add new ones at the end.
+- id: query-only-file
+  lesson: >-
+    Submit the query file exactly as the platform takes it: for SentinelOne, one line with nothing
+    but the query. Title, Sigma id and credit go in metadata.yaml.
+  why: >-
+    Our first .conf had comment lines above the query, and the Custom Detection rules API answered
+    400: a query cannot contain newlines.
+  stage: convert
+  targets: [ai-siem]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+  learned: 2026-12-23
+  from: maintainer
+- id: converted-meaning
+  lesson: >-
+    Test the converted query, not only the Sigma rule. Each modifier must keep its meaning in the
+    target language: endswith stays anchored, and re stays case-sensitive unless it is re|i. Try a
+    near miss and a wrong-case line.
+  why: >-
+    The SentinelOne backend wrote endswith as contains, so /sh also matched /usr/bin/sha1sum.
+    PowerQuery matches ignores case, so -h ssh also matched -H ssh, while our text said it was
+    case-sensitive.
+  stage: convert
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6472661873
+  learned: 2026-12-23
+  from: maintainer
+- id: template-and-neighbors
+  lesson: >-
+    Keep every section and checkbox of the upstream pull request template, and mark what does not
+    apply with a reason. Put each kind of text in the field that neighboring entries use for it, and
+    copy their version and naming style.
+  why: >-
+    We had removed checklist items, put the tuning note in the purpose field and given a version
+    number where the other -latest folders say latest. The maintainer asked for all three to be put
+    right.
+  stage: submit
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+  learned: 2026-12-23
+  from: maintainer
+- id: feasible-tuning
+  lesson: >-
+    Give only tuning advice the rule can carry out. A rule that fires on single events cannot count
+    or group hits over time: suggest a cool-off or a precise exclusion, and say that counting needs
+    a scheduled or correlation rule.
+  why: >-
+    Our notes advised grouping hits or alerting on two or more in 10 minutes. A SentinelOne
+    real-time rule fires per event and cannot do that. The same mistake was in three rules.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6472661873
+    - https://github.com/Sentinel-One/ai-siem/pull/184#pullrequestreview-6472662006
+  learned: 2026-12-23
+  from: maintainer
+- id: report-indicators
+  lesson: >-
+    When a rule is built on a report, take every name, path and variant of the behavior from that
+    report, or say in the description which ones are left out and why.
+  why: >-
+    The cryptominer rule cited a Trend Micro report but left out four names that the report lists:
+    meminitsrv, hezb, bashirc and crypto-pool.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+  learned: 2026-12-23
+  from: maintainer
+- id: evidence-per-system
+  lesson: >-
+    Compare several public reports, and name each variant with its source. Check that a path or name
+    was reported for the operating system the rule covers, and call a branch that goes further
+    unreported.
+  why: >-
+    The Linux rule presented .pyp as seen on Linux, but public reports show it on Windows only. It
+    also named the .sysinfo file of one vendor and not the .npl file another vendor reported.
+  stage: write
+  targets: [all]
+  check: single-reference
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6472661696
+  learned: 2026-12-23
+  from: maintainer
+- id: option-grammar
+  lesson: >-
+    When a regex skips over a program's options, allow only those that keep the behavior, in each
+    form the program takes: attached value, separate value and combined letters. Test each form, for
+    example -W ignore, -Wignore and -uB.
+  why: >-
+    The Python rule first missed python3 -W ignore script. Later its exclusions of -c and -m knew
+    only the form with a space, so -cpass, -mhttp.server and -Im still matched.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6472661696
+    - https://github.com/elastic/detection-rules/pull/7416#discussion_r5040366412
+  learned: 2026-12-23
+  from: maintainer
+- id: honest-testing-note
+  lesson: >-
+    Say what was tested, where, and with how many commands, events and alerts, which are different
+    numbers. Say as plainly what was not tested and which edits came after the test. Update the note
+    when someone else tests the rule.
+  why: >-
+    Merged text still said not yet tested after a maintainer had tested the rule, and one note said
+    13 test commands where 6 commands had given 13 events. The plain statement that a rule had not
+    fired on live Windows was welcomed.
+  stage: submit
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6472661696
+    - https://github.com/Sentinel-One/ai-siem/pull/184#pullrequestreview-6472662006
+    - https://github.com/Sentinel-One/ai-siem/pull/181#issuecomment-7977779688
+  learned: 2026-12-23
+  from: maintainer
+- id: shared-changelog
+  lesson: >-
+    Pull requests that edit the same shared file conflict as soon as one merges. Refresh the others
+    right after each merge, and keep the commit's own title when a branch is squashed.
+  why: >-
+    Each merge in ai-siem left our other pull requests in conflict in CHANGELOG.md. After a rebase,
+    three of them were one commit titled as a merge of main, which hid what the change was.
+  stage: submit
+  targets: [ai-siem]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6472661696
+    - https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6476944282
+  learned: 2026-12-23
+  from: maintainer
+- id: verify-tool-arguments
+  lesson: >-
+    Check each flag, scheme and value in the rule against the tool's own source or documentation. Do
+    not carry strings over from older rules unchecked.
+  why: >-
+    Two miner rules looked for a stratum over UDP scheme taken from older rules. XMRig does not
+    accept it, as the maintainer showed from its source.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6472661873
+  learned: 2026-12-23
+  from: maintainer
+- id: current-value-lists
+  lesson: >-
+    Take lists of ports, domains or names from a current source and say how old they are. Each value
+    you add brings its own legitimate users: list them as false positives in the same change.
+  why: >-
+    The pool port list leaned on old pools. The ports we then added include 9000, which is also the
+    default of MinIO, SonarQube and php-fpm, and our false positives do not say so.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6472661873
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6476960817
+  learned: 2026-12-23
+  from: maintainer
+- id: launchers-match-too
+  lesson: >-
+    A rule on the command line alone also matches the programs that launch the command, such as
+    sudo, nohup, systemd-run and runuser. Expect several events for one action, count them in the
+    tests, and say so in the tuning note.
+  why: >-
+    In a tenant test, the sudo and systemd-run processes that started each miner stand-in matched as
+    well as the stand-in. Our note named only nohup and runuser.
+  stage: write
+  targets: [all]
+  platforms: [linux]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6472661873
+  learned: 2026-12-23
+  from: maintainer
+- id: multi-call-binaries
+  lesson: >-
+    Applets and links change the reported program: BusyBox runs killall as /bin/busybox, and
+    Debian's pkill is a link to pgrep. For each command in the rule, cover those images with a
+    condition on the first word of the command line, or on the word after busybox.
+  why: >-
+    The process purge rule missed killall run as a BusyBox applet, through a link or as busybox
+    killall. On Debian pkill is reported with the image pgrep, so a condition on the image alone
+    misses it. We found both, and a maintainer confirmed them.
+  stage: write
+  targets: [all]
+  platforms: [linux]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/187#pullrequestreview-6486955459
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+  learned: 2026-12-23
+  from: own-test
+- id: regex-backtracking
+  lesson: >-
+    Write a repeated group in a regex so that each word can match in only one way. Two alternatives
+    that both accept the same option make the time double with every repeat.
+  why: >-
+    The first regex that skipped Python's options could read -Wa in two ways. A crafted command line
+    with a few dozen of them would have kept the engine busy without end. We found it in our own
+    review.
+  stage: write
+  targets: [all]
+  check: regex-backtracking
+  source:
+    - https://github.com/visiutrgv/visi-detections/commit/eb8fbe33415fbbfb191374e5bccb5bd636d93819
+  learned: 2026-12-23
+  from: own-test
+- id: command-position
+  lesson: >-
+    Match a common word such as kill only where a shell or the system runs it, not as text after
+    echo, grep or pgrep -f. For a rare command use a simple boundary pattern and list such text as a
+    false positive: working out how a shell runs it loses real forms.
+  why: >-
+    Substring conditions made pgrep -f 'pkill xmrig' count as killing a process. For the rare
+    vmware -v the opposite failed: a regex for command position missed it after ssh, chroot, a
+    redirect or timeout -s KILL, which a simple boundary finds.
+  stage: write
+  targets: [all]
+  platforms: [linux]
+  check: shell-variants
+  source:
+    - https://github.com/elastic/detection-rules/pull/7415#discussion_r5040328077
+    - https://github.com/Sentinel-One/ai-siem/pull/191
+  learned: 2026-12-24
+  from: bot
+- id: shell-builtins
+  lesson: >-
+    A shell runs its builtins (kill, echo, test, ulimit) with no process of that name. If the rule
+    looks for such a command, add a branch for the command line of sh, bash and dash, or list the
+    gap as not covered.
+  why: >-
+    The rule looked for the program kill, so sh -c 'kill $(pgrep xmrig)' was missed: the shell did
+    the killing itself.
+  stage: write
+  targets: [all]
+  platforms: [linux]
+  check: shell-builtin
+  source:
+    - https://github.com/elastic/detection-rules/pull/7415#discussion_r5040328115
+  learned: 2026-12-24
+  from: bot
+- id: program-by-file-name
+  lesson: >-
+    Identify a program by its file name, not by the folder it is in. A folder in a list of program
+    names lets every file in that folder pass as the program.
+  why: >-
+    A branch for Python under the .pyp folder accepted any executable there, so .pyp/node counted as
+    Python.
+  stage: write
+  targets: [all]
+  check: folder-as-program
+  source:
+    - https://github.com/elastic/detection-rules/pull/7416#discussion_r5040366366
+  learned: 2026-12-24
+  from: bot
+- id: user-folder-filters
+  lesson: >-
+    Never filter out a whole folder that an ordinary user can write to, such as ~/.cache, ~/.local,
+    /tmp or AppData: the attacker can write there too. Narrow the filter to one tool, or keep the
+    match and list the false positive.
+  why: >-
+    A filter for personal tools hid python3 running a payload straight from ~/.cache.
+  stage: write
+  targets: [all]
+  check: user-folder-filter
+  source:
+    - https://github.com/elastic/detection-rules/pull/7416#discussion_r5040366443
+  learned: 2026-12-24
+  from: bot
+- id: elastic-idioms
+  lesson: >-
+    In an Elastic rule, name the event actions of every data source it claims, as existing rules for
+    several sources do (SentinelOne needs executed and process_started). Match a single flag in
+    process.args, not with a regex on the whole line.
+  why: >-
+    Three rules claimed SentinelOne data but listed only the event actions of other sources, so they
+    could not fire on it. A fourth tested for -v with a regex where process.args holds each argument
+    by itself.
+  stage: convert
+  targets: [elastic]
+  source:
+    - https://github.com/elastic/detection-rules/pull/7417#discussion_r5040406895
+    - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+  learned: 2026-12-24
+  from: bot
+- id: attacker-chosen-details
+  lesson: >-
+    Do not require a detail the attacker can change freely, such as a file name or extension, unless
+    the tool itself insists on it.
+  why: >-
+    The rules wanted a .json config file, but XMRig reads its config from a file with any name.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/elastic/detection-rules/pull/7417#discussion_r5040406929
+  learned: 2026-12-24
+  from: bot
+- id: verify-review-claims
+  lesson: >-
+    Test a reviewer's technical claim on the real engine before acting on it, above all a bot's.
+    Answer with the versions tested, and still fix the part of the comment that is right.
+  why: >-
+    A bot said three times that EQL regexes do not support \s and \S. They do: our lines match on
+    Elasticsearch 8.19 and 9.5. The same comments were right about repeated spaces and narrow shell
+    boundaries.
+  stage: reply
+  targets: [all]
+  source:
+    - https://github.com/elastic/detection-rules/pull/7417#discussion_r5040406970
+    - https://github.com/elastic/detection-rules/pull/7418#discussion_r5040454227
+    - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+  learned: 2026-12-24
+  from: own-test
+- id: option-spacing
+  lesson: >-
+    In a regex, write \s+ between a command, its options and their values, never one literal space.
+  why: >-
+    The miner regexes wanted one space after -o and --url, so the same command with two spaces was
+    missed.
+  stage: write
+  targets: [all]
+  check: single-space
+  source:
+    - https://github.com/elastic/detection-rules/pull/7418#discussion_r5040454227
+  learned: 2026-12-24
+  from: bot
+- id: waiting-is-not-passing
+  lesson: >-
+    No failed check does not mean the checks passed: for a new contributor the project's own tests
+    wait for approval. Run them locally and say so. A workflow that fails before any job starts, in
+    a pull request that touches no workflow, is not ours to fix.
+  why: >-
+    The unit tests of Elastic, SigmaHQ, Splunk, Atomic Red Team and MISP had not run on our pull
+    requests, which showed no failure. Two startup failures had nothing to do with our files.
+  stage: submit
+  targets: [all]
+  source:
+    - https://github.com/elastic/detection-rules/pull/7417
+    - https://github.com/redcanaryco/atomic-red-team/pull/3543
+    - https://github.com/splunk/security_content/pull/4537
+  learned: 2026-12-24
+  from: own-test
+- id: review-follow-up
+  lesson: >-
+    Apply an accepted fix to every rule with the same fault and to every target that holds a copy,
+    merged ones too. Push it before or with the reply that promises it, and say that earlier tenant
+    tests do not cover it.
+  why: >-
+    A maintainer had to repeat the same point on the next pull requests. Fixes from the Elastic
+    review reached SigmaHQ and Splunk but not the merged SentinelOne files, and one reply promised a
+    fix that was not pushed.
+  stage: reply
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/183#pullrequestreview-6472661873
+    - https://github.com/visiutrgv/visi-detections/pull/42
+    - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+  learned: 2026-12-24
+  from: own-test
+- id: shell-boundaries
+  lesson: >-
+    A regex for a command inside a shell line must accept every shell boundary on both sides: space,
+    ; & | ( ) { }, backtick, quotes, start and end of the line. $(cmd), cmd|grep and cmd&&next are
+    ordinary ways to run it.
+  why: >-
+    The ESXi check rule missed v=$(vmware -v) and vmware -v|grep -q ESXi. A maintainer and a bot
+    reported it separately. On a host with no vmware program, the shell's command line is the only
+    event to match.
+  stage: write
+  targets: [all]
+  platforms: [linux]
+  check: shell-variants
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/191#pullrequestreview-6501482087
+    - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+  learned: 2026-12-24
+  from: maintainer
+- id: same-name-products
+  lesson: >-
+    Before calling a command suspicious by its name, look for products that install a program with
+    that name on the same system, and list them as false positives.
+  why: >-
+    We had written that Linux has no vmware command outside ESXi. VMware Workstation installs
+    /usr/bin/vmware on Linux desktops.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/191#pullrequestreview-6501482087
+  learned: 2026-12-24
+  from: maintainer
+- id: relative-paths
+  lesson: >-
+    A folder in a command line condition misses a relative path after cd. Add a branch on the
+    working directory if every target has that field; if not, write the gap under what is not
+    covered.
+  why: >-
+    cd /tmp/x && chcon -t bin_t ./drop runs chcon with no /tmp in its command line, and the rule's
+    list of what it does not cover left that out.
+  stage: write
+  targets: [all]
+  check: relative-path
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/192#pullrequestreview-6501482336
+  learned: 2026-12-24
+  from: maintainer
+- id: attack-tags
+  lesson: >-
+    Give each branch the ATT&CK technique it shows. Use ids from the newest release, and tag every
+    tactic each technique belongs to. Defense Evasion is gone since v19: use attack.stealth or
+    attack.defense-impairment, and T1685 for T1562.001.
+  why: >-
+    SigmaHQ's validators read the newest ATT&CK release, and refused a rule tagged
+    attack.defense-evasion and attack.t1562.001. Earlier, a maintainer pointed out that a branch
+    that stops a service also shows T1489.
+  stage: write
+  targets: [all]
+  check: attack-tags
+  source:
+    - https://github.com/SigmaHQ/pySigma-validators-sigmaHQ/blob/main/sigma/validators/sigmahq/tags.py
+    - https://github.com/Sentinel-One/ai-siem/pull/181#pullrequestreview-6471126588
+  learned: 2026-12-24
+  from: own-test
+- id: test-lines-first
+  lesson: >-
+    Before a rule is offered, write match and no_match command lines for each branch in
+    tests/command_lines/, with sh -c forms and near misses, and run tools/rule_check.py on it.
+  why: >-
+    Two reviewers found the same gap in a rule that had no such lines. Its recordings passed,
+    because they held only the one form the emulation used.
+  stage: write
+  targets: [all]
+  check: command-lines
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/191#pullrequestreview-6501482087
+    - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+  learned: 2026-12-24
+  from: own-test
+- id: compare-old-and-new
+  lesson: >-
+    After you tighten or rewrite a regex, run the old and the new one on many real forms of the
+    command and compare. Every true form the old one caught must still match, or the rule says why
+    not. Add the forms to its file in tests/command_lines/.
+  why: >-
+    Our rewrite of the ESXi check passed its test lines but lost 18 real ways to run vmware -v that
+    the old regex caught, such as case x in x) vmware -v, ssh host vmware -v and bash -O extglob -c.
+    Only a comparison of the two showed it.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/191
+  learned: 2026-12-24
+  from: own-test
+- id: open-each-reference
+  lesson: >-
+    Open every reference and check that it shows this behavior, with these programs and paths, before
+    you cite it or copy it to another version. If it shows another method, say so in the description,
+    and look for a source that fits before offering the rule.
+  why: >-
+    Our SELinux rule cited a report on Rekoobe as if that malware ran chcon or runcon on temp folders.
+    The report shows it writing to its own /proc entry, with no process to find. The claim was already
+    merged in another project when we opened the page.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/Sentinel-One/ai-siem/pull/192
+  learned: 2026-12-24
+  from: own-test
+- id: xml-encoded-command-lines
+  lesson: >-
+    Splunk receives the command lines of Sysmon for Linux XML-encoded: > is &gt;, < is &lt; and & is
+    &amp;, while quotes stay. A pattern with one of these characters must accept both forms. Run
+    tools/splunk_lines.py, which tries each line raw and encoded.
+  why: >-
+    Our recordings hold command lines such as vmware -v 2&gt;/dev/null, and Splunk's own searches for
+    this source look for the encoded form. A boundary tested only on the raw text can miss the event.
+  stage: convert
+  targets: [splunk]
+  platforms: [linux]
+  source:
+    - https://github.com/splunk/security_content/blob/f6a6e4210c8d88053c8a3d9c0fcadb25db1213ba/detections/endpoint/linux_stdout_redirection_to_dev_null_file.yml
+  learned: 2026-12-24
+  from: own-test
+- id: bracketed-finding-message
+  lesson: >-
+    In a Splunk finding message, put each field in brackets and quote the whole message in single
+    quotes, as in '[$process_name$] ran on [$dest$] with [$process$].'
+  why: >-
+    A reviewer of security_content asked for the bracket notation they had agreed on, and for single
+    quotes around the string so that the $ signs cause no trouble. Our older files have neither.
+  stage: convert
+  targets: [splunk]
+  source:
+    - https://github.com/splunk/security_content/pull/4481#discussion_r4849953582
+  learned: 2026-12-24
+  from: maintainer
