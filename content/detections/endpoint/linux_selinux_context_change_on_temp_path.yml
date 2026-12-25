@@ -20,7 +20,7 @@ search: |-
                 Processes.process = "*security.selinux*"
             )
         )
-        AND Processes.process IN ("*/tmp/*", "*/var/tmp/*", "*/dev/shm/*")
+        AND Processes.process IN ("*/tmp/*", "*/dev/shm/*")
         AND NOT Processes.process IN ("*container_file_t*", "*svirt_sandbox_file_t*")
       BY Processes.action Processes.dest Processes.original_file_name
          Processes.parent_process Processes.parent_process_exec Processes.parent_process_guid
@@ -52,7 +52,7 @@ intermediate_findings:
         - field: dest
           type: system
           score: 30
-          message: '[$process_name$] was run on [$dest$] to change an SELinux context on a path in a temp folder, with the command line [$process$].'
+          message: '[$process_name$] was run on [$dest$] to set an SELinux context, with a temp folder path in the command line [$process$].'
 threat_objects:
     - field: process_name
       type: process_name

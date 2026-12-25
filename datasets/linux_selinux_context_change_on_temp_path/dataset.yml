@@ -34,3 +34,8 @@ s1_tenant_test:
     setfattr on security.selinux). chcon with container_file_t, chcon on a path under /srv,
     setfattr on a user attribute and chcon --help did not match. Over the 30 days before the
     test the query matched nothing on that tenant, which has little Linux traffic.
+upstream_hold:
+  security_content: >-
+    No report shows attackers using chcon, runcon or setfattr on temp folders, and the only
+    reference shows another method. The owner decides whether to offer it as a general behavior rule.
+  attack_data: Its detection is held back from Splunk, and a dataset is not offered without one.

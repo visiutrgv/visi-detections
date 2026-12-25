@@ -28,6 +28,7 @@ manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
                  changelog     inserted under "## [Unreleased]" of path
   sha256    of everything above: an approval in TIP is for this hash only
   blocked   reasons it cannot be offered yet, in plain words (empty: ready)
+  notes     what the approver should know that blocks nothing, in plain words
   needs     keys of the conditions TIP checks or asks the approver about:
             splunk_test, attack_data_merged, splunk_agreement, s1_tenant, agpl,
             elastic_cla, elastic_data
@@ -43,6 +44,16 @@ so every rule has one; tools/elastic_test.py runs it on a real Elasticsearch, an
 a rule is only ready with that result and Elastic's own tests.
 A rule a target does not want (for example one that SigmaHQ already covers) is
 listed as blocked with the reason, so nothing is left out without saying so.
+
+A person can set two fields for this in datasets/<rule>/dataset.yml:
+  upstream_hold:            # {target key: why}: blocked for that target until the entry is removed
+    security_content: No public report shows this behavior; the owner decides.
+  references_checked:       # someone opened each of these and saw this behavior there, with these programs and paths
+    by: Jane Doe
+    date: 2026-12-24
+    references: [https://example.org/report]
+Splunk's checklist item "Verified references match analytic" is ticked only when references_checked
+names every reference of the Splunk file, so a reference added later unticks it.
 """
 
 from __future__ import annotations
@@ -235,7 +246,7 @@ class Submission:
     def __init__(self, target: str, rule: Rule, title: str):
         self.id = f"{target}/{rule.name}"
         self.target, self.rule, self.title = target, rule, title
-        self.body, self.files, self.blocked, self.needs = "", [], [], []
+        self.body, self.files, self.blocked, self.needs, self.notes = "", [], [], [], []
         self.original: tuple[str, bytes] | None = None  # (path upstream, the file an update changes)
 
     def add(self, path: str, data: str | bytes, mode: str = "add"):
@@ -259,7 +270,7 @@ class Submission:
             "branch": f"visi/{self.rule.name.replace('_', '-')}", "title": self.title, "body": self.body, "files": files,
         }
         digest = hashlib.sha256(json.dumps(core, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-        return {**core, "sha256": digest, "blocked": self.blocked, "needs": self.needs, "url": None}
+        return {**core, "sha256": digest, "blocked": self.blocked, "notes": self.notes, "needs": self.needs, "url": None}
 
 
 # ---------------------------------------------------------------- the targets
@@ -328,6 +339,19 @@ def attack_data(r: Rule) -> Submission:
     return s
 
 
+def unchecked_references(r: Rule, references: list[str]) -> str | None:
+    """Why nobody can say that the references show this behavior, or None when a person checked each (references_checked in dataset.yml)."""
+    said = r.dataset.get("references_checked")
+    if said is None:
+        return "nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+    if not isinstance(said, dict) or not plain(said.get("by")) or not said.get("date") or not isinstance(said.get("references"), list):
+        return "references_checked in dataset.yml must have by, date and references"
+    left = [x for x in references if x not in said["references"]]
+    if not references or left:
+        return f"references_checked in dataset.yml does not have {', '.join(left)}" if left else "the Splunk version has no references"
+    return None
+
+
 def security_content(r: Rule) -> Submission:
     s = Submission("security_content", r, f"New detection: {r.title}")
     s.needs = ["splunk_agreement", "attack_data_merged", "splunk_test"]
@@ -353,6 +377,10 @@ def security_content(r: Rule) -> Submission:
         s.blocked.append("the Splunk file is not in the form the builder expects (status, or the test's data path)")
     path = r.content.relative_to(r.root / "content").as_posix()
     s.add(path, text)
+    s.title = f"New detection: {plain(doc.get('name')) or r.title}"  # Splunk's name for it, not our Sigma title
+    unchecked = unchecked_references(r, [str(x) for x in doc.get("references") or []])
+    if unchecked:
+        s.notes.append(f"\"Verified references match analytic\" is not ticked: {unchecked}")
     s.body = "\n".join([
         "### Details",
         "",
@@ -374,7 +402,7 @@ def security_content(r: Rule) -> Submission:
         "- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️",
         "- [x] Validated SPL logic.",
         "- [x] Validated tags, description, and how to implement.",
-        "- [x] Verified references match analytic.",
+        f"- [{' ' if unchecked else 'x'}] Verified references match analytic.",
         "- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)",
         "",
         r.credit(),
@@ -668,6 +696,16 @@ BUILDERS = {"sigma": sigmahq, "attack_data": attack_data, "security_content": se
 DUPE_TARGET = {"sigma": "sigma", "security_content": "splunk", "ai-siem": "s1", "elastic": "elastic"}
 
 
+def held(r: Rule, target: str) -> list[str]:
+    """Why a person holds the rule back from a target (upstream_hold in dataset.yml)."""
+    hold = r.dataset.get("upstream_hold")
+    if hold is None:
+        return []
+    if not isinstance(hold, dict) or not set(hold) <= set(TARGETS) or not all(isinstance(x, str) and plain(x) for x in hold.values()):
+        return [f"upstream_hold in dataset.yml must be {{target: reason}}, with targets from {', '.join(TARGETS)}"]
+    return [f"held back: {plain(hold[target])}"] if target in hold else []
+
+
 def common_blocks(r: Rule) -> list[str]:
     out = []
     if not RULE_NAME.match(r.name):
@@ -859,7 +897,7 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
             s = make(r)
             if s is None:
                 continue
-            s.blocked[:0] = common_blocks(r)
+            s.blocked[:0] = held(r, target) + common_blocks(r)
             if s.original:
                 # The overlap is the point of an update; what matters is that their file is still the one it changes.
                 # Only SigmaHQ is cloned here; for Atomic Red Team, TIP makes this check right before it opens the pull request.
@@ -904,6 +942,8 @@ def main() -> int:
     m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check, elastic_clone=args.elastic_check, elastic_results=results)
     for x in m["submissions"]:
         print(f"{x['id']:<62} {x['url'] or ('blocked: ' + '; '.join(x['blocked']) if x['blocked'] else 'ready')}")
+        for note in x["notes"]:
+            print(f"{'':<62} note: {note}")
     return 0
 
 

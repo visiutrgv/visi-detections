@@ -137,6 +137,18 @@ class Real(unittest.TestCase):
         self.assertIn("- [ ] Confirm updates to lookups", x["body"])
         self.assertIn(f"/tree/main/datasets/{XMRIG}", x["body"])
 
+    def test_the_splunk_title_is_the_name_in_the_splunk_file(self):
+        for x in self.m["submissions"]:
+            if x["target"] == "security_content" and x["files"]:
+                self.assertEqual(x["title"], f"New detection: {yaml.safe_load(self.text(x['id'], x['files'][0]['path']))['name']}")
+        self.assertEqual(self.by["security_content/linux_selinux_context_change_on_temp_path"]["title"], "New detection: Linux SELinux Context Change on Temp Path")
+
+    def test_the_selinux_rule_is_held_back_from_splunk_only(self):
+        name = "linux_selinux_context_change_on_temp_path"
+        for target in ("security_content", "attack_data"):
+            self.assertIn("held back: No report shows attackers using chcon, runcon or setfattr on temp folders", self.by[f"{target}/{name}"]["blocked"][0])
+        self.assertFalse(any("held back" in b for b in self.by[f"sigma/{name}"]["blocked"] + self.by[f"ai-siem/{name}"]["blocked"]))
+
     def test_the_windows_miner_rule_finds_its_splunk_version(self):
         """Its file is named after the title, windows_..., as Splunk wants it."""
         name = "win_xmrig_style_miner_execution"
@@ -206,6 +218,37 @@ class Changed(unittest.TestCase):
         b = self.build()
         self.assertIn("first drafted with Claude", b["sigma"]["body"])
         self.assertNotIn("@octocat", b["sigma"]["body"])
+
+    def dataset(self, **fields):
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        doc = {**yaml.safe_load(p.read_text(encoding="utf-8")), **fields}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+
+    def test_the_reference_box_is_ticked_only_when_a_person_checked_each(self):
+        content = yaml.safe_load((self.root / f"content/detections/endpoint/{XMRIG}.yml").read_text(encoding="utf-8"))
+        checked = {"by": "Jane Doe", "date": "2026-12-24", "references": content["references"]}
+
+        def built(value):
+            self.dataset(references_checked=value)
+            x = self.build()["security_content"]
+            self.assertEqual(x["blocked"], [])
+            return "- [x] Verified references match analytic." in x["body"], "- [ ] Verified references match analytic." in x["body"], x["notes"]
+
+        self.assertEqual(built(checked), (True, False, []))
+        for bad, why in ((None, "nobody has recorded"), ({**checked, "references": content["references"][1:]}, f"does not have {content['references'][0]}"), (True, "must have by, date and references"),
+                         ({**checked, "by": ""}, "must have by")):
+            ticked, unticked, notes = built(bad)
+            self.assertEqual((ticked, unticked, len(notes)), (False, True, 1))
+            self.assertIn(why, notes[0])
+
+    def test_a_rule_held_back_is_blocked_for_that_target(self):
+        self.dataset(upstream_hold={"security_content": "The owner decides."})
+        b = self.build()
+        self.assertEqual(b["security_content"]["blocked"], ["held back: The owner decides."])
+        self.assertEqual(b["attack_data"]["blocked"], [])
+        for bad in ({"splunk": "x"}, "x", {"sigma": ""}):
+            self.dataset(upstream_hold=bad)
+            self.assertIn("upstream_hold in dataset.yml must be", self.build()["sigma"]["blocked"][0])
 
     def drop_tenant_test(self, result=None):
         p = self.root / "datasets" / XMRIG / "dataset.yml"
