@@ -12,7 +12,7 @@ WIN_STORAGE=${WIN_STORAGE:-ssd-thin}
 WIN_MEM_MB=4096
 MEM_KEEP_MB=${MEM_KEEP_MB:-8192}      # memory that must stay available on pve after a host starts
 POOL_MAX_PCT=${POOL_MAX_PCT:-85}      # how full the thin pool may be if a host fills its whole disk
-SLICE=${SLICE:-1048576}               # bytes of an hourly file per call: the guest agent's answers have a size limit
+SLICE=${SLICE:-524288}   # bytes of an hourly file per call. With 1 MiB the answer takes longer than Proxmox waits (2026-12-25)
 CHECK_URL=${CHECK_URL:-http://10.66.0.175/}   # base-web-01, for the setup's check that connections are logged
 CLOCK_MAX_S=120                       # how far a host's clock may be from pve's
 WIN_KIT="$HERE/windows"
@@ -362,7 +362,7 @@ win_identity() {  # win_identity <vmid> <name>: what collect.py must scrub; valu
   { if [ -f "$file" ]; then cat "$file"; fi; printf '%s\n' "$new"; } | sort -u > "$file.new" && mv "$file.new" "$file"
 }
 
-win_slice() {  # win_slice <vmid> <file> <offset> <to>: one piece of it. On a busy pve an answer can come too late (2026-12-25)
+win_slice() {  # win_slice <vmid> <file> <offset> <to>: one piece of it, asked for again when the answer comes too late
   local try
   for try in 1 2 3; do
     if win_out "$1" b64 "$2" "$3" "$SLICE" 2>/dev/null | tr -d '\r\n' | base64 -d > "$4.slice"; then
