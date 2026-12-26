@@ -191,6 +191,49 @@ class Folders(Case):
         self.one("error", "/home/<user>/.cache/", self.said("user-folder-filter", d, "selection and not filter", match=[("/usr/bin/python3", "python3 -u /home/u/x")]))
 
 
+class Registry(Case):
+    """registry_set and file_event rules."""
+    REG, FILE = {"product": "windows", "category": "registry_set"}, {"product": "windows", "category": "file_event"}
+
+    def hive(self, detection: dict, condition: str = "all of selection*"):
+        return self.said("registry-hive", detection, condition, "windows", logsource=self.REG)
+
+    def test_a_key_without_its_hive(self):
+        for d in ({"TargetObject|contains": "\\CurrentVersion\\Run\\"}, {"TargetObject|endswith": ["\\Winlogon\\Shell", "\\Winlogon\\Userinit"]}, {"TargetObject|re": r"\\CurrentVersion\\Run(Once)?\\"},
+                  {"TargetObject|re": r"^.*\\Run\\"}, {"TargetObject|contains": "\\MyHKCU\\"}, {"Details|contains": "reg add HKCU\\Software"}):
+            with self.subTest(d):
+                self.assertEqual(self.hive({"selection": d}), [])
+
+    def test_a_hive_that_sysmon_never_writes(self):
+        for d in ({"TargetObject|contains": "HKCU\\Software\\x"}, {"TargetObject|startswith": "HKEY_LOCAL_MACHINE\\x"}, {"TargetObject": "hkcu\\x"}, {"TargetObject|re": r"HKEY_USERS\\.*\\Run"}):
+            with self.subTest(d):
+                self.one("error", "Sysmon never writes " + str(next(iter(d.values()))).split("\\")[0], self.hive({"selection": d}))
+        self.one("error", "Sysmon has HKCR for machine-wide classes only", self.hive({"selection": {"TargetObject|startswith": "HKCR\\ms-settings\\"}}))
+        # in a filter too: it leaves out nothing
+        self.one("error", "Sysmon never writes HKCU", self.hive({"selection": {"TargetObject|contains": "\\Run\\"}, "filter": {"TargetObject|startswith": "HKCU\\"}}, "selection and not filter"))
+
+    def test_the_start_of_the_path(self):
+        for d in ({"TargetObject|startswith": "HKLM\\SOFTWARE\\"}, {"TargetObject": "HKU\\S-1-5-18\\x"}, {"TargetObject|re": r"^HKU\\.*\\Run"}, {"TargetObject|startswith": "\\CurrentVersion\\"}):
+            with self.subTest(d):
+                self.one("error", "must stand at the start of TargetObject", self.hive({"selection": d}))
+        self.assertEqual(self.hive({"selection": {"TargetObject|contains": "\\Run\\"}, "filter": {"TargetObject|startswith": "HKLM\\SOFTWARE\\x"}}, "selection and not filter"), [])
+        self.one("note", "is for one hive only", self.hive({"selection": {"TargetObject|contains": "HKLM\\SYSTEM\\"}}))
+
+    def test_filters_on_a_folder(self):
+        run = {"selection": {"TargetObject|contains": "\\Run\\"}}
+        self.one("error", "a filter on Details leaves out everything the rule finds in", self.said("user-folder-filter", {**run, "filter": {"Details|contains": "\\AppData\\"}}, "selection and not filter", "windows", logsource=self.REG))
+        self.assertEqual(self.said("user-folder-filter", {**run, "filter": {"Details|startswith": "C:\\Program Files\\"}}, "selection and not filter", "windows", logsource=self.REG), [])
+        script = {"selection": {"TargetFilename|endswith": [".vbs", ".bat"]}}
+        self.one("error", "a filter on TargetFilename leaves out everything the rule finds in", self.said("user-folder-filter", {**script, "filter": {"TargetFilename|contains": "\\ProgramData\\"}}, "selection and not filter", "windows", logsource=self.FILE))
+        self.assertEqual(self.said("user-folder-filter", {**script, "filter": {"TargetFilename|startswith": "C:\\Windows\\WinSxS\\"}}, "selection and not filter", "windows", logsource=self.FILE), [])
+
+    def test_a_command_in_the_data(self):
+        self.one("note", "cmd /c", self.said("single-space", {"selection": {"Details|re": r"cmd /c"}}, product="windows", logsource=self.REG))
+
+    def test_no_command_lines_are_wanted(self):
+        self.assertEqual([x for x in self.found({"selection": {"TargetObject|contains": "\\Run\\", "Details|contains": "\\AppData\\"}}, product="windows", logsource=self.REG) if x["severity"] == "error"], [])
+
+
 class Shells(Case):
     def test_a_builtin_without_a_shell(self):
         self.one("note", "a shell runs kill itself", self.said("shell-builtin", {"selection": {"Image|endswith": ["/pkill", "/kill"]}}))

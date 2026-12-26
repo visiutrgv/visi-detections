@@ -14,7 +14,7 @@ Each is tried twice: as it ran, and XML-encoded (> as &gt;, < as &lt;, & as &amp
 which is how the command lines of Sysmon for Linux reach Splunk. The output says which part is wrong.
 
 This reads the few forms of SPL that our searches use. A search with another command, function or
-field is not tested and gets a warning. It is no proof that Splunk runs the search: the wildcards and
+field, or for a rule on other events than process creation, is not tested and gets a warning. It is no proof that Splunk runs the search: the wildcards and
 regular expressions are Python's here, and the CI job on a live Splunk stays the real test.
 """
 
@@ -287,10 +287,11 @@ def rule_of(root: Path) -> dict[Path, str]:
 
 def check(root: Path, name: str, path: Path) -> tuple[list[str], str]:
     """(what is wrong, what was tested) for one rule and its Splunk file."""
-    search = Search(yaml.safe_load(path.read_text(encoding="utf-8"))["search"])
     text = (root / "sigma" / f"{name}.yml").read_text(encoding="utf-8")
-    if (yaml.safe_load(text).get("logsource") or {}).get("category") != "process_creation":
-        raise Unknown("a rule that is not on process creation events")
+    category = (yaml.safe_load(text).get("logsource") or {}).get("category")
+    if category != "process_creation":
+        raise Unknown(f"a rule that is not on process creation events ({category})")
+    search = Search(yaml.safe_load(path.read_text(encoding="utf-8"))["search"])
     tree = et.ec.Query(et.ec.SigmaRule.from_yaml(text)).tree
     lines = et.rule_lines(root, name)
     problems = [f"the {'match' if want else 'no_match'} line {e['CommandLine']!r}: {why}" for e, want in lines if (why := search.problem(e, want))]

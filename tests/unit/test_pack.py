@@ -148,6 +148,12 @@ class PackRepo(unittest.TestCase):
         self.assertIn("Drafted with AI (claude-opus-5-5), tested on the VISI range and approved by jdoe", md)
         self.assertNotIn("·", md)
 
+    def test_a_skipped_baseline_says_why(self):
+        ev = self.root / "ev2"
+        ev.mkdir()
+        (ev / "win_c.json").write_text(json.dumps({"files": [], "baseline": {"status": "skip", "skip_reason": "no Windows baseline yet"}}), encoding="utf-8")
+        self.assertEqual(pack.result_text("win_c", {}, ev)[2], "no Windows baseline yet")
+
     def test_not_run_without_evidence(self):
         md = pack.render_pack_md(self.root, "2026-12-21", None, None)
         self.assertIn("not run", md)

@@ -15,9 +15,9 @@ Each rule is a folder in the layout of
 ## What is converted
 
 Process rules (Linux and Windows), network connection rules (Linux and
-Windows) and DNS query rules (Windows), with the product in lowercase. Any
-other log source fails, as does a
-network or DNS rule that tests a field with no SentinelOne mapping
+Windows), DNS query rules, registry value rules and file creation rules (Windows),
+with the product in lowercase. Any other log source fails, as does a
+rule on one of the last four that tests a field with no SentinelOne mapping
 (`Protocol`, `DestinationHostname`, `SourceIp`, `ProcessGuid`, `QueryStatus`,
 `QueryResults`, or any field outside the drafter's list); the error names the
 field. A process rule that tests `CurrentDirectory` fails too: SentinelOne documents
@@ -34,7 +34,23 @@ the backend's output:
 - Network rules match `event.category="ip"` only. The backend also adds `dns`
   and `url` events, which carry the process but no direction or port, so a
   rule on `Image` or `User` would also match the program's lookups.
-- `User` in a DNS rule is `src.process.user`; the backend leaves it unmapped.
+- `User` in a DNS or registry rule is `src.process.user`; the backend leaves it unmapped.
+- Registry rules match `event.type` "Registry Value Create" and "Registry Value
+  Modified", and file rules "File Creation". The backend writes only `event.category`,
+  which also takes deleted values, new keys and deleted files.
+- `TargetObject` is `registry.keyPath`. Its roots are `MACHINE\` and `USER\<SID>\` where
+  Sysmon writes `HKLM\` and `HKU\<SID>\`, so a value that starts with a hive gets the
+  other name and is anchored to the start of the path. `HKCU` and `HKEY_...` fail,
+  since Sysmon never writes them, and so do `HKCR` and a hive in a regular expression.
+- Sysmon writes every `ControlSet00x` as `CurrentControlSet`. SentinelOne does not say what
+  `registry.keyPath` has there, so look at an event on a tenant before you trust a rule that
+  names it.
+- `Details` is `registry.value`, for text only. SentinelOne documents the field as the
+  value's data and not how it writes a number, binary data or an empty value, so a rule
+  that tests `DWORD (...)`, `QWORD (...)`, `Binary Data` or `(Empty)` fails. Look at such
+  an event on a tenant first.
+- Sysmon logs event 11 for a file that is overwritten too. SentinelOne may report that as
+  "File Modification", which a query on "File Creation" does not find.
 
 ## Testing on a tenant
 

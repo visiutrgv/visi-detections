@@ -4,20 +4,23 @@
 #   pve-baseline.sh create    clone the Debian 13 template three times, provision
 #                             each as a recorder (../recorder-setup.sh) plus a role
 #                             (baseline-setup.sh), and start them for good
+#   pve-baseline.sh create-win [base-win-01|base-win-02]
+#                             the two Windows hosts (windows/pve-win.sh): clones of
+#                             the Windows Server 2025 and Windows 11 templates
 #   pve-baseline.sh status    VM state and the hourly files waiting on each host
 #   pve-baseline.sh collect   pull the hourly files, then build day chunks
 #                             (collect.py) in /var/lib/visi-baseline/
 #
-# The hosts sit on `rangenet` (10.66.0.0/24): no internet, never routed. They
-# are reached only from the lab LXC (CT 170) with the lab's range key, like the
-# recorder (VM 179). They run all the time; nothing on them is an attack.
+# The hosts sit on `rangenet` (10.66.0.0/24): no internet, never routed. The Linux
+# ones are reached only from the lab LXC (CT 170) with the lab's range key, like the
+# recorder (VM 179), the Windows ones only through the QEMU guest agent. They run all the time; nothing on them is an attack.
 
 set -euo pipefail
 TEMPLATE=${TEMPLATE:-9001}
 LAB=${LAB:-170}
 KEY=/opt/visi-detect/secrets/driver/range_key
 HERE=$(cd "$(dirname "$0")" && pwd)
-STATE=/var/lib/visi-baseline
+STATE=${STATE:-/var/lib/visi-baseline}
 # vmid name role ip
 HOSTS="175 base-web-01 web 10.66.0.175
 176 base-build-01 build 10.66.0.176
@@ -31,12 +34,13 @@ https://www.lua.org/ftp/lua-5.4.7.tar.gz
 https://zlib.net/fossils/zlib-1.3.1.tar.gz
 https://www.sqlite.org/2024/sqlite-autoconf-3460100.tar.gz
 https://github.com/libexpat/libexpat/releases/download/R_2_6_4/expat-2.6.4.tar.gz"
+. "$HERE/windows/pve-win.sh"
 
 ssh_to() { echo "ssh -i $KEY -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ConnectTimeout=8 labrunner@$1"; }
 lab() { pct exec "$LAB" -- "$@"; }
 on() { local ip=$1; shift; lab sh -c "$(ssh_to "$ip") $(printf '%q ' "$@")"; }
 wait_ssh() {
-  for _ in $(seq 60); do lab sh -c "$(ssh_to "$1") true" 2>/dev/null && return 0; sleep 5; done
+  for _ in $(seq 60); do lab sh -c "$(ssh_to "$1") 'exit 0'" 2>/dev/null && return 0; sleep 5; done
   echo "  no SSH to $1"; exit 1
 }
 
@@ -97,9 +101,11 @@ status() {
     printf '%s %-14s %-6s %s  ' "$vmid" "$name" "$role" "$(qm status "$vmid" 2>/dev/null | awk '{print $2}')"
     echo "$(on "$ip" sudo -n /usr/local/sbin/visi-base-out list 2>/dev/null </dev/null | wc -l) hourly files waiting"
   done 3<<< "$HOSTS"
+  win_status
 }
 
 collect() {
+  local win=0
   install -d -m 700 "$STATE/raw"
   while read -r vmid name role ip <&3; do
     install -d "$STATE/raw/$name"
@@ -114,12 +120,16 @@ collect() {
       fi
     done
   done 3<<< "$HOSTS"
-  python3 "$HERE/collect.py" --state "$STATE" --hosts "$STATE/hosts.txt"
+  # A Windows host that does not answer never holds back the other hosts' chunks; the run still ends in an error.
+  win_collect || win=1
+  python3 "$HERE/collect.py" --state "$STATE" --hosts "$STATE/hosts.txt" $WIN_LATE
+  return "$win"
 }
 
 case "${1:-}" in
   create) create ;;
+  create-win) create_win "${2:-}" ;;
   status) status ;;
   collect) collect ;;
-  *) echo "usage: $0 create | status | collect"; exit 2 ;;
+  *) echo "usage: $0 create | create-win [host] | status | collect"; exit 2 ;;
 esac

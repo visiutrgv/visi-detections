@@ -36,7 +36,8 @@ import visi_replay  # noqa: E402
 # EventID and EventRecordID) and matches the rule's detection: every `selection*` item must match and
 # no `filter*` item may (the condition itself is not parsed). A selection is a map of
 # Field|contains, Field|endswith, Field|startswith or plain Field (equals), each with one value or a
-# list (any of them), case-insensitive; a list of maps is any of them. Output is in Zircolite's shape
+# list (any of them), case-insensitive; a list of maps is any of them. Output is in Zircolite's shape,
+# with its name for TargetFilename
 # ([{title, id, count, matches: [{row_id, OriginalLogfile, field: value}]}]).
 FAKE_ZIRCOLITE = r'''
 import argparse, json, re, sys, yaml
@@ -93,6 +94,8 @@ for n, line in enumerate(open(a.events, encoding="utf-8"), 1):
         if m:
             fields[tag] = m.group(1)
     if all(sel_matches(x, fields) for x in sels) and not any(sel_matches(x, fields) for x in filters):
+        if "TargetFilename" in fields:
+            fields["TargetFileName"] = fields.pop("TargetFilename")
         hits.append(dict(row_id=n, OriginalLogfile=a.events, **fields))
 out = [{"title": rule["title"], "id": rule.get("id"), "rule_level": rule.get("level"),
         "count": len(hits), "matches": hits}] if hits else []
@@ -147,6 +150,26 @@ def dns_event(image: str, query: str, user: str = "lab-win-01\\labadmin", host: 
         ("QueryName", query), ("QueryStatus", "0"), ("QueryResults", "::ffff:192.0.2.10;"),
         ("Image", image), ("User", user),
     ], host, rid, True)
+
+
+def registry_event(target: str, details: str, image: str = "C:\\Windows\\System32\\reg.exe", user: str = "lab-win-01\\labadmin",
+                   host: str = "lab-win-01", rid: int | None = None, eid: int = 13) -> str:
+    """A Sysmon for Windows event 13 (registry value set), in the field order Sysmon writes. Event 12 (a key or value
+    created or deleted) has the same fields but Details."""
+    data = [("RuleName", "-"), ("EventType", "SetValue" if eid == 13 else "DeleteValue"), ("UtcTime", "2026-12-16 01:00:00.000"),
+            ("ProcessGuid", "{d1df533a-d469-6b22-5f00-000000000300}"), ("ProcessId", "3916"),
+            ("Image", image), ("TargetObject", target), ("Details", details), ("User", user)]
+    return _xml_event(eid, [x for x in data if eid == 13 or x[0] != "Details"], host, rid, True)
+
+
+def file_event(target: str, image: str = "C:\\Windows\\System32\\cmd.exe", user: str = "lab-win-01\\labadmin",
+               host: str = "lab-win-01", rid: int | None = None, windows: bool = True) -> str:
+    """A Sysmon event 11 (file created or overwritten), in the field order Sysmon writes."""
+    return _xml_event(11, [
+        ("RuleName", "-"), ("UtcTime", "2026-12-16 01:00:00.000"),
+        ("ProcessGuid", "{d1df533a-d469-6b22-5f00-000000000300}"), ("ProcessId", "3916"),
+        ("Image", image), ("TargetFilename", target), ("CreationUtcTime", "2026-12-16 01:00:00.000"), ("User", user),
+    ], host, rid, windows)
 
 
 RULE = textwrap.dedent("""\
@@ -215,11 +238,11 @@ class Tree:
         ds.update(dataset or {})
         (d / "dataset.yml").write_text(yaml.safe_dump(ds), encoding="utf-8")
 
-    def chunk(self, name: str, lines: list[str], host: str, start: str, end: str) -> dict:
+    def chunk(self, name: str, lines: list[str], host: str, start: str, end: str, fmt: str = "sysmon_linux") -> dict:
         gz = self.release / name
         gz.write_bytes(gzip.compress(("\n".join(lines) + "\n").encode()))
         return {"path": f"cache/{name}", "url": gz.as_uri(), "sha256": hashlib.sha256(gz.read_bytes()).hexdigest(),
-                "host": host, "format": "sysmon_linux", "start": start, "end": end, "events": len(lines)}
+                "host": host, "format": fmt, "start": start, "end": end, "events": len(lines)}
 
     def manifest(self, chunks: list[dict], hosts=("base-web-01", "base-db-01"), max_matches: int = 0) -> Path:
         m = {"about": "test", "max_matches": max_matches,
@@ -663,7 +686,7 @@ if __name__ == "__main__":
 
 
 class BaselinePlatform(unittest.TestCase):
-    """The baseline is Linux hosts only: a rule for another platform skips it with a reason."""
+    """With Linux hosts only in the baseline, a rule for another platform skips it with a reason."""
 
     def run_check(self, product):
         import datetime as dt
@@ -675,10 +698,13 @@ class BaselinePlatform(unittest.TestCase):
         rule.write_text(f"title: t\nlogsource:\n    product: {product}\n    category: process_creation\n", encoding="utf-8")
         lines = []
 
-        def files():
+        base = sigma_test.Baseline.__new__(sigma_test.Baseline)
+        base.manifest, base.max_matches = d / "manifest.yml", 0
+        base.data = {"chunks": [{"path": "x.gz", "host": "base-web-01", "events": 10, "start": dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc), "end": dt.datetime(2026, 12, 16, 1, tzinfo=dt.timezone.utc), "format": "sysmon_linux"}]}
+
+        def files(product):
             raise AssertionError("no chunk is read for a non-Linux rule")
-        base = SimpleNamespace(manifest=d / "manifest.yml", max_matches=0, files=files,
-                               chunks=[{"path": "x.gz", "host": "base-web-01", "events": 10, "start": dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc), "end": dt.datetime(2026, 12, 16, 1, tzinfo=dt.timezone.utc), "format": "sysmon_linux"}])
+        base.files = files
         return sigma_test.check_baseline("r", rule, {}, base, Path("z"), SimpleNamespace(line=lines.append)), lines
 
     def test_windows_rule_skips_the_linux_baseline(self):
@@ -687,4 +713,5 @@ class BaselinePlatform(unittest.TestCase):
         self.assertEqual(block["status"], "skip")
         self.assertEqual(block["skip_reason"], "no Windows baseline yet")
         self.assertIsNone(block["matches"])
+        self.assertEqual((block["chunks"], block["events"], block["hosts"], block["hours"], block["host_names"]), (0, 0, 0, 0, []))
         self.assertTrue(lines[0].startswith("SKIP r baseline"), lines)

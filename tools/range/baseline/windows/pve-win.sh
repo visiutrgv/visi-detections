@@ -1,0 +1,295 @@
+#!/bin/bash
+# The Windows baseline hosts, for ../pve-baseline.sh, which sources this file
+# (it needs its STATE and HERE). See ../README.md.
+#
+# Both are full clones of a Windows template and are reached only from pve,
+# through the QEMU guest agent: nothing here uses the network or SSH.
+
+# vmid name role ip
+WIN_HOSTS="173 base-win-01 server 10.66.0.173
+174 base-win-02 desktop 10.66.0.174"
+WIN_STORAGE=${WIN_STORAGE:-ssd-thin}
+WIN_MEM_MB=4096
+MEM_KEEP_MB=${MEM_KEEP_MB:-8192}      # memory that must stay available on pve after a host starts
+POOL_MAX_PCT=${POOL_MAX_PCT:-85}      # how full the thin pool may be if a host fills its whole disk
+SLICE=${SLICE:-1048576}               # bytes of an hourly file per call: the guest agent's answers have a size limit
+CHECK_URL=${CHECK_URL:-http://10.66.0.175/}   # base-web-01, for the setup's check that connections are logged
+CLOCK_MAX_S=120                       # how far a host's clock may be from pve's
+WIN_KIT="$HERE/windows"
+WIN_ISO=visi-baseline-win.iso
+ISO_DIR=${ISO_DIR:-/var/lib/vz/template/iso}
+# The same pinned Sysinternals zip as pve-wrecorder.sh
+SYSMON_ZIP=${SYSMON_ZIP:-/root/visi-detections-range/windows/dl/Sysmon.zip}
+SYSMON_SHA256=${SYSMON_SHA256:-7f9a33d68973834b02f0b37409aaf46f1d0b69e5f2ea3b1b5006b48b9da8660c}
+UNFINISHED=   # the VM win_undo has to stop
+WIN_LATE=     # --late <host> for collect.py: hosts whose files did not all come over
+
+# ---------------------------------------------------------------- talking to a host
+agent_out() {  # the JSON of qm guest exec on stdin: prints the output, exits with the command's exit code
+  python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except ValueError:
+    sys.exit("  no answer from the guest agent")
+sys.stdout.write(d.get("out-data", ""))
+sys.stderr.write(d.get("err-data", ""))
+if d.get("out-truncated"):
+    sys.exit("  the guest agent cut the output short; set a smaller SLICE")
+sys.exit(d.get("exitcode", 1) if d.get("exited") else 1)'
+}
+win_out() {  # win_out <vmid> <labbase-out.ps1 arguments>: the collector's only command, logged by the host
+  local vmid=$1; shift
+  qm guest exec "$vmid" --timeout 120 -- powershell -NoProfile -NonInteractive -File C:/ProgramData/LabBase/labbase-out.ps1 "$@" </dev/null | agent_out
+}
+win_ps() {  # win_ps <vmid> <timeout s> <powershell>: setup only, before the baseline begins
+  local enc
+  enc=$(printf '%s' "\$ProgressPreference = 'SilentlyContinue'; $3" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  qm guest exec "$1" --timeout "$2" -- powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand "$enc" </dev/null | agent_out
+}
+win_setup() {  # win_setup <vmid> <timeout s> <first|main> <role> <name> <ip>: 0 when the stage says it is done
+  local out rc=0
+  out=$(win_ps "$1" "$2" "\$cd = (Get-Volume | Where-Object FileSystemLabel -eq 'LAB_BASE' | Select-Object -First 1).DriveLetter; if (-not \$cd) { Write-Output '  no LAB_BASE CD'; exit 1 }; & \"\${cd}:\\base-win-setup.ps1\" -Stage $3 -Role $4 -Name $5 -Ip $6 -CheckUrl '$CHECK_URL'; exit \$LASTEXITCODE" | tr -d '\r') || rc=1
+  printf '%s\n' "$out"
+  [ "$rc" = 0 ] && [[ $out == *labbase-$3-ok* ]] || { echo "  the setup did not finish (stage $3)"; return 1; }
+}
+win_state() {  # win_state <vmid>: the host's own state line and clock_off_s=, how many seconds its UTC is ahead of pve's
+  local before after line utc off=unknown
+  before=$(date -u +%s)
+  line=$(win_out "$1" state | tr -d '\r') || return 1
+  after=$(date -u +%s)
+  if [[ $line =~ utc=([0-9TZ:-]+) ]] && utc=$(date -u -d "${BASH_REMATCH[1]}" +%s); then
+    off=0
+    if [ "$utc" -lt "$before" ]; then off=$((utc - before)); elif [ "$utc" -gt "$after" ]; then off=$((utc - after)); fi
+  fi
+  echo "$line clock_off_s=$off"
+}
+win_clock_ok() {  # win_clock_ok <name> <state line>
+  [[ $2 =~ clock_off_s=-?([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -le "$CLOCK_MAX_S" ] && return 0
+  echo "  $1: its clock is not pve's, so its hours and days would be wrong ($2)"; return 1
+}
+win_check() {  # win_check <name> <state line>: says what is wrong; 1 when the host needs somebody
+  local bad=0
+  # base-build-01's Sysmon was down for a week before anybody saw it.
+  [[ $2 == *sysmon=Running* ]] || { echo "  $1: Sysmon is not running ($2)"; bad=1; }
+  if [[ $2 =~ last_event_min=(-?[0-9]+) ]] && [ "${BASH_REMATCH[1]}" -lt 0 -o "${BASH_REMATCH[1]}" -gt 120 ]; then
+    echo "  $1: no Sysmon event in the last two hours ($2)"; bad=1
+  fi
+  win_clock_ok "$1" "$2" || bad=1
+  [[ "$2 " == *" license=1 "* ]] || { echo "  $1: Windows is not activated, so it shuts down an hour after every start: make the host again (README.md)"; bad=1; }
+  if [[ $2 =~ eval_days=(-?[0-9]+) ]] && [ "${BASH_REMATCH[1]}" -lt 15 ]; then
+    echo "  $1: the Windows evaluation ends in ${BASH_REMATCH[1]} days: make the host again before that (README.md)"
+  fi
+  return "$bad"
+}
+win_wait_agent() {  # win_wait_agent <vmid> <tries, 30 s apart>: the guest agent answers three times in a row
+  local ok=0
+  for _ in $(seq "$2"); do
+    if qm guest exec "$1" --timeout 20 -- cmd /c ver </dev/null >/dev/null 2>&1; then ok=$((ok + 1)); else ok=0; fi
+    [ "$ok" -ge 3 ] && return 0
+    sleep 30
+  done
+  echo "  no steady guest agent in VM $1"; return 1
+}
+win_wait_name() {  # win_wait_name <vmid> [name]: a sysprepped clone restarts once by itself to take its name; wait it out
+  local q out
+  q='$k = "HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName"; $a = (Get-ItemProperty "$k\ActiveComputerName").ComputerName; $p = (Get-ItemProperty "$k\ComputerName").ComputerName; $s = Get-ItemProperty "HKLM:\SYSTEM\Setup"; $u = ((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalSeconds; if ($a -eq $p -and $u -gt 180 -and $s.SystemSetupInProgress -ne 1 -and $s.OOBEInProgress -ne 1) { "settled $a" } else { "waiting $a $p" }'
+  for _ in $(seq 40); do
+    out=$(win_ps "$1" 60 "$q" 2>/dev/null | tr -d '\r' || true)
+    case ${out^^} in "SETTLED ${2^^}"*) echo "  ${out#settled } is up"; return 0 ;; esac
+    sleep 30
+  done
+  echo "  VM $1 did not settle in 20 minutes ($out)"; return 1
+}
+
+# ---------------------------------------------------------------- create-win
+room_for() {  # room_for <name> <memory MB> <disk GB>: refuse rather than starve pve or its thin pool
+  local mem line total used pct
+  mem=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' "${MEMINFO:-/proc/meminfo}")
+  if [ "${mem:-0}" -lt $(($2 + MEM_KEEP_MB)) ]; then
+    echo "  $1 not made: ${mem:-0} MB of memory available on pve, want $(($2 + MEM_KEEP_MB)) ($2 for it, $MEM_KEEP_MB left over)"; return 1
+  fi
+  line=$(pvesm status --storage "$WIN_STORAGE" | awk -v s="$WIN_STORAGE" '$1 == s && $3 == "active" {print $4, $5}')
+  read -r total used <<< "$line"
+  if ! [[ ${total:-} =~ ^[1-9][0-9]*$ && ${used:-} =~ ^[0-9]+$ ]]; then echo "  $1 not made: cannot read how full $WIN_STORAGE is"; return 1; fi
+  pct=$(( (used + $3 * 1048576) * 100 / total ))
+  if [ "$pct" -gt "$POOL_MAX_PCT" ]; then
+    echo "  $1 not made: $WIN_STORAGE could reach $pct% with its $3 GB disk, want at most $POOL_MAX_PCT%"; return 1
+  fi
+  echo "  room for $1: ${mem} MB of memory available, $WIN_STORAGE at most $pct% full with it"
+}
+disk_gb() { qm config "$1" | sed -n 's/^scsi0:.*size=\([0-9]*\)G.*/\1/p'; }
+
+win_iso() {  # the CD both hosts are set up from. No secret on it.
+  local stage f
+  for f in "$SYSMON_ZIP" "$WIN_KIT"/base-win-setup.ps1 "$WIN_KIT"/labbase-{cut,out}.ps1 "$WIN_KIT"/work-{common,server,desktop}.ps1 \
+    "$HERE"/../windows/{visi-sysmon.xml,sysmon-check.ps1}; do
+    [ -s "$f" ] || { echo "  missing: $f"; return 1; }
+  done
+  stage=$(mktemp -d)
+  cp "$WIN_KIT"/*.ps1 "$HERE"/../windows/{visi-sysmon.xml,sysmon-check.ps1} "$stage/"
+  python3 - "$SYSMON_ZIP" "$SYSMON_SHA256" "$stage" <<'PY' || { rm -rf "$stage"; return 1; }
+import hashlib, sys, zipfile
+zpath, want, out = sys.argv[1:]
+got = hashlib.sha256(open(zpath, "rb").read()).hexdigest()
+if got != want:
+    sys.exit(f"  {zpath}: sha256 {got}, want {want}")
+with zipfile.ZipFile(zpath) as z:
+    name = next(n for n in z.namelist() if n.lower() == "sysmon64.exe")
+    open(f"{out}/Sysmon64.exe", "wb").write(z.read(name))
+PY
+  rm -f "$ISO_DIR/$WIN_ISO"   # never go on with an older one
+  genisoimage -quiet -J -r -V LAB_BASE -o "$ISO_DIR/$WIN_ISO.tmp" "$stage" && mv "$ISO_DIR/$WIN_ISO.tmp" "$ISO_DIR/$WIN_ISO"
+  rm -rf "$stage"
+  [ -s "$ISO_DIR/$WIN_ISO" ] || { echo "  no setup CD"; return 1; }
+}
+
+win_undo() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  set +e
+  if [ -n "$UNFINISHED" ]; then
+    [[ $(qm status "$UNFINISHED" 2>/dev/null) == *running* ]] && qm stop "$UNFINISHED"
+    echo "  VM $UNFINISHED is NOT finished; it is stopped and does not start with pve. Remove it with"
+    echo "  'qm destroy $UNFINISHED --purge', then run this again"
+  fi
+  exit "$rc"
+}
+
+win_template() {  # win_template <role>: the newest template of its name (they are rebuilt under a new id), else the one of 2026-12
+  local name=tpl-windows-11 best=9013 bt=0 f t
+  if [ "$1" = server ]; then name=tpl-windows-server-2025 best=9005; fi
+  for f in "${QEMU_CONF:-/etc/pve/qemu-server}"/*.conf; do
+    grep -q '^template: 1$' "$f" 2>/dev/null && grep -qx "name: $name" "$f" || continue
+    t=$(sed -n 's/^meta:.*ctime=\([0-9]*\).*/\1/p' "$f" | head -1)
+    if [ "${t:-0}" -gt "$bt" ]; then best=$(basename "$f" .conf); bt=${t:-0}; fi
+  done
+  echo "$best"
+}
+
+win_off() {  # win_off <vmid>: shut it down and wait until it is off
+  qm shutdown "$1" --timeout 600
+  for _ in $(seq 60); do [[ $(qm status "$1") == *running* ]] || return 0; sleep 5; done
+  echo "  VM $1 did not shut down"; return 1
+}
+
+win_make() {  # win_make <vmid> <name> <role> <ip>: a clone with its name, address and clock, ready for the main stage
+  local tpl disk smbios
+  tpl=$(win_template "$3")
+  disk=$(disk_gb "$tpl" || true)
+  # Windows stays activated only with the template's hardware ID. There is no other way: no host is ever activated online.
+  smbios=$(qm config "$tpl" | sed -n 's/^smbios1: \([^ ]*\).*/\1/p' || true)
+  if [ -z "$disk" ] || [ -z "$smbios" ]; then echo "  $2 not made: template $tpl is missing, or has no scsi0 disk or no smbios1"; return 1; fi
+  room_for "$2" "$WIN_MEM_MB" "$disk" || return 1
+  echo "=== clone template $tpl to VM $1 ($2)"
+  UNFINISHED=$1
+  qm clone "$tpl" "$1" --name "$2" --full 1 --storage "$WIN_STORAGE" >/dev/null
+  qm set "$1" --smbios1 "$smbios" --memory "$WIN_MEM_MB" --balloon 0 --cores 2 --net0 virtio,bridge=rangenet,firewall=0 \
+    --ide2 "local:iso/$WIN_ISO,media=cdrom" --onboot 0 --tags visi,detect,baseline \
+    --description "VISI benign baseline ($3): ordinary Windows work around the clock, logged with Sysmon. No internet. tools/range/baseline in visi-detections." >/dev/null
+  qm start "$1"
+  echo "  waiting for the guest agent (first boot of a sysprepped clone)"
+  win_wait_agent "$1" 60
+  win_wait_name "$1" ""
+  echo "=== name, clock, address $4"
+  win_setup "$1" 180 first "$3" "$2" "$4"
+  # The templates' zone is Central time, and pve gives Windows a hardware clock in pve's own zone. That is right only
+  # while the two agree. From here on both sides take the hardware clock as UTC. Off and on, not a restart: only a new
+  # start gives the VM a new clock.
+  win_off "$1"
+  qm set "$1" --localtime 0 >/dev/null
+  qm start "$1"
+  win_wait_agent "$1" 40
+  win_wait_name "$1" "$2"
+}
+
+create_win() {  # create_win [base-win-01|base-win-02]: without a name, both
+  local vmid name role ip out made=
+  if [ -n "${1:-}" ] && ! awk '{print $2}' <<< "$WIN_HOSTS" | grep -x "$1" >/dev/null; then echo "  no such Windows host: $1"; exit 2; fi
+  install -d -m 700 "$STATE" "$STATE/identity"
+  trap win_undo EXIT
+  trap 'exit 130' INT TERM HUP
+  while read -r vmid name role ip <&5; do
+    [ -z "${1:-}" ] || [ "$1" = "$name" ] || continue
+    if qm status "$vmid" >/dev/null 2>&1; then
+      out=$(win_out "$vmid" state 2>/dev/null || true)
+      if [[ $out == *begun=True* ]]; then echo "  $name is already set up"; continue; fi
+      echo "  VM $vmid exists but does not answer as a finished $name. Look at it, or 'qm destroy $vmid --purge' and run this again"; exit 1
+    fi
+    win_iso
+    win_make "$vmid" "$name" "$role" "$ip"
+    echo "=== set up $name ($role)"
+    win_setup "$vmid" 3000 main "$role" "$name" "$ip"
+    win_identity "$vmid" "$name"
+    out=$(win_state "$vmid")
+    echo "  $out"
+    win_clock_ok "$name" "$out"
+    # From here on everything is baseline: the shutdown, the first real start and, on the desktop, dana's first sign-in.
+    out=$(win_out "$vmid" begin)
+    [[ $out == *labbase-begun* ]] || { echo "  the baseline did not begin"; exit 1; }
+    echo "=== shut down, take out the CD, start for good"
+    win_off "$vmid"
+    qm set "$vmid" --delete ide2 >/dev/null
+    qm set "$vmid" --onboot 1 --boot order=scsi0 >/dev/null
+    UNFINISHED=
+    qm start "$vmid"
+    made="$made $name"
+  done 5<<< "$WIN_HOSTS"
+  rm -f "$ISO_DIR/$WIN_ISO"
+  trap - EXIT INT TERM HUP
+  [ -z "$made" ] || echo "  running:$made. In 20 minutes, '$0 status' must show sysmon=Running, begun=True, license=1, clock_off_s near 0, a time for work= and, for base-win-02, user=dana"
+}
+
+# ---------------------------------------------------------------- status and collect
+win_status() {
+  local vmid name role ip state
+  while read -r vmid name role ip <&5; do
+    qm status "$vmid" >/dev/null 2>&1 || continue
+    printf '%s %-14s %-6s %s  ' "$vmid" "$name" "$role" "$(qm status "$vmid" | awk '{print $2}')"
+    echo "$(win_out "$vmid" list 2>/dev/null | grep -c winsysmon || true) hourly files waiting"
+    if state=$(win_state "$vmid" 2>/dev/null); then echo "    $state"; win_check "$name" "$state" || true
+    else echo "    no answer"; fi
+  done 5<<< "$WIN_HOSTS"
+}
+
+win_identity() {  # win_identity <vmid> <name>: what collect.py must scrub; values only ever add up
+  local file="$STATE/identity/$2.txt" new
+  new=$(win_out "$1" identity | tr -d '\r' | grep -E $'^[a-z_]+\t[^ ]') || { echo "  $2: cannot read its identity"; return 1; }
+  install -d -m 700 "$STATE/identity"
+  { if [ -f "$file" ]; then cat "$file"; fi; printf '%s\n' "$new"; } | sort -u > "$file.new" && mv "$file.new" "$file"
+}
+
+win_pull() {  # win_pull <vmid> <name>: 0 when every waiting file came over and nothing is wrong with the host
+  local list f size sha dest off bad=0 state late=$WIN_LATE
+  WIN_LATE="$late --late $2"
+  list=$(win_out "$1" list | tr -d '\r') || { echo "  $2: no answer"; return 1; }
+  # Before the files: a chunk is only as clean as what the scrub knows.
+  win_identity "$1" "$2" || return 1
+  install -d "$STATE/raw/$2"
+  while read -r f size sha <&6; do
+    [[ $f =~ ^winsysmon-[0-9]{8}T[0-9]{6}Z\.log\.gz$ && $size =~ ^[0-9]+$ ]] || continue
+    dest="$STATE/raw/$2/$f"
+    : > "$dest.part"
+    for ((off = 0; off < size; off += SLICE)); do
+      win_out "$1" b64 "$f" "$off" "$SLICE" | tr -d '\r\n' | base64 -d >> "$dest.part" || break
+    done
+    if [ "$(sha256sum < "$dest.part" | cut -c1-64)" = "$sha" ] && gzip -t "$dest.part" 2>/dev/null; then
+      mv "$dest.part" "$dest"
+      win_out "$1" rm "$f" || bad=1
+    else
+      echo "  $2/$f: did not come over whole, left on the host"; rm -f "$dest.part"; bad=1
+    fi
+  done 6<<< "$list"
+  [ "$bad" != 0 ] || WIN_LATE=$late
+  if state=$(win_state "$1"); then win_check "$2" "$state" || bad=1; else echo "  $2: no answer about its state"; bad=1; fi
+  return "$bad"
+}
+
+win_collect() {  # every Windows host that exists; one that fails does not stop the others
+  local vmid name role ip rc=0
+  while read -r vmid name role ip <&5; do
+    qm status "$vmid" >/dev/null 2>&1 || continue
+    win_pull "$vmid" "$name" || rc=1
+  done 5<<< "$WIN_HOSTS"
+  return "$rc"
+}

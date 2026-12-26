@@ -497,6 +497,23 @@
     - https://github.com/splunk/security_content/pull/4481#discussion_r4849953582
   learned: 2026-12-24
   from: maintainer
+- id: registry-keys-without-hive
+  lesson: >-
+    In a registry rule match TargetObject from the key on, with contains or endswith, and leave the
+    hive out. Never write HKCU, HKCR or HKEY_, and do not use startswith.
+  why: >-
+    Sysmon shortens HKEY_LOCAL_MACHINE to HKLM and HKEY_USERS to HKU, so a user's key starts with HKU
+    and the SID. A rule with HKCU or HKEY_CURRENT_USER matches no event, and one that starts at HKLM
+    misses the same key set for one user.
+  stage: write
+  targets: [sigma]
+  platforms: [windows]
+  check: registry-hive
+  source:
+    - https://github.com/MicrosoftDocs/sysinternals/blob/94dbc69d328beed450333f59312f2be6739fe1c9/sysinternals/downloads/sysmon.md
+  learned: 2026-12-25
+  from: own-test
+
 - id: "estimate-alert-volume-sentinelone-real"
   lesson: "When you estimate alert volume for a SentinelOne real-time STAR rule, count alerts per storyline, not per matching event: matches that share one source storyline raise a single alert. Say so in the tuning note, and give event and alert counts apart."
   why: "A tenant test showed four matching events under one parent producing a single alert, because real-time alerts are grouped by source storyline. The rule's notes had not said how many alerts one loader run would raise, which also bears on severity."

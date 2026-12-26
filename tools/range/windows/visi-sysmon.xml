@@ -1,12 +1,12 @@
 <!--
   VISI Windows recorder Sysmon config. Like the Linux recorder's: log every
-  process create and terminate, network connection, DNS query, file create
-  and file delete, because recordings are short and rules must see everything
-  a test does. DNS queries (event 22) are logged even when the lookup fails, as
+  process create and terminate, network connection, DNS query, file create,
+  file delete and registry change, because recordings are short and rules must
+  see everything a test does. DNS queries (event 22) are logged even when the lookup fails, as
   every lookup does on the recorder (no resolver): QueryStatus is then non-zero.
   DnsLookup is off: Sysmon's own reverse lookups of connection addresses would
   add event 22 noise and lab PTR names. A few paths that Windows itself writes
-  to all the time are left out of the file events. Deletes are logged as
+  to all the time are left out of the file and registry events. Deletes are logged as
   FileDeleteDetected (event 26), which does not keep a copy of the deleted
   file. Every other event type is off.
 -->
@@ -46,6 +46,19 @@
         <TargetFilename condition="begin with">C:\ProgramData\Microsoft\Diagnosis\</TargetFilename>
       </FileDeleteDetected>
     </RuleGroup>
+    <RuleGroup name="" groupRelation="or">
+      <RegistryEvent onmatch="exclude">
+        <TargetObject condition="contains">\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\</TargetObject>
+        <TargetObject condition="contains">\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\</TargetObject>
+        <TargetObject condition="contains">\Microsoft\Windows\Shell\BagMRU</TargetObject>
+        <TargetObject condition="contains">\Microsoft\Windows\Shell\Bags\</TargetObject>
+        <TargetObject condition="contains">\Microsoft\Windows Defender\</TargetObject>
+        <TargetObject condition="begin with">HKLM\System\CurrentControlSet\Services\bam\</TargetObject>
+        <TargetObject condition="begin with">HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Perflib\</TargetObject>
+        <TargetObject condition="contains">\Microsoft\SystemCertificates\</TargetObject>
+        <TargetObject condition="contains">\Microsoft\Cryptography\RNG\</TargetObject>
+      </RegistryEvent>
+    </RuleGroup>
     <RuleGroup name="" groupRelation="or"><FileDelete onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><FileCreateTime onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><DriverLoad onmatch="include"/></RuleGroup>
@@ -53,7 +66,6 @@
     <RuleGroup name="" groupRelation="or"><CreateRemoteThread onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><RawAccessRead onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><ProcessAccess onmatch="include"/></RuleGroup>
-    <RuleGroup name="" groupRelation="or"><RegistryEvent onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><FileCreateStreamHash onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><PipeEvent onmatch="include"/></RuleGroup>
     <RuleGroup name="" groupRelation="or"><WmiEvent onmatch="include"/></RuleGroup>

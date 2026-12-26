@@ -176,10 +176,10 @@ class LogsourceTests(unittest.TestCase):
         return p
 
     def test_supported_pairs_and_event_ids(self):
-        self.assertEqual(sigma_test.CATEGORY_EVENTIDS, {"process_creation": 1, "network_connection": 3, "dns_query": 22})
+        self.assertEqual(sigma_test.CATEGORY_EVENTIDS, {"process_creation": 1, "network_connection": 3, "file_event": 11, "registry_set": 13, "dns_query": 22})
         want = {("linux", "process_creation"): 1, ("windows", "process_creation"): 1,
                 ("linux", "network_connection"): 3, ("windows", "network_connection"): 3,
-                ("windows", "dns_query"): 22, (None, "dns"): sigma_test.DNS_LOG}
+                ("windows", "dns_query"): 22, ("windows", "file_event"): 11, ("windows", "registry_set"): 13, (None, "dns"): sigma_test.DNS_LOG}
         self.assertEqual(sigma_test.SUPPORTED, set(want))
         for (product, category), eid in want.items():
             with self.subTest(product=product, category=category):
@@ -189,7 +189,8 @@ class LogsourceTests(unittest.TestCase):
     def test_unsupported_pairs_are_refused(self):
         cases = {("linux", "dns_query"): "Sysmon for Linux has no DNS event",
                  ("linux", "dns"): "category dns", ("windows", "dns"): "category dns",
-                 ("linux", "file_event"): "category file_event",
+                 ("linux", "file_event"): "file rules are for Windows only", ("linux", "registry_set"): "Linux has no registry",
+                 **{("windows", c): f"category {c}" for c in ("registry_event", "registry_add", "registry_delete", "file_change", "file_delete")},
                  ("windows", None): "category (none)",
                  (None, "process_creation"): "product (none)",
                  ("macos", "process_creation"): "product macos"}
@@ -284,7 +285,7 @@ class CategoryRunTests(unittest.TestCase):
     def test_unsupported_rules_fail_and_never_run(self):
         # x_fake_crash would show up as "boom" if Zircolite ran at all.
         self.t.rule("linux_dns", text=rule_text("linux", "dns_query") + "x_fake_crash: true\n")
-        self.t.rule("file_rule", text=rule_text("windows", "file_event") + "x_fake_crash: true\n")
+        self.t.rule("file_rule", text=rule_text("windows", "file_delete") + "x_fake_crash: true\n")
         self.t.rule("no_category", text=rule_text("linux", None) + "x_fake_crash: true\n")
         chunk = self.t.chunk("a.log.gz", [event("ls")], "base-web-01", "2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z")
         failed, out = self.t.run(manifest=self.t.manifest([chunk]), evidence=self.evidence)

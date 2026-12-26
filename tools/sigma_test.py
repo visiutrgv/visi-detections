@@ -6,7 +6,9 @@ true-positive files (each must match at least `min_matches`, default 1) and
 its benign files (each must match at most `max_matches`, default 0).
 
 After its own files, every rule is replayed against the shared benign baseline
-in baseline/manifest.yml (every `format: sysmon_linux` chunk). A rule passes
+in baseline/manifest.yml: a Linux rule over every `format: sysmon_linux` chunk,
+a Windows rule over every `format: sysmon_windows` chunk, never over the other
+system's. Only the chunks that a tested rule needs are downloaded. A rule passes
 the baseline only if it stays at or under the manifest's `max_matches` on all
 of it. A rule may allow more only with `baseline: {max_matches: N, reason:
 "..."}` in its dataset.yml.
@@ -57,13 +59,15 @@ TP_SAMPLE = 200  # matched events kept per true-positive or benign file (all of 
 RECORD_ID = re.compile(r"<EventRecordID>(\d+)</EventRecordID>")
 DNS_ID = re.compile(r'"id": (\d+)')  # the DNS query log's own number for each query
 CHUNK_KEYS = ("path", "url", "sha256", "host", "format", "start", "end", "events")
-FORMATS = ("sysmon_linux", "auditd")
+FORMATS = ("sysmon_linux", "sysmon_windows", "auditd")
+# The baseline chunks a rule is replayed over, by its logsource product
+BASELINE_FORMAT = {"linux": "sysmon_linux", "windows": "sysmon_windows"}
 # Zircolite's own bookkeeping fields, not part of the event.
 INTERNAL_FIELDS = {"row_id", "OriginalLogfile"}
-# How Zircolite reads a baseline chunk: Sysmon for Linux is one XML event per line.
-FORMAT_ARGS = {"sysmon_linux": ["--xml-input"]}
+# How Zircolite reads a baseline chunk: Sysmon, for Linux and for Windows, is one XML event per line.
+FORMAT_ARGS = {"sysmon_linux": ["--xml-input"], "sysmon_windows": ["--xml-input"]}
 # The Sysmon EventID of each supported Sigma logsource category.
-CATEGORY_EVENTIDS = {"process_creation": 1, "network_connection": 3, "dns_query": 22}
+CATEGORY_EVENTIDS = {"process_creation": 1, "network_connection": 3, "file_event": 11, "registry_set": 13, "dns_query": 22}
 # The DNS query log's stand-in for an EventID: tools/record.py's *-dns.log, JSON lines with a `query`.
 DNS_LOG = "dns"
 # (product, category) pairs the harness tests. Sysmon for Linux has no DNS event; a `dns` rule is about the
@@ -73,6 +77,13 @@ SUPPORTED = {
     ("linux", "process_creation"), ("windows", "process_creation"),
     ("linux", "network_connection"), ("windows", "network_connection"),
     ("windows", "dns_query"),
+    ("windows", "registry_set"), ("windows", "file_event"),
+}
+# Why a pair that people may try is not there
+UNSUPPORTED = {
+    ("linux", "dns_query"): "Sysmon for Linux has no DNS event; use category: dns with no product",
+    ("linux", "registry_set"): "Linux has no registry",
+    ("linux", "file_event"): "file rules are for Windows only; Sysmon for Linux logs event 11 too, but we do not test on it",
 }
 EVENT_ID = re.compile(rb"<EventID(?:\s[^>]*)?>(\d+)</EventID>")
 
@@ -103,7 +114,8 @@ class UnsupportedLogsource(ValueError):
 
 def supported_text() -> str:
     return ("linux or windows process_creation (EventID 1), linux or windows network_connection (EventID 3), "
-            "windows dns_query (EventID 22), dns with no product (the DNS query log)")
+            "windows dns_query (EventID 22), windows registry_set (EventID 13), windows file_event (EventID 11), "
+            "dns with no product (the DNS query log)")
 
 
 def rule_logsource(rule: Path) -> tuple[str | None, str | None]:
@@ -121,7 +133,7 @@ def rule_event_id(rule: Path) -> int | str:
     """The Sysmon EventID the rule is tested on, or DNS_LOG; UnsupportedLogsource for a pair not in SUPPORTED."""
     product, category = rule_logsource(rule)
     if (product, category) not in SUPPORTED:
-        why = " (Sysmon for Linux has no DNS event; use category: dns with no product)" if (product, category) == ("linux", "dns_query") else ""
+        why = f" ({UNSUPPORTED[product, category]})" if (product, category) in UNSUPPORTED else ""
         raise UnsupportedLogsource(f"logsource product {product or '(none)'} with category {category or '(none)'} "
                                    f"is not supported{why}; supported: {supported_text()}")
     return DNS_LOG if category == "dns" else CATEGORY_EVENTIDS[category]
@@ -188,15 +200,19 @@ def flatten(obj: dict, prefix: str = "") -> dict:
     return flat
 
 
+# Zircolite writes this Sysmon field with another capital letter (its config/config.yaml)
+SYSMON_NAMES = {"TargetFileName": "TargetFilename"}
+
+
 def matched_events(detections: list[dict], limit: int | None = SAMPLE) -> list[dict]:
-    """Up to `limit` (None: all) matched events from Zircolite's output, as flat {field: value} dicts."""
+    """Up to `limit` (None: all) matched events from Zircolite's output, as flat {field: value} dicts with Sysmon's field names."""
     out: list[dict] = []
     for d in detections:
         for ev in d.get("matches") or []:
             if limit is not None and len(out) >= limit:
                 return out
             if isinstance(ev, dict):
-                out.append({k: v for k, v in flatten(ev).items() if k not in INTERNAL_FIELDS})
+                out.append({SYSMON_NAMES.get(k, k): v for k, v in flatten(ev).items() if k not in INTERNAL_FIELDS})
     return out
 
 
@@ -392,24 +408,30 @@ def baseline_totals(chunks: list[dict], per_chunk_matches: list[int] | None = No
 
 
 class Baseline:
-    """The sysmon_linux chunks of the manifest, downloaded (cached) and unpacked once per run."""
+    """The Sysmon chunks of the manifest. Each is downloaded (cached) and unpacked once per run, when the first
+    rule that is replayed over it asks for it."""
 
     def __init__(self, manifest: Path, cache: Path | None = None):
         self.manifest = manifest
         self.data = load_manifest(manifest)
         self.cache = cache or manifest.parent
-        self.chunks = [c for c in self.data["chunks"] if c["format"] == "sysmon_linux"]
         self.max_matches = self.data["max_matches"]
         self._tmp: tempfile.TemporaryDirectory | None = None
-        self._files: list[Path] | None = None
+        self._files: dict[str, list[Path]] = {}  # by product
 
-    def files(self) -> list[Path]:
-        if self._files is None:
-            self._tmp = tempfile.TemporaryDirectory(prefix="visi-baseline-")
+    def chunks(self, product: str | None) -> list[dict]:
+        """The chunks a rule for `product` is replayed over; none for a rule with no product."""
+        return [c for c in self.data["chunks"] if c["format"] == BASELINE_FORMAT.get(product)]
+
+    def files(self, product: str | None) -> list[Path]:
+        """The unpacked files of chunks(product), in the same order."""
+        if product not in self._files:
+            if self._tmp is None:
+                self._tmp = tempfile.TemporaryDirectory(prefix="visi-baseline-")
             files = []
-            for i, c in enumerate(self.chunks):
+            for i, c in enumerate(self.chunks(product)):
                 gz = download(c["url"], c["sha256"], self.cache / c["path"])
-                plain = Path(self._tmp.name) / f"{i:04d}.log"
+                plain = Path(self._tmp.name) / f"{product}-{i:04d}.log"
                 measured = 0
                 with gzip.open(gz, "rb") as src, open(plain, "wb") as dst:
                     for line in src:
@@ -419,14 +441,14 @@ class Baseline:
                 if measured != int(c["events"]):
                     raise RuntimeError(f"{c['path']}: manifest says {c['events']} events, the file has {measured}")
                 files.append(plain)
-            self._files = files
-        return self._files
+            self._files[product] = files
+        return self._files[product]
 
     def close(self) -> None:
         if self._tmp is not None:
             self._tmp.cleanup()
         self._tmp = None
-        self._files = None
+        self._files = {}
 
 
 def rel(path: Path) -> str:
@@ -544,12 +566,19 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
 
 def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolite: Path,
                    out: Results) -> tuple[int, dict]:
-    """Replay one rule over every baseline chunk; returns (failed checks, evidence block)."""
+    """Replay one rule over every baseline chunk of its system; returns (failed checks, evidence block)."""
     label = rel(baseline.manifest)
     if Path(label).is_absolute():  # outside the repo: keep the label short and free of spaces
         label = f"{baseline.manifest.parent.name}/{baseline.manifest.name}"
-    block = baseline_totals(baseline.chunks)
-    block["host_names"] = sorted({c["host"] for c in baseline.chunks})
+    try:
+        product, category = rule_logsource(rule)
+        event_id = rule_event_id(rule)
+    except UnsupportedLogsource as e:
+        out.line(f"FAIL {name} baseline {label}: {e}")
+        return 1, {**baseline_totals([]), "host_names": [], "status": "fail"}
+    chunks = baseline.chunks(product)
+    block = baseline_totals(chunks)
+    block["host_names"] = sorted({c["host"] for c in chunks})
     opt = ds.get("baseline")
     opt = {} if opt is None else opt
     hi = opt.get("max_matches", baseline.max_matches) if isinstance(opt, dict) else None
@@ -565,25 +594,19 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
         out.line(f"FAIL {name} baseline {label}: dataset.yml raises the baseline max_matches to {hi} without a reason")
         block["status"] = "fail"
         return 1, block
-    try:
-        event_id = rule_event_id(rule)
-    except UnsupportedLogsource as e:
-        out.line(f"FAIL {name} baseline {label}: {e}")
-        block["status"] = "fail"
-        return 1, block
     if event_id == DNS_LOG:
         # the baseline hosts log Sysmon and auditd, not DNS queries
         why = "no DNS baseline yet"
         out.line(f"SKIP {name} baseline {label}: {why}")
-        block.update(status="skip", skip_reason=why, chunks=0, events=0, matches=None)
+        block.update(status="skip", skip_reason=why)
         return 0, block
-    if rule_logsource(rule)[0] != "linux":
-        # the baseline is Linux hosts only: replaying a Windows rule over it proves nothing
+    if not chunks and product == "windows":
+        # there may be Linux chunks: replaying a Windows rule over them proves nothing
         why = "no Windows baseline yet"
         out.line(f"SKIP {name} baseline {label}: {why}")
-        block.update(status="skip", skip_reason=why, chunks=0, events=0, matches=None)
+        block.update(status="skip", skip_reason=why)
         return 0, block
-    if not baseline.chunks:
+    if not chunks:
         out.line(f"SKIP {name} baseline {label}: no baseline chunks collected yet")
         block["status"] = "skip"
         return 0, block
@@ -591,7 +614,7 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
     per_chunk_events: list[int] = []
     sample: list[dict] = []
     try:
-        for c, f in zip(baseline.chunks, baseline.files()):
+        for c, f in zip(chunks, baseline.files(product)):
             extra = c.get("zircolite_args") or FORMAT_ARGS[c["format"]]
             det, kept = category_run(zircolite, rule, f, event_id, c.get("pipelines", []), extra)
             per_chunk.append(match_count(det))
@@ -604,7 +627,7 @@ def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolit
         return 1, block
     if not sum(per_chunk_events):
         # no events of the category: "0 hits" would mean nothing
-        why = f"no {rule_logsource(rule)[1]} events in the baseline"
+        why = f"no {category} events in the baseline"
         out.line(f"SKIP {name} baseline {label}: {why}")
         block.update(status="skip", skip_reason=why, events=0, matches=None, per_chunk=per_chunk)
         return 0, block

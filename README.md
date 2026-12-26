@@ -10,7 +10,7 @@ and recorded benign activity before it is published.
 | `emulation/<rule>.yaml` | How the true-positive and benign data were made, as Atomic Red Team-style tests, so anyone can record them again. |
 | `content/` | The same rules for Splunk, in [splunk/security_content](https://github.com/splunk/security_content) format, tested with Splunk's own `contentctl-ng`. |
 | `sentinelone/` | The same rules for SentinelOne (PowerQuery, usable as STAR rules), generated from `sigma/` in [Sentinel-One/ai-siem](https://github.com/Sentinel-One/ai-siem) layout. |
-| `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it. |
+| `baseline/` | The shared benign baseline: `manifest.yml` lists days of ordinary activity from lab hosts, kept as release downloads. Every rule is replayed against all of it that is of its system. |
 | `tools/` | The converter, the test runners, the emulation lint, the weekly pack builder, `visi_replay.py` and the range recorder. |
 | `replay/` | The `visi-replay` container: our rules, data and test runner in one image. |
 | `upstream.yml` | Where each rule has been offered upstream (SigmaHQ, Splunk, SentinelOne, Elastic, Atomic Red Team) and where that stands. |
@@ -22,7 +22,7 @@ and recorded benign activity before it is published.
 ## Supported log sources
 
 A rule's `logsource` must be one of these. Anything else (another category,
-`linux` with `dns_query`, no category) fails the tests and the conversion; a
+`linux` with `dns_query` or `file_event`, no category) fails the tests and the conversion; a
 rule is never run unfiltered.
 
 | logsource | Sysmon EventID | products |
@@ -30,11 +30,15 @@ rule is never run unfiltered.
 | `category: process_creation` | 1 | linux, windows |
 | `category: network_connection` | 3 | linux, windows |
 | `category: dns_query` | 22 | windows only (Sysmon for Linux has no DNS event) |
+| `category: registry_set` | 13 (a registry value was set) | windows only |
+| `category: file_event` | 11 (a file was created or overwritten) | windows only |
 | `category: dns` | none: a DNS query log | no `product` key; the query alone, on any system |
 
 Network rules may test `Image`, `User`, `Initiated` (the quoted strings `'true'`
 or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
-`Image`, `User` and `QueryName`. What each output does with them:
+`Image`, `User` and `QueryName`; registry rules `Image`, `User`, `TargetObject`
+and `Details`; file rules `Image`, `User` and `TargetFilename`. What each output
+does with them:
 
 | Output | process_creation | network_connection | dns_query |
 |---|---|---|---|
@@ -43,6 +47,26 @@ or `'false'`), `DestinationIp`, `DestinationPort` and `SourcePort`; DNS rules
 | SigmaHQ (`tools/upstream_build.py`) | `rules/{linux,windows}/process_creation/proc_creation_{lnx,win}_*.yml` | `rules/{linux,windows}/network_connection/net_connection_{lnx,win}_*.yml` | `rules/windows/dns_query/dns_query_win_*.yml` |
 | ai-siem pull request | "process events" | "network connection events" | "DNS query events" |
 | Overlap check (`tools/upstream_dupes.py`) | Splunk `Endpoint.Processes` or EventCode 1; S1 `tgt.process` | Splunk `Network_Traffic` or EventCode 3; S1 `dst.ip`, `dst.port` or event.category "ip" | Splunk `Network_Resolution` or EventCode 22; S1 `event.dns` or event.category "dns" |
+
+| Output | registry_set | file_event |
+|---|---|---|
+| Sigma tests | Over the EventID 13 lines only | Over the EventID 11 lines only |
+| SentinelOne | `event.type` "Registry Value Create" or "Registry Value Modified", `registry.keyPath` with SentinelOne's names of the hives, `registry.value` for text only, `src.process.*` | `event.type="File Creation"`, `tgt.file.path`, `src.process.*` |
+| SigmaHQ | `rules/windows/registry/registry_set/registry_set_*.yml` | `rules/windows/file/file_event/file_event_win_*.yml` |
+| ai-siem pull request | "registry value events" | "file creation events" |
+| Overlap check | Splunk `Endpoint.Registry` or EventCode 13; S1 `registry.keyPath` | Splunk `Endpoint.Filesystem` or EventCode 11; S1 `tgt.file` |
+
+Elastic's converter takes process creation rules only, and `tools/splunk_lines.py`
+tests only their searches.
+
+In a registry rule, match the key without its hive:
+`TargetObject|contains: '\CurrentVersion\Run\'`. Sysmon writes `HKLM\...`, and a
+user's keys as `HKU\<SID>\...`; it never writes `HKCU` or `HKEY_...`, and has `HKCR`
+for machine-wide classes only, so `tools/rule_check.py` fails a rule that names one
+of these. The path ends with the value's name. `Details` is the text of a string value; other values are
+`DWORD (0x00000001)`, `QWORD (0x00000000-0x00000001)`, `Binary Data` or `(Empty)`,
+which a rule can test but `tools/s1_convert.py` refuses
+([why](sentinelone/README.md#what-is-converted)).
 
 A `category: dns` rule is SigmaHQ's generic DNS source. It has one field,
 `query`, and no program or user, so it suits names that are the behavior (a
@@ -60,8 +84,8 @@ Linux recorder tests it, on the query log that VM's own resolver keeps:
 - `visi_replay.py scan` reads Sysmon events, so it skips these rules, and there
   is no DNS baseline yet.
 
-The benign baseline is Linux only for now: a Windows rule skips it with the
-reason "no Windows baseline yet".
+The benign baseline has Linux hosts only for now: a Windows rule skips it with the
+reason "no Windows baseline yet". It is never run over the Linux files.
 
 ## How a rule is tested
 
@@ -109,8 +133,8 @@ attack and benign data, then over the benign baseline.
 docker run --rm ghcr.io/visiutrgv/visi-replay test
 ```
 
-Run our rules over your own Sysmon for Linux log (one XML event per line, plain
-or `.gz`). The log is mounted read-only, Zircolite runs inside the container
+Run our rules over your own Sysmon log, for Linux or for Windows (one XML event per
+line, plain or `.gz`). The log is mounted read-only, Zircolite runs inside the container
 and nothing is uploaded:
 
 ```sh
@@ -187,7 +211,7 @@ A rule's own benign file shows it stays quiet around its own test. The
 baseline is a bigger, shared check: days of ordinary work from several Debian 13
 lab hosts (a web host, a build server and an admin box) on an isolated network,
 logged with Sysmon for Linux and auditd. No attack emulation runs on them.
-Every rule is replayed against every Sysmon chunk and must stay at 0 matches,
+Every rule is replayed against every Sysmon chunk of its system and must stay at 0 matches,
 unless its `dataset.yml` allows more and says why.
 
 A pass is stated as what was measured, for example "0 matches in N events over

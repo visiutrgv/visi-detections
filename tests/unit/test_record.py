@@ -68,6 +68,8 @@ class FakeWindowsVM:
         self.scripts.append(script)
         if "Get-LocalUser" in script:
             return self.done(f"labrunner {LABRUNNER_SID}\r\nvictim {VICTIM_SID}\r\n")
+        if "CurrentVersion\\$k" in script:
+            return self.done("")
         if "Win32_OperatingSystem" in script:
             return self.done("Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31\r\n")
         for e in self.pending.pop(0):
@@ -161,7 +163,8 @@ class WindowsRecordTests(unittest.TestCase):
         self.assertEqual([c.rsplit(" ", 1)[1] for c in slices], ["0", "1", "3"])
         self.assertEqual(len([c for c in commands if "C:/ProgramData/visi/visi-rec.ps1" in c]), 6)
         self.assertTrue(all("\\" not in c for c in commands))
-        test_scripts = [s for s in fake.scripts if "Get-LocalUser" not in s and "Win32_OperatingSystem" not in s]
+        setup = ("Get-LocalUser", "Win32_OperatingSystem", "'Run', 'RunOnce'")
+        test_scripts = [s for s in fake.scripts if not any(w in s for w in setup)]
         self.assertEqual(test_scripts, [t["command"] for t in self.emu["true_positive"] + self.emu["benign"]])
         self.assertTrue(all("192.0.2.10" not in c for c in commands))
 
@@ -207,6 +210,34 @@ class WindowsRecordTests(unittest.TestCase):
             emu_file.write_text(EMULATION.replace("platform: windows", "platform: macos"), encoding="utf-8")
             with contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(record.main([str(emu_file), "--remote", PREFIX]), 2)
+
+
+class TestErrors(unittest.TestCase):
+    """2026-12-25: a test wrote a Run value, Windows had no Run key, and the recording said exit 0 without a word."""
+
+    def test_errors_are_read_out_of_powershells_xml(self):
+        xml = (b"#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><Obj S=\"progress\"><MS><AV>Preparing</AV></MS></Obj>"
+               b"<S S=\"Error\">New-ItemProperty : Cannot find path &apos;HKCU:\\X&apos;_x000D__x000A_</S>"
+               b"<S S=\"Error\">At line:1_x000D__x000A_</S></Objs>")
+        self.assertEqual(record.errors_of(xml), "New-ItemProperty : Cannot find path 'HKCU:\\X'\nAt line:1")
+        self.assertEqual(record.errors_of(b"#< CLIXML\r\n<Objs><Obj S=\"progress\"></Obj></Objs>\r\n"), "")
+        self.assertEqual(record.errors_of(b"plain error\r\n"), "plain error")
+        self.assertEqual(record.errors_of(None), "")
+
+    def test_an_error_of_a_test_that_exits_0_is_shown_and_scrubbed(self):
+        vm = FakeWindowsVM([[], [], []])
+
+        def fake(argv, input=b"", **kw):
+            r = vm(argv, input=input, **kw)
+            if argv[-1].endswith("-Command -") and "procq.exe -o" in decode(input.decode("utf-8")):
+                return subprocess.CompletedProcess([], 0, b"", b"Cannot find path C:\\Users\\labrunner\\x\n")
+            return r
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(record.subprocess, "run", fake), contextlib.redirect_stdout(said):
+            record.record(record.yaml.safe_load(EMULATION), record.WindowsRemote(PREFIX), Path(tmp), settle=0, sleep=lambda s: None)
+        self.assertIn("stderr: Cannot find path C:\\Users\\labadmin\\x", said.getvalue())
+        self.assertTrue(any("'Run', 'RunOnce'" in s and "Test-Path" in s for s in vm.scripts))
+        self.assertLess(next(i for i, s in enumerate(vm.scripts) if "RunOnce" in s), next(i for i, s in enumerate(vm.scripts) if "procq" in s))
 
 
 class LinuxRecordTests(unittest.TestCase):

@@ -9,7 +9,7 @@
 #   - labrunner, a local administrator that logs in with the range key
 #   - victim, an ordinary user
 #   - Sysmon (process create and terminate, network connect, DNS query, file
-#     create and delete detected) with visi-sysmon.xml
+#     create and delete detected, registry changes) with visi-sysmon.xml
 #   - visi-net.ps1 at every boot: a few RFC 5737 addresses made local, with a
 #     listener, so a test's connections complete and Sysmon logs them
 #   - C:\visi-tmp, where tests put their stand-in binaries
@@ -132,6 +132,19 @@ try {
   $seen = Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath '*[System[EventID=1]]' -MaxEvents 1 -ErrorAction SilentlyContinue
   if (-not $seen) { throw 'Sysmon logged no process creation' }
   Write-Output '  process creation events in Microsoft-Windows-Sysmon/Operational'
+  # Registry and file rules read events 13 and 11: both must be logged, with the value and the path in them.
+  New-Item -Path 'HKCU:\Software\visi-setup-check' -Force | Out-Null
+  Set-ItemProperty -Path 'HKCU:\Software\visi-setup-check' -Name 'visi-value' -Value 'visi-data'
+  Set-Content -Path "$env:TEMP\visi-setup-check.txt" -Value 'visi'
+  Remove-Item -Path 'HKCU:\Software\visi-setup-check' -Recurse -Force
+  Remove-Item -Path "$env:TEMP\visi-setup-check.txt" -Force
+  Start-Sleep -Seconds 3
+  foreach ($want in @(13, 'visi-setup-check\\visi-value', 'a registry value set'), @(11, 'visi-setup-check\.txt', 'a file created')) {
+    $hit = Get-WinEvent -LogName 'Microsoft-Windows-Sysmon/Operational' -FilterXPath "*[System[EventID=$($want[0])]]" -MaxEvents 500 -ErrorAction SilentlyContinue |
+      Where-Object { $_.Message -match $want[1] }
+    if (-not $hit) { throw "Sysmon did not log $($want[2]) (event $($want[0]))" }
+  }
+  Write-Output '  registry value (13) and file create (11) events are logged'
 
   Step 'test network'
   Copy-Item -Force "$src\visi-net.ps1" "$visi\visi-net.ps1"

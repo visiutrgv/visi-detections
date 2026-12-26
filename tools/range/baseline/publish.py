@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Publish collected baseline chunks: upload them to the `baseline-linux`
-release and list them in baseline/manifest.yml.
+"""Publish collected baseline chunks: upload them to the `baseline-linux` or
+`baseline-windows` release and list them in baseline/manifest.yml.
 
     publish.py --index chunks/index.json --chunks chunks/ [--repo visiutrgv/visi-detections]
-               [--manifest baseline/manifest.yml] [--pr] [--dry-run]
+               [--manifest baseline/manifest.yml] [--identity identity/] [--pr] [--dry-run]
 
 Needs the GitHub CLI (`gh`) with a token that may upload release assets and,
 with --pr, push a branch and open a pull request (GH_TOKEN in the environment;
@@ -17,8 +17,15 @@ hostname= and node=) must be a baseline host from the manifest or a lab name.
 If any chunk fails, nothing is uploaded and the manifest is not touched: the
 run exits 1 and prints each problem.
 
-Chunks already in the release are not uploaded again. Only sysmon_linux and
-auditd chunks are listed. The manifest keeps its header; its chunks list is
+A sysmon_windows chunk has more rules (windows_problems): also no value that
+belongs to the machine it came from (identity/<host>.txt, next to chunks/ on
+pve; without that file it is refused), no DefaultPassword, product key, MAC
+address or VISI path, and only known accounts and SIDs. Windows chunks have
+their own release, and one that fails holds back the Windows chunks only: the
+Linux ones are still published, and the run still exits 1.
+
+Chunks already in the release are not uploaded again. Only sysmon_linux,
+auditd and sysmon_windows chunks are listed. The manifest keeps its header; its chunks list is
 rewritten from the index, oldest first.
 
 Without --pr the local --manifest file is rewritten (commit it yourself, in a
@@ -50,8 +57,13 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import winscrub  # noqa: E402
+
 TAG = "baseline-linux"
-FORMATS = ("sysmon_linux", "auditd")
+WINDOWS_TAG = "baseline-windows"
+TITLES = {TAG: "Benign baseline (Linux)", WINDOWS_TAG: "Benign baseline (Windows)"}
+FORMATS = ("sysmon_linux", "auditd", "sysmon_windows")
 LAB_NAMES = {"lab-linux-01", "localhost", "localhost.localdomain"}
 SCRUBBED_NETS = [ipaddress.ip_network(n) for n in ("198.51.100.0/24", "127.0.0.0/8", "::1/128", "0.0.0.0/32")]
 FORBIDDEN = [
@@ -67,6 +79,46 @@ HOST_FIELDS = [
     re.compile(r"\bnode=(\S+)"),
 ]
 MAX_PROBLEMS = 20
+
+# ---------------------------------------------------------------- Windows events
+WINDOWS_FORBIDDEN = [
+    (re.compile(r"(?<!\d)(?<!\d\.)10\.66\."), "the range network 10.66."),
+    (re.compile(r"66\.10\.in-addr\.arpa", re.I), "a reverse name of the range network"),
+    (re.compile(r"labrunner|labrun~\d", re.I), "the lab account labrunner"),
+    (re.compile(r"visiutrgv|vaqueroisi|utrgv", re.I), "a VISI domain or name"),
+    # the folder, tasks, accounts and files of the recorder and of the template: \visi\, visi-..., VISI ...
+    (re.compile(r"(?<![a-z0-9])visi(?![a-z0-9])", re.I), "a VISI path or name"),
+    # The password of an auto-logon. The setup writes it before Sysmon starts, so any mention is one too many.
+    (re.compile(r"DefaultPassword", re.I), "DefaultPassword (an auto-logon password)"),
+    (winscrub.RANDOM_NAME, "a computer name Windows made up"),
+]
+# What is replaced by a stand-in in every chunk: anything else that looks like it was missed.
+WINDOWS_STAND_INS = [
+    (winscrub.PRODUCT_KEY, {winscrub.DOC_KEY}, "a product key"),
+    (winscrub.PRODUCT_ID, {winscrub.DOC_PRODUCT_ID}, "a product ID"),
+    (winscrub.BARE_MAC, set(), "a MAC address"),
+    (winscrub.LINK_LOCAL, {winscrub.DOC_LINK_LOCAL}, "a link-local address"),
+]
+WINDOWS_DATA = re.compile(r"<Data Name=['\"](\w+)['\"]>([^<]*)<")
+COMPUTER = re.compile(r"<Computer>([^<]*)</Computer>")
+HOSTNAMES = {"SourceHostname", "DestinationHostname"}
+ADDRESSES = {"SourceIp", "DestinationIp"}
+USERS = {"User", "ParentUser", "SourceUser", "TargetUser"}
+# Windows' own account domains
+AUTHORITIES = {"nt authority", "nt service", "window manager", "font driver host", "iis apppool", "builtin"}
+ACCOUNTS = re.compile(r"(?:labadmin|opsadmin|dana|administrator|guest|defaultaccount|wdagutilityaccount|tmpuser\d)", re.I)
+PROFILE = re.compile(r"[A-Z]:\\Users\\([^\\<>\"'&;,|*?%\s]+)\\", re.I)
+PROFILES = re.compile(r"(?:labadmin|opsadmin|dana|administrator|tmpuser\d|public|default|defaultuser0|defaultapppool|"
+                      r"classic|temp|\.net v[\d.]+)(?:\.[\w-]+)?", re.I)
+SID = re.compile(r"S-1-\d+(?:-\d+)+", re.I)
+SIDS = re.compile(
+    r"S-1-(?:[0-4]-\d+(?:-\d+)*"                  # everyone, local, creator owner
+    r"|5-\d{1,2}"                                  # SYSTEM, LOCAL SERVICE, ...
+    r"|5-5-\d+-\d+|5-32-\d+(?:-\d+)*"             # logon sessions, the built-in groups
+    r"|5-(?:64|65|80|82|83|84|86|87|88|90|94|96|99|113|114)(?:-\d+)*"  # services, app pools
+    r"|5-21-0-0-0-\d+|1[5689]-\d+(?:-\d+)*"       # claims, packages, integrity levels, sign-in kinds
+    rf"|{winscrub.WINDOWS_MACHINE_SID[4:]}(?:-\d+)?)", re.I)
+LAB_WINDOWS_NAMES = LAB_NAMES | {"lab-win-01"}
 
 
 def gh(*args: str, check: bool = True, input_: str | None = None) -> str:
@@ -95,8 +147,62 @@ def host_ok(value: str, hosts: set[str]) -> bool:
     return any(ip in n for n in SCRUBBED_NETS)
 
 
-def scrub_problems(path: Path, hosts: set[str]) -> list[str]:
-    """Reasons this gzip chunk must not be published (empty when it is clean)."""
+def windows_address_ok(value: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return value in ("", "-")
+    if any(ip in n for n in SCRUBBED_NETS) or value.lower() == winscrub.DOC_LINK_LOCAL:
+        return True
+    # A private address nobody replaced is somebody's network. 169.254 and the unspecified address say nothing.
+    return (ip.is_global or ip.is_multicast or ip.is_unspecified or str(ip) == "255.255.255.255"
+            or (ip.version == 4 and ip.is_link_local))
+
+
+def windows_problems(line: str, names: set[str], machine: re.Pattern):
+    """What one Windows Sysmon event holds that must not leave the lab. names: the lower-case host names it may have."""
+    for pat, what in WINDOWS_FORBIDDEN:
+        if pat.search(line):
+            yield f"mentions {what}"
+    if machine.search(line):
+        yield "holds a value that belongs to the machine (its identity file)"
+    for pat, fine, what in WINDOWS_STAND_INS:
+        if any(m.group(0) not in fine for m in pat.finditer(line)):
+            yield f"holds {what}"
+    if any(winscrub.identifying_mac(m.group(0)) for m in winscrub.MAC.finditer(line)):
+        yield "holds a MAC address"
+    for sid in set(SID.findall(line)):
+        if not SIDS.fullmatch(sid):
+            yield f"SID {sid} is not a well-known or stand-in one"
+    for user in set(PROFILE.findall(line)):
+        if not PROFILES.fullmatch(user) and "~" not in user:
+            yield f"profile folder of {user!r}, not a lab account"
+    for m in COMPUTER.finditer(line):
+        if m.group(1).lower() not in names:
+            yield f"host name {m.group(1)!r} is not a baseline host or lab name"
+    for field, value in WINDOWS_DATA.findall(line):
+        if field in HOSTNAMES and value not in ("", "-") and value.lower() not in names:
+            yield f"host name {value!r} is not a baseline host or lab name"
+        elif field in ADDRESSES and not windows_address_ok(value):
+            yield f"{field} {value!r} is a private address that was not scrubbed"
+        elif field in USERS and value not in ("", "-") and not value.upper().startswith("S-1-"):
+            domain, _, account = value.rpartition("\\")
+            if domain.lower() not in AUTHORITIES and not (domain.lower() in names and ACCOUNTS.fullmatch(account)):
+                yield f"{field} {value!r} is not a lab account"
+
+
+def machine_values(identity: Path) -> re.Pattern:
+    """One pattern for everything that belongs to the machine. Raises when there is no identity file to check against."""
+    known = winscrub.read_identity(identity)
+    values = {v for _, v in known}
+    for v in [v for k, v in known if k == "mac"]:
+        values |= {v.replace("-", ""), v.replace("-", ":")}
+    return re.compile("|".join(re.escape(v) for v in sorted(values)), re.I)
+
+
+def scrub_problems(path: Path, hosts: set[str], identity: Path | None = None) -> list[str]:
+    """Reasons this gzip chunk must not be published (empty when it is clean). A Windows chunk comes with the
+    identity file of its host."""
     problems: list[str] = []
     seen: set[str] = set()
 
@@ -106,6 +212,19 @@ def scrub_problems(path: Path, hosts: set[str]) -> list[str]:
             seen.add(key)
             problems.append(msg)
 
+    if identity is not None:
+        try:
+            machine = machine_values(identity)
+            names = {h.lower() for h in hosts | LAB_WINDOWS_NAMES}
+            with gzip.open(path, "rt", encoding="utf-8", errors="replace", newline="\n") as f:
+                for n, line in enumerate(f, 1):
+                    if not line.startswith("<Event") or not line.rstrip().endswith("</Event>"):
+                        add(f"line {n}: not one whole XML event")
+                    for problem in windows_problems(line, names, machine):
+                        add(f"line {n}: {problem}")
+        except (OSError, EOFError, ValueError) as e:
+            add(f"cannot check it: {e}")
+        return problems
     try:
         with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
             for n, line in enumerate(f, 1):
@@ -125,6 +244,10 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def tag_of(chunk: dict) -> str:
+    return WINDOWS_TAG if chunk["format"] == "sysmon_windows" else TAG
+
+
 def render_manifest(text: str, chunks: list[dict], repo: str) -> str:
     """The manifest text with its chunks: list rewritten (header and comments kept)."""
     head = text[: text.rindex("\nchunks:") + 1]
@@ -132,7 +255,7 @@ def render_manifest(text: str, chunks: list[dict], repo: str) -> str:
     for c in sorted(chunks, key=lambda c: (c["start"], c["host"], c["format"])):
         lines += [
             f"  - path: {c['path']}",
-            f"    url: https://github.com/{repo}/releases/download/{TAG}/{c['asset']}",
+            f"    url: https://github.com/{repo}/releases/download/{tag_of(c)}/{c['asset']}",
             f"    sha256: {c['sha256']}",
             f"    host: {c['host']}",
             f"    format: {c['format']}",
@@ -143,14 +266,14 @@ def render_manifest(text: str, chunks: list[dict], repo: str) -> str:
     return head + "\n".join(lines) + "\n"
 
 
-def release_assets(repo: str, create: bool) -> set[str] | None:
+def release_assets(repo: str, create: bool, tag: str = TAG) -> set[str] | None:
     """Asset names in the release; None if it does not exist (and create is False)."""
-    if subprocess.run(["gh", "release", "view", TAG, "-R", repo], capture_output=True).returncode != 0:
+    if subprocess.run(["gh", "release", "view", tag, "-R", repo], capture_output=True).returncode != 0:
         if not create:
             return None
-        gh("release", "create", TAG, "-R", repo, "--title", "Benign baseline (Linux)", "--notes",
+        gh("release", "create", tag, "-R", repo, "--title", TITLES[tag], "--notes",
            "Day chunks of the shared benign baseline. See baseline/manifest.yml and tools/range/baseline/README.md.")
-    return {x["name"] for x in json.loads(gh("release", "view", TAG, "-R", repo, "--json", "assets"))["assets"]}
+    return {x["name"] for x in json.loads(gh("release", "view", tag, "-R", repo, "--json", "assets"))["assets"]}
 
 
 def open_baseline_prs(repo: str) -> list[dict]:
@@ -191,7 +314,7 @@ def open_pr(repo: str, branch: str, text: str, base_sha: str, file_sha: str, sum
     else:
         url = gh("pr", "create", "-R", repo, "--base", "main", "--head", branch,
                  "--title", f"Baseline: {summary}",
-                 "--body", f"{summary}.\n\nThe chunks are assets of the `{TAG}` release and passed the scrub check "
+                 "--body", f"{summary}.\n\nThe chunks are assets of the `{TAG}` and `{WINDOWS_TAG}` releases and passed the scrub check "
                            "in tools/range/baseline/publish.py. CI replays every rule against them; merge when the "
                            "detections workflow is green.\n\nOpened by visi-baseline-publish on pve.").strip()
     for pr in open_prs:
@@ -208,6 +331,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", default="visiutrgv/visi-detections")
     ap.add_argument("--manifest", type=Path, help="local manifest to rewrite (without --pr); default "
                     "baseline/manifest.yml of this checkout")
+    ap.add_argument("--identity", type=Path, help="folder with the Windows hosts' identity files; default identity/ next "
+                    "to --chunks")
     ap.add_argument("--pr", action="store_true", help="commit the manifest to baseline/<day> and open a PR")
     ap.add_argument("--dry-run", action="store_true", help="check and print; upload and change nothing")
     a = ap.parse_args(argv)
@@ -236,14 +361,18 @@ def main(argv: list[str] | None = None) -> int:
         print("the manifest lists no hosts; refusing to publish", file=sys.stderr)
         return 1
 
-    if a.dry_run:
-        have = (release_assets(a.repo, create=False) if has_gh else None) or set()
-    else:
-        have = release_assets(a.repo, create=True) or set()
-    new = [c for c in chunks if c["asset"] not in have]
+    have: dict[str, set[str]] = {}
+    for tag in sorted({TAG} | {tag_of(c) for c in chunks}):
+        extra = {} if tag == TAG else {"tag": tag}
+        if a.dry_run:
+            have[tag] = (release_assets(a.repo, create=False, **extra) if has_gh else None) or set()
+        else:
+            have[tag] = release_assets(a.repo, create=True, **extra) or set()
+    new = [c for c in chunks if c["asset"] not in have[tag_of(c)]]
 
     # Check every new chunk before anything leaves the host.
-    failed = False
+    failed: set[str] = set()
+    identity = a.identity or a.chunks.resolve().parent / "identity"
     for c in new:
         src = a.chunks / c["path"]
         problems = []
@@ -253,14 +382,21 @@ def main(argv: list[str] | None = None) -> int:
             problems.append(f"missing file {src}")
         elif sha256_of(src) != c["sha256"]:
             problems.append("sha256 does not match chunks/index.json")
+        elif c["format"] == "sysmon_windows":
+            problems += scrub_problems(src, hosts, identity / f"{c['host']}.txt")
         else:
             problems += scrub_problems(src, hosts)
         if problems:
-            failed = True
+            failed.add(tag_of(c))
             print(f"SCRUB FAIL {c['asset']}:", file=sys.stderr)
             for p in problems:
                 print(f"  {p}", file=sys.stderr)
-    if failed:
+    if WINDOWS_TAG in failed and TAG not in failed:
+        # The Linux baseline does not wait for the Windows one: go on with it and what is already published.
+        print("no Windows chunk uploaded: fix the scrub in ../winscrub.py and rebuild the chunks", file=sys.stderr)
+        chunks = [c for c in chunks if tag_of(c) == TAG or c["asset"] in have[WINDOWS_TAG]]
+        new = [c for c in new if tag_of(c) == TAG]
+    elif failed:
         print("nothing uploaded and the manifest is unchanged: fix the scrub in collect.py and rebuild the chunks",
               file=sys.stderr)
         return 1
@@ -272,25 +408,26 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory() as tmp:
             staged = Path(tmp) / c["asset"]
             shutil.copyfile(a.chunks / c["path"], staged)
-            gh("release", "upload", TAG, str(staged), "-R", a.repo)
+            gh("release", "upload", tag_of(c), str(staged), "-R", a.repo)
         print(f"  uploaded {c['asset']} ({c['events']} events)")
 
     new_text = render_manifest(text, chunks, a.repo)
     days = sorted({c["day"] for c in chunks})
     summary = f"{len(chunks)} chunks, {days[0]} to {days[-1]}" if days else "no chunks"
+    rc = 1 if failed else 0
     if new_text == text:
         print("  manifest unchanged")
-        return 0
+        return rc
     if a.dry_run:
         print(new_text, end="")
-        return 0
+        return rc
     if a.pr:
         branch = f"baseline/{max(c['day'] for c in new) if new else days[-1]}"
         print(f"  pull request: {open_pr(a.repo, branch, new_text, main_sha, file_sha, summary)}")
     else:
         manifest.write_text(new_text, encoding="utf-8", newline="\n")
         print(f"  manifest lists {len(chunks)} chunks; commit it in a pull request")
-    return 0
+    return rc
 
 
 if __name__ == "__main__":

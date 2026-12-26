@@ -10,9 +10,14 @@ A day is built only once all of it has been collected (its last hour has
 ended and the next hour's file exists or the day is over by two hours). Each
 chunk is scrubbed like tools/record.py scrubs recordings: lab addresses become
 198.51.100.x and the lab account becomes labadmin. Sysmon lines lose their
-syslog prefix, leaving one XML event per line. chunks/index.json lists every
-chunk with its sha256, event count and time span, ready for
-baseline/manifest.yml. Hourly files are kept for 14 days, then removed.
+syslog prefix, leaving one XML event per line. The Windows hosts' files
+(winsysmon-...) already hold one event per line; they become sysmon_windows
+chunks, scrubbed with ../winscrub.py and with identity/<host>.txt, the values
+that belong to that one machine. Without that file a host's chunks are not
+built.
+
+chunks/index.json lists every chunk with its sha256, event count and time span,
+ready for baseline/manifest.yml. Hourly files are kept for 14 days, then removed.
 """
 from __future__ import annotations
 
@@ -26,13 +31,16 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import winscrub  # noqa: E402
+
 SCRUB = [
     (re.compile(r"\b10\.66\.0\.(\d{1,3})\b"), r"198.51.100.\1"),
     (re.compile(r"\blabrunner\b"), "labadmin"),
 ]
 SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event>)")
-NAME = re.compile(r"^(sysmon|audit)-(\d{8}T\d{6}Z)\.log\.gz$")
-FORMAT = {"sysmon": "sysmon_linux", "audit": "auditd"}
+NAME = re.compile(r"^(sysmon|audit|winsysmon)-(\d{8}T\d{6}Z)\.log\.gz$")
+FORMAT = {"sysmon": "sysmon_linux", "audit": "auditd", "winsysmon": "sysmon_windows"}
 # The hosts were installed and checked by hand until 02:32:42 that day. That is not ordinary activity, so the hourly
 # files up to 03:00 are left out.
 SETUP_END = dt.datetime(2026, 12, 16, 3, 5, tzinfo=dt.timezone.utc)
@@ -42,6 +50,13 @@ def scrub(text: str) -> str:
     for pat, rep in SCRUB:
         text = pat.sub(rep, text)
     return text
+
+
+def windows_lines(path: Path, rules: list):
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace", newline="\n") as f:
+        for line in f:
+            if line.startswith("<Event"):
+                yield winscrub.scrub(line.rstrip("\r\n"), rules)
 
 
 def lines_of(path: Path, kind: str):
@@ -60,6 +75,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--state", type=Path, required=True)
     ap.add_argument("--hosts", type=Path, required=True)
+    ap.add_argument("--late", action="append", default=[], metavar="HOST",
+                    help="a host whose files did not all come over: its days wait for them, 3 days at most")
     a = ap.parse_args()
     raw, out = a.state / "raw", a.state / "chunks"
     out.mkdir(parents=True, exist_ok=True)
@@ -68,6 +85,7 @@ def main() -> int:
     index = json.loads(index_file.read_text()) if index_file.exists() else {"chunks": []}
     done = {(c["day"], c["host"], c["format"]) for c in index["chunks"]}
 
+    failed = False
     for host_dir in sorted(p for p in raw.iterdir() if p.is_dir()):
         host = host_dir.name
         by_day: dict[tuple[str, str], list[tuple[dt.datetime, Path]]] = {}
@@ -85,13 +103,24 @@ def main() -> int:
             day_end = dt.datetime.fromisoformat(day).replace(tzinfo=dt.timezone.utc) + dt.timedelta(days=1)
             if (day, host, fmt) in done or now < day_end + dt.timedelta(hours=2):
                 continue
+            if host in a.late and now < day_end + dt.timedelta(days=3):
+                print(f"  {day} {host} {fmt}: waits, some of its hourly files are still on the host")
+                continue
+            rules = None
+            if kind == "winsysmon":
+                try:
+                    rules = winscrub.baseline_rules(host, winscrub.read_identity(a.state / "identity" / f"{host}.txt"))
+                except (OSError, ValueError) as e:
+                    print(f"  {day} {host} {fmt}: not built, no identity to scrub with ({e})", file=sys.stderr)
+                    failed = True
+                    continue
             files.sort()
             dest = out / day / f"{host}-{fmt}.log.gz"
             dest.parent.mkdir(parents=True, exist_ok=True)
             n = 0
             with gzip.open(dest, "wt", encoding="utf-8", newline="\n", compresslevel=9) as w:
                 for _, f in files:
-                    for line in lines_of(f, kind):
+                    for line in lines_of(f, kind) if rules is None else windows_lines(f, rules):
                         w.write(line + "\n")
                         n += 1
             digest = hashlib.sha256(dest.read_bytes()).hexdigest()
@@ -113,7 +142,7 @@ def main() -> int:
     for f in raw.glob("*/*.log.gz"):
         if f.stat().st_mtime < cutoff:
             f.unlink()
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

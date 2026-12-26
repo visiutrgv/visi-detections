@@ -24,7 +24,7 @@ _spec.loader.exec_module(publish)
 
 MANIFEST = (ROOT / "baseline" / "manifest.yml").read_text(encoding="utf-8")
 MANIFEST = MANIFEST[: MANIFEST.rindex("\nchunks:") + 1] + "chunks: []\n"  # the real header, before anything is published
-HOSTS = {"base-web-01", "base-build-01", "base-admin-01"}
+HOSTS = {"base-web-01", "base-build-01", "base-admin-01", "base-win-01", "base-win-02"}
 
 CLEAN_SYSMON = ('<Event><System><EventID>1</EventID><Computer>base-web-01</Computer></System><EventData>'
                 '<Data Name="Image">/usr/bin/curl</Data><Data Name="SourceHostname">-</Data></EventData></Event>')
@@ -59,7 +59,7 @@ class ManifestRewrite(unittest.TestCase):
         self.assertTrue(text.startswith(MANIFEST[: MANIFEST.rindex("\nchunks:")]))
         data = yaml.safe_load(text)
         self.assertEqual(data["max_matches"], 0)
-        self.assertEqual([h["name"] for h in data["hosts"]], ["base-web-01", "base-build-01", "base-admin-01"])
+        self.assertEqual([h["name"] for h in data["hosts"]], ["base-web-01", "base-build-01", "base-admin-01", "base-win-01", "base-win-02"])
         self.assertEqual([(c["host"], c["format"]) for c in data["chunks"]],
                          [("base-admin-01", "sysmon_linux"), ("base-web-01", "auditd"), ("base-web-01", "sysmon_linux")])
         first = data["chunks"][0]
