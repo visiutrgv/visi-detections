@@ -31,7 +31,8 @@ zoom.msi 04b389e4f8bff57d3894878d12d380f41cdb31021e1c57e29403f2d0c5d2093b https:
 APPS_ISO=visi-baseline-apps.iso
 APPS_DRIVE=scsi5   # a CD drive that can come and go while the host runs
 UNFINISHED=   # the VM win_undo has to stop
-APPS_VM=      # the VM apps_undo has to take the CD out of
+APPS_VM=      # the VM apps_undo has to take the CD out of, and its name
+APPS_NAME=
 WIN_LATE=     # --late <host> for collect.py: hosts whose files did not all come over
 
 # ---------------------------------------------------------------- talking to a host
@@ -274,10 +275,12 @@ apps_iso() {  # the CD: the installers, the install script and the work that use
   [ -s "$ISO_DIR/$APPS_ISO" ] || { echo "  no CD with the programs"; return 1; }
 }
 apps_cd_out() {  # apps_cd_out <vmid>: Windows can need a minute to let go of the drive (2026-12-25), so ask until it is out
+  local conf
   for _ in $(seq 12); do
     qm set "$1" --delete "$APPS_DRIVE" >/dev/null 2>&1 || true
-    if ! qm config "$1" --current 1 | grep "^$APPS_DRIVE:" >/dev/null; then
-      qm set "$1" --boot order=scsi0 >/dev/null   # a new drive joins the boot order by itself
+    if conf=$(qm config "$1" --current 1 2>/dev/null) && [[ $'\n'$conf != *$'\n'"$APPS_DRIVE:"* ]]; then
+      # a new drive joins the boot order by itself
+      qm set "$1" --boot order=scsi0 >/dev/null || echo "  VM $1: the boot order was not set back. Later: 'qm set $1 --boot order=scsi0'"
       return 0
     fi
     sleep 10
@@ -291,6 +294,9 @@ apps_undo() {
   trap - EXIT INT TERM HUP
   set +e
   rm -f "$ISO_DIR/$APPS_ISO.tmp"
+  if [ -n "$APPS_VM" ]; then
+    win_identity "$APPS_VM" "$APPS_NAME" || echo "  $APPS_NAME: the volume ID of its CD is not known. Run add-apps again before anything is published"
+  fi
   if [ -z "$APPS_VM" ] || apps_cd_out "$APPS_VM"; then rm -f "$ISO_DIR/$APPS_ISO"; fi
   [ "$rc" != 0 ] || rc=1
   exit "$rc"
@@ -303,6 +309,12 @@ add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Window
   local vmid name role ip out rc
   if [ -n "${1:-}" ] && ! awk '{print $2}' <<< "$WIN_HOSTS" | grep -x "$1" >/dev/null; then echo "  no such Windows host: $1"; exit 2; fi
   apps_get || exit 1
+  while read -r vmid name role ip <&5; do   # every host, also the ones not asked for: a CD still in one needs its file
+    if [[ $'\n'$(qm config "$vmid" --current 1 2>/dev/null) == *$'\n'"$APPS_DRIVE:"* ]]; then
+      echo "  VM $vmid already has a $APPS_DRIVE. If it is the CD of an earlier run: 'qm set $vmid --delete $APPS_DRIVE' and 'qm set $vmid --boot order=scsi0'"
+      exit 1
+    fi
+  done 5<<< "$WIN_HOSTS"
   trap apps_undo EXIT
   trap 'exit 130' INT TERM HUP
   apps_iso
@@ -313,9 +325,8 @@ add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Window
       win_wait_agent "$vmid" 20 && out=$(win_out "$vmid" state 2>/dev/null || true)
     fi
     if [[ $out != *begun=True* ]]; then echo "  $name is not running as a finished host: make it first with '$0 create-win $name'"; exit 1; fi
-    if qm config "$vmid" | grep "^$APPS_DRIVE:" >/dev/null; then echo "  VM $vmid already has a $APPS_DRIVE: look at it first"; exit 1; fi
     echo "=== programs on $name ($role)"
-    APPS_VM=$vmid
+    APPS_VM=$vmid APPS_NAME=$name
     qm set "$vmid" --"$APPS_DRIVE" "local:iso/$APPS_ISO,media=cdrom" >/dev/null
     sleep 15   # Windows finds the new drive
     win_identity "$vmid" "$name"   # with the volume ID it gave the CD, which is only there now
@@ -323,6 +334,7 @@ add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Window
     out=$(win_apps "$vmid" "$role" | tr -d '\r') || rc=1
     printf '%s\n' "$out"
     if [ "$rc" != 0 ] || [[ $out != *labbase-apps-ok* ]]; then echo "  the programs were not all installed on $name; the host goes on as it is. Run this again after a look"; exit 1; fi
+    win_identity "$vmid" "$name"   # once more: by now Windows has surely read the CD
     apps_cd_out "$vmid" || { trap - EXIT INT TERM HUP; exit 1; }
     APPS_VM=
   done 5<<< "$WIN_HOSTS"

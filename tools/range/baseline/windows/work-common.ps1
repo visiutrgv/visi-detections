@@ -64,7 +64,8 @@ function Invoke-Round($jobs, [int]$count) {
   }
 }
 # Jobs asked for by name, one per line in $state\next.txt, are done once in the next round, whatever the hour. That is how
-# base-win-apps.ps1 has each new program used right after it is installed: work.log then shows whether that works.
+# base-win-apps.ps1 has the new programs used right after the install. work.log then shows that a job ran and its program
+# could be started, not that the program did its work.
 function Invoke-Asked($jobs) {
   if (-not (Test-Path "$state\next.txt")) { return }
   $names = @(Get-Content "$state\next.txt")

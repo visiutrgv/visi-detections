@@ -299,6 +299,11 @@ class CreateAndCollect(unittest.TestCase):
         "apps, still starting": (pve(running("173", "10.66.0.173", starting=1)), "add-apps", "base-win-01"),
         "apps, CD busy": (pve(running("173", "10.66.0.173", cd_busy=2)), "add-apps", "base-win-01"),
         "apps, CD stuck": (pve({**running("173", "10.66.0.173", cd_busy=99), **running("174", "10.66.0.174")}), "add-apps", ""),
+        "apps, again after a stuck CD": (pve({**running("173", "10.66.0.173", cd_busy=99, waiting=["scsi5"], config="scsi5: the CD\n"),
+                                               **running("174", "10.66.0.174")}), "add-apps", "base-win-02"),
+        "apps, no answer about the CD": (pve(running("173", "10.66.0.173", cd_busy=1), fail=r"^qm config 173 --current 1$", fail_times=2),
+                                         "add-apps", "base-win-01"),
+        "apps, volume ID fails once": (pve(running("173", "10.66.0.173"), fail=r"labbase-out\.ps1 identity", fail_times=1), "add-apps", "base-win-01"),
         "apps, older file": (pve(BOTH), "add-apps", "base-win-02"),
         "apps, one fails": (pve({**running("173", "10.66.0.173", apps_fail=True), **running("174", "10.66.0.174")}), "add-apps", ""),
         "apps, wrong file": (pve(BOTH, web={"https://example.test/b.msi": "something else"}), "add-apps", ""),
@@ -452,6 +457,26 @@ class CreateAndCollect(unittest.TestCase):
         self.assertIn("VM 173 still has the CD", r.stdout)
         self.assertEqual([f for f in files if f.startswith("iso/")], ["iso/visi-baseline-apps.iso"])
         self.assertNotIn("apps", vms["174"])
+
+    def test_apps_keep_the_file_of_a_cd_that_is_still_in(self):
+        r, vms, calls, _, _ = self.done["apps, again after a stuck CD"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("VM 173 already has a scsi5", r.stdout)
+        self.assertNotIn("apps", vms["174"])
+        self.assertFalse([c for c in calls if c.startswith("genisoimage")])
+
+    def test_apps_believe_only_an_answer(self):
+        """A qm config that fails does not mean that the CD is out."""
+        r, vms, _, files, _ = self.done["apps, no answer about the CD"]
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("scsi5", vms["173"]["config"])
+        self.assertFalse([f for f in files if f.startswith("iso/")])
+
+    def test_apps_get_the_volume_id_also_when_they_stop(self):
+        r, vms, _, _, chunks = self.done["apps, volume ID fails once"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("apps", vms["173"])
+        self.assertEqual(chunks, {"volume\tcd000000-0000-4000-8000-000000000173"})
 
     def test_apps_fetch_a_newer_installer(self):
         r, vms, calls, _, _ = self.done["apps, older file"]

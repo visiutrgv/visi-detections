@@ -209,7 +209,9 @@ def qm(root: Path, state: dict, args: list[str]) -> tuple[int, str]:
     if cmd == "status":
         return 0, f"status: {vm['status']}\n"
     if cmd == "config":
-        return 0, vm.get("config", "")
+        # Proxmox: without --current a drive whose removal is still waiting is left out, although the VM has it
+        waiting = [] if "--current" in args else vm.get("waiting", [])
+        return 0, "".join(s + "\n" for s in vm.get("config", "").splitlines() if s.split(":")[0] not in waiting)
     if cmd == "listsnapshot":
         return 0, "".join(f"{' ' * i}`-> {n}   2026-12-20 10:11:12     {d}\n" for i, (n, _, d) in enumerate(snaps)) + \
             f"{' ' * len(snaps)}`-> current                             You are here!\n"
@@ -234,6 +236,7 @@ def qm(root: Path, state: dict, args: list[str]) -> tuple[int, str]:
         if "--delete" in args and option(vm, args[args.index("--delete") + 1]):
             if vm.get("cd_busy"):  # Windows still uses the drive: Proxmox gives up, and it is still there
                 vm["cd_busy"] -= 1
+                vm["waiting"] = [args[args.index("--delete") + 1]]
                 return 1, ""
             vm["config"] = re.sub(rf"^{args[args.index('--delete') + 1]}: .*\n", "", vm["config"], flags=re.M)
         if "--scsi5" in args:

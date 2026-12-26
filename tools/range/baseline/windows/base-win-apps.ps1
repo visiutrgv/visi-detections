@@ -40,16 +40,23 @@ try {
   foreach ($name in 'BrowserSignin', 'DefaultBrowserSettingEnabled', 'MetricsReportingEnabled', 'PrivacySandboxPromptEnabled') {
     New-ItemProperty -Path $policy -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
   }
+  # The intranet has no https: without this Chrome holds every download from it back until somebody says "Keep".
+  foreach ($list in 'InsecureContentAllowedForUrls', 'OverrideSecurityRestrictionsOnInsecureOrigin') {
+    if (-not (Test-Path "$policy\$list")) { New-Item -Path "$policy\$list" -Force | Out-Null }
+    New-ItemProperty -Path "$policy\$list" -Name 1 -Value 'http://base-win-01' -PropertyType String -Force | Out-Null
+  }
   Set-Content 'C:\Program Files\Google\Chrome\Application\initial_preferences' '{"distribution":{"skip_first_run_ui":true,"make_chrome_default":false}}'
 
   # The work that uses them.
   Copy-Item -Force "$src\work-common.ps1" $base
   Copy-Item -Force "$src\work-$Role.ps1" "$base\work.ps1"
   foreach ($f in 'work-common.ps1', 'work.ps1') { (Get-Item "$base\$f").IsReadOnly = $false }   # read-only from the CD
-  # Each program is used once in the next round (Invoke-Asked in work-common.ps1). A choice within a job is random: ask twice.
+  # The jobs that use the programs are done in the next round (Invoke-Asked in work-common.ps1). The choice within a job is
+  # random: asking more than once makes it likely, not certain, that each program is used. Zoom has a job on the desktop only.
   if ($Role -eq 'server') { $state = 'C:\Ops\state'; $ask = 'backup', 'papers', 'backup', 'papers', 'papers' }
-  else { $state = 'C:\Users\dana\AppData\Local\LabBase'; $ask = 'office', 'browser', 'archives', 'office', 'browser', 'meeting' }
-  Set-Content "$state\next.txt" $ask
+  else { $state = 'C:\Users\dana\AppData\Local\LabBase'; $ask = 'office', 'browser', 'archives', 'download', 'office', 'download', 'meeting', 'download' }
+  if (Test-Path $state) { Set-Content "$state\next.txt" $ask }
+  else { Write-Output '  no round of work yet: the programs are used when a round picks them' }
   Write-Output 'labbase-apps-ok'
   exit 0
 } catch {

@@ -66,7 +66,7 @@ too wide, or the match is an honest false positive to describe in the rule.
 | `base-win-01` | A Run entry in HKLM, `PerfLog`, that starts the server's own performance log (`logman.exe start lab-perf`) | about every 30 days |
 | `base-win-01` | A script in the Startup folder of all users, `ops-logon.cmd`, that notes who signed in | about every 30 days |
 | `base-win-01` | Scheduled tasks made and removed with `schtasks.exe` and PowerShell, one of them running PowerShell as SYSTEM | several times a day |
-| `base-win-01` | Local users `tmpuser0` to `tmpuser4` made, disabled and removed | about daily |
+| `base-win-01` | Local users `tmpuser0` to `tmpuser4` made, disabled and removed | several times a day |
 | `base-win-01` | Questions about the system: `whoami /all`, `systeminfo`, `tasklist /svc`, `netstat -ano`, `net user`, `net localgroup administrators`, `ipconfig /all` | many times a day |
 | `base-win-01` | Services stopped and started with `net.exe` and `sc.exe`, firewall rules added and removed, `reg.exe add` under `HKLM\...\Policies` | many times a day |
 | `base-win-02` | The Run entry `OneDrive` in HKCU removed and written again, as when its start at sign-in is switched off and on | about every 7 days |
@@ -75,7 +75,8 @@ too wide, or the match is an honest false positive to describe in the rule.
 | `base-win-02` | What Windows, Edge and OneDrive write themselves at a first sign-in and after updates of their settings, Run and RunOnce entries included | whenever they do |
 | both | 7-Zip, Chrome, LibreOffice and Zoom installed with `msiexec /i ... /qn` by a script that SYSTEM runs from a CD, with the services, tasks, Run entries and policies that come with them | once |
 | both | The programs' own updaters, which find no internet (Google's runs from scheduled tasks and as a service) | several times a day |
-| `base-win-01` | Chrome and LibreOffice without a window: `chrome.exe --headless --print-to-pdf=...` and `soffice.exe --headless --convert-to pdf` | several times a day |
+| `base-win-01` | Chrome without a window: `chrome.exe --headless --print-to-pdf=...` | several times a day |
+| both | LibreOffice without a window, started by PowerShell: `soffice.exe --headless --convert-to ...` (`pdf`; on `base-win-02` also `odt`, `docx`, `ods` and `xlsx`) | several times a day |
 | both | Folders packed with `7z.exe a`, which data thieves do too | several times a day |
 
 What the lab itself leaves in the logs, and nobody would see elsewhere: the tasks

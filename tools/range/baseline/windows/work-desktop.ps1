@@ -144,10 +144,14 @@ $jobs = @{
         if (Get-Random -Maximum 2) { Start-Process "$browser.exe" -ArgumentList "`"$url`"" } else { Open-Item $url }
         Wait-Some 5 45
       }
-      # A download: both browsers save a zip by themselves.
-      if ((Get-Random -Maximum 5) -eq 0) { Start-Process "$browser.exe" -ArgumentList "$site/files/inventory.zip"; Wait-Some 10 20 }
       Close-New msedge, chrome @() -Leave   # Open-Item uses the default browser
       Close-New OpenWith @()
+    } }
+  download = @{ Weight = 1; Run = {   # both browsers save a zip by themselves
+      $browser = if ((Test-Program chrome) -and (Get-Random -Maximum 2)) { 'chrome' } else { 'msedge' }
+      Start-Process "$browser.exe" -ArgumentList "$site/files/inventory.zip"
+      Wait-Some 10 20
+      Close-New msedge, chrome @() -Leave
     } }
   office = @{ Weight = 4; Run = {
       if (-not (Test-Program office)) { return }
