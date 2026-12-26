@@ -46,6 +46,10 @@ try {
   Copy-Item -Force "$src\work-common.ps1" $base
   Copy-Item -Force "$src\work-$Role.ps1" "$base\work.ps1"
   foreach ($f in 'work-common.ps1', 'work.ps1') { (Get-Item "$base\$f").IsReadOnly = $false }   # read-only from the CD
+  # Each program is used once in the next round (Invoke-Asked in work-common.ps1). A choice within a job is random: ask twice.
+  if ($Role -eq 'server') { $state = 'C:\Ops\state'; $ask = 'backup', 'papers', 'backup', 'papers', 'papers' }
+  else { $state = 'C:\Users\dana\AppData\Local\LabBase'; $ask = 'office', 'browser', 'archives', 'office', 'browser', 'meeting' }
+  Set-Content "$state\next.txt" $ask
   Write-Output 'labbase-apps-ok'
   exit 0
 } catch {

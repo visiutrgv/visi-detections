@@ -234,6 +234,7 @@ $jobs = @{
 }
 
 Initialize-Desktop
+Invoke-Asked $jobs
 # Nights and weekends: mostly nobody is there, and Windows does its own upkeep.
 if (-not (Test-WorkingHours) -and (Get-Random -Maximum 4)) { exit 0 }
 Wait-Some 0 90

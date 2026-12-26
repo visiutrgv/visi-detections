@@ -203,5 +203,6 @@ if (Test-Due 'logon-script' 30) {
   }
 }
 if (Test-Due 'component-store' 14) { Invoke-Job 'component-store' { & "$sys32\Dism.exe" /Online /Cleanup-Image /AnalyzeComponentStore } }
+Invoke-Asked $jobs
 if (Test-WorkingHours) { Invoke-Round $jobs (Get-Random -Minimum 2 -Maximum 6) } else { Invoke-Round $jobs (Get-Random -Minimum 1 -Maximum 3) }
 if (Test-Due 'restart' 30) { Invoke-Job 'restart' { & "$sys32\shutdown.exe" /r /t 60 /c 'Monthly restart' } }

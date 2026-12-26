@@ -657,6 +657,21 @@ class PowerShell(unittest.TestCase):
             f.write_text(head + "try { Get-ScheduledTask -TaskPath '\\LabBaseNone\\' -TaskName None | Out-Null; 'went on' } catch { 'stopped' }\n", encoding="ascii")
             self.assertEqual(self.ps(f"& '{f}'").split(), ["stopped"])
 
+    def test_jobs_asked_for_are_done_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "next.txt").write_text("b\nnone\na\nb\n", encoding="ascii")
+            out = self.ps(f"""$state = '{tmp}'; . '{WIN / "work-common.ps1"}'
+                function Wait-Some {{ }}
+                $jobs = [ordered]@{{ a = @{{ Weight = 1; Run = {{ [Console]::Out.WriteLine('did a') }} }}; b = @{{ Weight = 1; Run = {{ [Console]::Out.WriteLine('did b') }} }} }}
+                Invoke-Asked $jobs; Invoke-Asked $jobs""")
+            self.assertEqual(re.findall(r"did (\w)", out), ["b", "a", "b"])
+            self.assertFalse((Path(tmp) / "next.txt").exists())
+        for role, script in {"server": "work-server.ps1", "desktop": "work-desktop.ps1"}.items():
+            text, work = (WIN / "base-win-apps.ps1").read_text(encoding="utf-8"), (WIN / script).read_text(encoding="utf-8")
+            asked = re.findall(r"\$ask = (.*?)(?: \})?$", text, re.M)[0 if role == "server" else 1]
+            for job in re.findall(r"'(\w+)'", asked):
+                self.assertRegex(work, rf"(?m)^  {job} = @\{{", role)
+
     def test_slow_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = self.ps(f"""$state = '{tmp}'; . '{WIN / "work-common.ps1"}'
