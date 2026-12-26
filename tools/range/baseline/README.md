@@ -75,8 +75,8 @@ too wide, or the match is an honest false positive to describe in the rule.
 | `base-win-02` | What Windows, Edge and OneDrive write themselves at a first sign-in and after updates of their settings, Run and RunOnce entries included | whenever they do |
 | both | 7-Zip, Chrome, LibreOffice and Zoom installed with `msiexec /i ... /qn` by a script that SYSTEM runs from a CD, with the services, tasks, Run entries and policies that come with them | once |
 | both | The programs' own updaters, which find no internet (Google's runs from scheduled tasks and as a service) | several times a day |
-| `base-win-01` | Chrome and LibreOffice without a window: `chrome.exe --headless --print-to-pdf=...` and `soffice.exe --headless --convert-to pdf` | about daily |
-| both | Folders packed with `7z.exe a`, which data thieves do too | about daily |
+| `base-win-01` | Chrome and LibreOffice without a window: `chrome.exe --headless --print-to-pdf=...` and `soffice.exe --headless --convert-to pdf` | several times a day |
+| both | Folders packed with `7z.exe a`, which data thieves do too | several times a day |
 
 What the lab itself leaves in the logs, and nobody would see elsewhere: the tasks
 `\LabBase\Hourly log cut` and `\LabBase\Work`, the folder `C:\ProgramData\LabBase`,

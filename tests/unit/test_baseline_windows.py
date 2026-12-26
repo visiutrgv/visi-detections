@@ -296,6 +296,8 @@ class CreateAndCollect(unittest.TestCase):
         "collect, not activated": (pve({**running("173", "10.66.0.173", licensed=False), **LINUX}), "collect", ""),
         "apps": (pve(BOTH), "add-apps", ""),
         "apps, one host": (pve(BOTH), "add-apps", "base-win-02"),
+        "apps, still starting": (pve(running("173", "10.66.0.173", starting=1)), "add-apps", "base-win-01"),
+        "apps, older file": (pve(BOTH), "add-apps", "base-win-02"),
         "apps, one fails": (pve({**running("173", "10.66.0.173", apps_fail=True), **running("174", "10.66.0.174")}), "add-apps", ""),
         "apps, wrong file": (pve(BOTH, web={"https://example.test/b.msi": "something else"}), "add-apps", ""),
         "apps, no such host": (pve(BOTH), "add-apps", "base-win-09"),
@@ -338,10 +340,16 @@ class CreateAndCollect(unittest.TestCase):
                         "SYSMON_SHA256": hashlib.sha256((root / "Sysmon.zip").read_bytes()).hexdigest()}
                 (root / "state").mkdir()
                 (root / "state" / "hosts.txt").write_text("", encoding="utf-8")
+                if name == "apps, older file":
+                    (root / "state" / "apps").mkdir()
+                    (root / "state" / "apps" / "a.msi").write_text("last year's", encoding="utf-8")
+                    (root / "state" / "apps" / "b.msi").write_text("https://example.test/b.msi", encoding="utf-8")
                 r = pve_fake.run(root, env, RANGE / "baseline" / "pve-baseline.sh", *[a for a in args if a])
                 files = {f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file()}
                 index = root / "state" / "chunks" / "index.json"
                 chunks = {c["host"] for c in json.loads(index.read_text())["chunks"]} if index.exists() else set()
+                for f in (root / "state" / "identity").glob("*.txt"):
+                    chunks |= {line for line in f.read_text(encoding="utf-8").splitlines() if "\tcd" in line}
                 return name, (r, pve_fake.load(root)["vms"], pve_fake.calls(root), files, chunks)
         with ThreadPoolExecutor(8) as pool:
             cls.done = dict(pool.map(one, cls.CASES.items()))
@@ -422,6 +430,20 @@ class CreateAndCollect(unittest.TestCase):
                     self.assertEqual(vms[vmid]["set"], ["--scsi5 local:iso/visi-baseline-apps.iso,media=cdrom", "--delete scsi5"])
                 self.assertEqual({f for f in files if f.startswith(("iso/", "state/apps/"))}, {"state/apps/a.msi", "state/apps/b.msi"})
                 self.assertFalse([c for c in calls if re.search(r"qm (stop|shutdown|start|clone)|bridge=|-EncodedCommand|Bypass", c)])
+
+    def test_apps_know_the_volume_id_of_the_cd(self):
+        """Windows writes it to the registry, so the scrub must know it. It is gone with the CD, also when an install fails."""
+        self.assertEqual(self.done["apps"][4], {f"volume\tcd000000-0000-4000-8000-000000000{v}" for v in ("173", "174")})
+        self.assertEqual(self.done["apps, one fails"][4], {"volume\tcd000000-0000-4000-8000-000000000173"})
+
+    def test_apps_wait_for_a_host_that_starts(self):
+        r, vms, _, _, _ = self.done["apps, still starting"]
+        self.assertEqual((r.returncode, vms["173"].get("apps")), (0, "server"), r.stdout + r.stderr)
+
+    def test_apps_fetch_a_newer_installer(self):
+        r, vms, calls, _, _ = self.done["apps, older file"]
+        self.assertEqual((r.returncode, vms["174"].get("apps")), (0, "desktop"), r.stdout + r.stderr)
+        self.assertEqual([c.split()[-1] for c in calls if c.startswith("curl")], ["https://example.test/a.msi"])
 
     def test_apps_that_fail_leave_no_cd(self):
         r, vms, _, files, _ = self.done["apps, one fails"]
@@ -571,6 +593,11 @@ class Scripts(unittest.TestCase):
         used = set(re.findall(r"'(C:\\Program Files\\[^']+\.exe)'", common))
         self.assertEqual(len(installed), 4)
         self.assertLessEqual(installed, used)
+
+    def test_archives_leave_older_archives_out(self):
+        """The scripts job moves zips to Reports: packed again with everything else there, they fill the disk in days."""
+        self.assertIn("if exist Old\\*.zip move /y Old\\*.zip Reports", self.text(WIN / "work-desktop.ps1"))
+        self.assertRegex(self.text(WIN / "work-desktop.ps1"), r"\$programs\.zip a [^\n]*'-xr!\*\.zip' '-xr!\*\.7z'")
 
     def test_hosts_agree(self):
         hosts = {h["name"] for h in yaml.safe_load(MANIFEST)["hosts"]}

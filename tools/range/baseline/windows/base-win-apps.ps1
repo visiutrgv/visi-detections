@@ -28,6 +28,10 @@ function Install-App($app) {
 
 try {
   if (-not (Test-Path "$base\cursor.txt")) { throw 'the baseline has not begun on this host: finish its setup first' }
+  # No "How do you want to open this?" after a new browser: nobody would answer it.
+  $explorer = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer'
+  if (-not (Test-Path $explorer)) { New-Item -Path $explorer -Force | Out-Null }
+  New-ItemProperty -Path $explorer -Name NoNewAppAlert -Value 1 -PropertyType DWord -Force | Out-Null
   foreach ($app in $apps) { Install-App $app }
 
   # What an administrator sets for an office: no welcome page or question that covers the work.

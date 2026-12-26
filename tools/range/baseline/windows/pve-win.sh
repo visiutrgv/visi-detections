@@ -255,15 +255,14 @@ apps_get() {  # every installer in $STATE/apps, downloaded when it is not there 
   local file sha url got
   install -d -m 700 "$STATE" "$STATE/apps"
   while read -r file sha url <&5; do
-    if [ ! -s "$STATE/apps/$file" ]; then
+    got=$(cat "$STATE/apps/$file" 2>/dev/null | sha256sum | cut -c1-64)
+    if [ "$got" != "$sha" ]; then   # not there yet, or an older version
       echo "  downloading $file from $(cut -d/ -f3 <<< "$url")"
       curl -fsSL --proto =https --proto-redir =https --max-time 900 -o "$STATE/apps/$file.part" "$url" || { rm -f "$STATE/apps/$file.part"; echo "  $file: the download failed"; return 1; }
       got=$(sha256sum < "$STATE/apps/$file.part" | cut -c1-64)
       if [ "$got" != "$sha" ]; then rm -f "$STATE/apps/$file.part"; echo "  $file: sha256 $got, want $sha (see WIN_APPS in windows/pve-win.sh)"; return 1; fi
       mv "$STATE/apps/$file.part" "$STATE/apps/$file"
     fi
-    got=$(sha256sum < "$STATE/apps/$file" | cut -c1-64)
-    [ "$got" = "$sha" ] || { echo "  $STATE/apps/$file: sha256 $got, want $sha"; return 1; }
   done 5<<< "$WIN_APPS"
 }
 apps_iso() {  # the CD: the installers, the install script and the work that uses the programs
@@ -296,12 +295,16 @@ add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Window
   while read -r vmid name role ip <&5; do
     [ -z "${1:-}" ] || [ "$1" = "$name" ] || continue
     out=$(win_out "$vmid" state 2>/dev/null || true)
+    if [ -z "$out" ] && [[ $(qm status "$vmid" 2>/dev/null) == *running* ]]; then   # still starting, as right after create-win
+      win_wait_agent "$vmid" 20 && out=$(win_out "$vmid" state 2>/dev/null || true)
+    fi
     if [[ $out != *begun=True* ]]; then echo "  $name is not running as a finished host: make it first with '$0 create-win $name'"; exit 1; fi
     if qm config "$vmid" | grep "^$APPS_DRIVE:" >/dev/null; then echo "  VM $vmid already has a $APPS_DRIVE: look at it first"; exit 1; fi
     echo "=== programs on $name ($role)"
     APPS_VM=$vmid
     qm set "$vmid" --"$APPS_DRIVE" "local:iso/$APPS_ISO,media=cdrom" >/dev/null
     sleep 15   # Windows finds the new drive
+    win_identity "$vmid" "$name"   # with the volume ID it gave the CD, which is only there now
     rc=0
     out=$(win_apps "$vmid" "$role" | tr -d '\r') || rc=1
     printf '%s\n' "$out"

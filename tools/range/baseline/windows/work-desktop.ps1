@@ -147,6 +147,7 @@ $jobs = @{
       # A download: both browsers save a zip by themselves.
       if ((Get-Random -Maximum 5) -eq 0) { Start-Process "$browser.exe" -ArgumentList "$site/files/inventory.zip"; Wait-Some 10 20 }
       Close-New msedge, chrome @() -Leave   # Open-Item uses the default browser
+      Close-New OpenWith @()
     } }
   office = @{ Weight = 4; Run = {
       if (-not (Test-Program office)) { return }
@@ -171,7 +172,7 @@ $jobs = @{
   archives = @{ Weight = 2; Run = {
       if (-not (Test-Program zip)) { return }
       $file = "$docs\Old\papers-$(Get-Random -Maximum 20).$(Select-Some '7z', 'zip')"
-      & $programs.zip a $file "$docs\Letters" "$docs\Reports"
+      & $programs.zip a $file "$docs\Letters" "$docs\Reports" '-xr!*.zip' '-xr!*.7z'   # the scripts job puts older ones in Reports
       switch (Get-Random -Maximum 3) {
         0 { & $programs.zip l $file }
         1 { & $programs.zip x $file "-o$docs\Old\papers" -y }

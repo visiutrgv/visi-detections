@@ -97,8 +97,13 @@ def lab_out(root: Path, state: dict, vmid: str, words: list[str]) -> tuple[int, 
         (folder / words[1]).unlink()
         return 0, ""
     if words[0] == "identity":
-        return 0, "".join(f"{k}\t{v}\r\n" for k, v in vm.get("identity", []))
+        # the volume ID of a CD is there only while the CD is
+        cd = [("volume", f"cd000000-0000-4000-8000-000000000{vmid}")] if "media=cdrom" in (vm.get("set") or [""])[-1] else []
+        return 0, "".join(f"{k}\t{v}\r\n" for k, v in [*vm.get("identity", []), *cd])
     if words[0] == "state":
+        if vm.get("starting"):
+            vm["starting"] -= 1
+            return 1, ""
         utc = datetime.now(timezone.utc) + timedelta(seconds=vm.get("clock_off", 0))
         begun = vm.get("begun", False)
         line = vm.get("state", f"sysmon=Running last_event_min=0 begun={begun} gaps=0 work=never user=none eval_days=80")
