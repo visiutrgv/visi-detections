@@ -8,6 +8,7 @@ copied to pve. Standard library only.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 
 REVERSE_LAB = re.compile(r"\b(\d{1,3})\.0\.66\.10\.in-addr\.arpa\b", re.I)
@@ -54,6 +55,18 @@ def scrub(text: str, rules) -> str:
     for pat, rep in rules:
         text = pat.sub(rep, text)
     return text
+
+
+PIECES = re.compile(r"[^<>]+|[<>]")  # the text between the angle brackets of an event, and the brackets
+CACHE = 1 << 18
+
+
+def line_scrubber(rules):
+    """scrub() for the many lines of a baseline day, with the same result. A Windows host logs over a million events a
+    day, and most of the values in them have been there before, so each piece between angle brackets is scrubbed once.
+    No rule looks at more than one piece: none matches < or >, or asks what stands before or after them."""
+    piece = lru_cache(maxsize=CACHE)(lambda text: scrub(text, rules))
+    return lambda line: "".join(map(piece, PIECES.findall(line)))
 
 
 def read_identity(path: Path) -> list[tuple[str, str]]:

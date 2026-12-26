@@ -118,6 +118,22 @@ class PublishChecks(unittest.TestCase):
                                              ("DestinationIp", "224.0.0.251"), ("SourceIp", "0:0:0:0:0:0:0:1")),
                                        event(("FileVersion", "1.10.66.0"))), [])
 
+    def test_piece_by_piece_is_the_same(self):
+        """line_scrubber and scrub_problems look at each value between angle brackets once, whatever stands around it."""
+        rules = winscrub.baseline_rules("base-win-01", IDENTITY)
+        fast = winscrub.line_scrubber(rules)
+        values = [v for _, v in IDENTITY] + [
+            "10.66.0.173", "1.10.66.0.5", "173.0.66.10.in-addr.arpa", "labrunner", "labrun~1", "visi-admin", "WIN-ABCDEFGHIJK",
+            "S-1-5-21-1-2-3-1001", "fe80::1:2%5", "BC-24-11-01-02-03", "bc2411010203", "ABCDE-12345-ABCDE-12345-ABCDE",
+            "00330-80000-00000-AA123", "nothing special"]
+        for a in values:
+            for around in ("{}", " {} ", "x{}", "{}9", "-{}-", "C:\\Users\\{}\\x", "{{{}}}"):
+                line = f"<Event><Data Name='A'>{around.format(a)}</Data><Data Name='{a}'>{a}</Data>{a}</Event>"
+                self.assertEqual(fast(line), winscrub.scrub(line, rules))
+                self.assertEqual(fast(line), winscrub.scrub(line, rules))  # now from the cache
+        for pat, _ in rules:
+            self.assertIsNone(pat.search("<" * 40 + ">" * 40), pat.pattern)
+
     def test_the_scrub_makes_a_raw_event_publishable(self):
         raw = event(("User", r"BASE-WIN-01\labrunner"), ("SourceIp", "10.66.0.170"), ("Details", f"{GUID} {SID}-500 BC-24-11-3A-5F-07"))
         self.assertTrue(self.problems(raw))
