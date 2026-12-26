@@ -362,6 +362,18 @@ win_identity() {  # win_identity <vmid> <name>: what collect.py must scrub; valu
   { if [ -f "$file" ]; then cat "$file"; fi; printf '%s\n' "$new"; } | sort -u > "$file.new" && mv "$file.new" "$file"
 }
 
+win_slice() {  # win_slice <vmid> <file> <offset> <to>: one piece of it. On a busy pve an answer can come too late (2026-12-25)
+  local try
+  for try in 1 2 3; do
+    if win_out "$1" b64 "$2" "$3" "$SLICE" 2>/dev/null | tr -d '\r\n' | base64 -d > "$4.slice"; then
+      cat "$4.slice" >> "$4"; rm -f "$4.slice"
+      return 0
+    fi
+    [ "$try" = 3 ] || sleep 10
+  done
+  rm -f "$4.slice"
+  return 1
+}
 win_pull() {  # win_pull <vmid> <name>: 0 when every waiting file came over and nothing is wrong with the host
   local list f size sha dest off bad=0 state late=$WIN_LATE
   WIN_LATE="$late --late $2"
@@ -374,7 +386,7 @@ win_pull() {  # win_pull <vmid> <name>: 0 when every waiting file came over and 
     dest="$STATE/raw/$2/$f"
     : > "$dest.part"
     for ((off = 0; off < size; off += SLICE)); do
-      win_out "$1" b64 "$f" "$off" "$SLICE" | tr -d '\r\n' | base64 -d >> "$dest.part" || break
+      win_slice "$1" "$f" "$off" "$dest.part" || break
     done
     if [ "$(sha256sum < "$dest.part" | cut -c1-64)" = "$sha" ] && gzip -t "$dest.part" 2>/dev/null; then
       mv "$dest.part" "$dest"
