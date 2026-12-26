@@ -273,12 +273,26 @@ apps_iso() {  # the CD: the installers, the install script and the work that use
     $(awk -v d="$STATE/apps/" '{print d $1}' <<< "$WIN_APPS") && mv "$ISO_DIR/$APPS_ISO.tmp" "$ISO_DIR/$APPS_ISO"
   [ -s "$ISO_DIR/$APPS_ISO" ] || { echo "  no CD with the programs"; return 1; }
 }
+apps_cd_out() {  # apps_cd_out <vmid>: Windows can need a minute to let go of the drive (2026-12-25), so ask until it is out
+  for _ in $(seq 12); do
+    qm set "$1" --delete "$APPS_DRIVE" >/dev/null 2>&1 || true
+    if ! qm config "$1" --current 1 | grep "^$APPS_DRIVE:" >/dev/null; then
+      qm set "$1" --boot order=scsi0 >/dev/null   # a new drive joins the boot order by itself
+      return 0
+    fi
+    sleep 10
+  done
+  echo "  VM $1 still has the CD. Its file stays, or the host could not start again. Later: 'qm set $1 --delete $APPS_DRIVE',"
+  echo "  'qm set $1 --boot order=scsi0', and then remove $ISO_DIR/$APPS_ISO"
+  return 1
+}
 apps_undo() {
   local rc=$?
   trap - EXIT INT TERM HUP
   set +e
-  if [ -n "$APPS_VM" ]; then qm set "$APPS_VM" --delete "$APPS_DRIVE" >/dev/null; fi
-  rm -f "$ISO_DIR/$APPS_ISO" "$ISO_DIR/$APPS_ISO.tmp"
+  rm -f "$ISO_DIR/$APPS_ISO.tmp"
+  if [ -z "$APPS_VM" ] || apps_cd_out "$APPS_VM"; then rm -f "$ISO_DIR/$APPS_ISO"; fi
+  [ "$rc" != 0 ] || rc=1
   exit "$rc"
 }
 win_apps() {  # win_apps <vmid> <role>: runs the install script from the CD. In plain text: this is logged and published
@@ -309,7 +323,7 @@ add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Window
     out=$(win_apps "$vmid" "$role" | tr -d '\r') || rc=1
     printf '%s\n' "$out"
     if [ "$rc" != 0 ] || [[ $out != *labbase-apps-ok* ]]; then echo "  the programs were not all installed on $name; the host goes on as it is. Run this again after a look"; exit 1; fi
-    qm set "$vmid" --delete "$APPS_DRIVE" >/dev/null
+    apps_cd_out "$vmid" || { trap - EXIT INT TERM HUP; exit 1; }
     APPS_VM=
   done 5<<< "$WIN_HOSTS"
   rm -f "$ISO_DIR/$APPS_ISO"

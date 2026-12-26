@@ -297,6 +297,8 @@ class CreateAndCollect(unittest.TestCase):
         "apps": (pve(BOTH), "add-apps", ""),
         "apps, one host": (pve(BOTH), "add-apps", "base-win-02"),
         "apps, still starting": (pve(running("173", "10.66.0.173", starting=1)), "add-apps", "base-win-01"),
+        "apps, CD busy": (pve(running("173", "10.66.0.173", cd_busy=2)), "add-apps", "base-win-01"),
+        "apps, CD stuck": (pve({**running("173", "10.66.0.173", cd_busy=99), **running("174", "10.66.0.174")}), "add-apps", ""),
         "apps, older file": (pve(BOTH), "add-apps", "base-win-02"),
         "apps, one fails": (pve({**running("173", "10.66.0.173", apps_fail=True), **running("174", "10.66.0.174")}), "add-apps", ""),
         "apps, wrong file": (pve(BOTH, web={"https://example.test/b.msi": "something else"}), "add-apps", ""),
@@ -427,7 +429,7 @@ class CreateAndCollect(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertEqual({k: v["apps"] for k, v in vms.items() if "apps" in v}, roles)
                 for vmid in roles:  # the CD came and went, and nothing else changed
-                    self.assertEqual(vms[vmid]["set"], ["--scsi5 local:iso/visi-baseline-apps.iso,media=cdrom", "--delete scsi5"])
+                    self.assertEqual(vms[vmid]["set"], ["--scsi5 local:iso/visi-baseline-apps.iso,media=cdrom", "--delete scsi5", "--boot order=scsi0"])
                 self.assertEqual({f for f in files if f.startswith(("iso/", "state/apps/"))}, {"state/apps/a.msi", "state/apps/b.msi"})
                 self.assertFalse([c for c in calls if re.search(r"qm (stop|shutdown|start|clone)|bridge=|-EncodedCommand|Bypass", c)])
 
@@ -440,6 +442,17 @@ class CreateAndCollect(unittest.TestCase):
         r, vms, _, _, _ = self.done["apps, still starting"]
         self.assertEqual((r.returncode, vms["173"].get("apps")), (0, "server"), r.stdout + r.stderr)
 
+    def test_apps_cd_that_windows_holds(self):
+        """2026-12-25: Windows let go of the CD later than Proxmox waits. Its file was gone while the host still had the drive."""
+        r, vms, _, files, _ = self.done["apps, CD busy"]
+        self.assertEqual((r.returncode, vms["173"]["set"][-2:]), (0, ["--delete scsi5", "--boot order=scsi0"]), r.stdout + r.stderr)
+        self.assertFalse([f for f in files if f.startswith("iso/")])
+        r, vms, _, files, _ = self.done["apps, CD stuck"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("VM 173 still has the CD", r.stdout)
+        self.assertEqual([f for f in files if f.startswith("iso/")], ["iso/visi-baseline-apps.iso"])
+        self.assertNotIn("apps", vms["174"])
+
     def test_apps_fetch_a_newer_installer(self):
         r, vms, calls, _, _ = self.done["apps, older file"]
         self.assertEqual((r.returncode, vms["174"].get("apps")), (0, "desktop"), r.stdout + r.stderr)
@@ -450,7 +463,7 @@ class CreateAndCollect(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("msiexec exited 1603", r.stdout)
         self.assertIn("not all installed on base-win-01", r.stdout)
-        self.assertEqual((vms["173"]["status"], vms["173"]["set"][-1]), ("running", "--delete scsi5"))
+        self.assertEqual((vms["173"]["status"], vms["173"]["set"][-2:]), ("running", ["--delete scsi5", "--boot order=scsi0"]))
         self.assertNotIn("apps", vms["174"])
         self.assertFalse([f for f in files if f.startswith("iso/")])
 

@@ -98,7 +98,7 @@ def lab_out(root: Path, state: dict, vmid: str, words: list[str]) -> tuple[int, 
         return 0, ""
     if words[0] == "identity":
         # the volume ID of a CD is there only while the CD is
-        cd = [("volume", f"cd000000-0000-4000-8000-000000000{vmid}")] if "media=cdrom" in (vm.get("set") or [""])[-1] else []
+        cd = [("volume", f"cd000000-0000-4000-8000-000000000{vmid}")] if "media=cdrom" in option(vm, "scsi5") else []
         return 0, "".join(f"{k}\t{v}\r\n" for k, v in [*vm.get("identity", []), *cd])
     if words[0] == "state":
         if vm.get("starting"):
@@ -120,8 +120,7 @@ def powershell(root: Path, state: dict, vmid: str, line: str) -> tuple[int, str]
     if m := LAB_FILE.search(line):
         return lab_out(root, state, vmid, m.group(1).split())
     if m := re.search(r"LAB_APPS.*base-win-apps\.ps1'\) -Role (\w+)", line):
-        cd = [s for s in vm.get("set", []) if "scsi5" in s]
-        if not cd or "--delete" in cd[-1]:
+        if not option(vm, "scsi5"):
             return 1, "no such volume\r\n"
         if vm.get("apps_fail"):
             return 1, "FAILED: Zoom: msiexec exited 1603\r\n"
@@ -232,6 +231,13 @@ def qm(root: Path, state: dict, args: list[str]) -> tuple[int, str]:
             return 1, ""
         vm["snaps"] = [s for s in snaps if s[0] != args[2]]
     elif cmd == "set":
+        if "--delete" in args and option(vm, args[args.index("--delete") + 1]):
+            if vm.get("cd_busy"):  # Windows still uses the drive: Proxmox gives up, and it is still there
+                vm["cd_busy"] -= 1
+                return 1, ""
+            vm["config"] = re.sub(rf"^{args[args.index('--delete') + 1]}: .*\n", "", vm["config"], flags=re.M)
+        if "--scsi5" in args:
+            set_option(vm, "scsi5", args[args.index("--scsi5") + 1])
         vm.setdefault("set", []).append(" ".join(args[2:]))
         for key in ("smbios1", "localtime"):
             if f"--{key}" in args:
