@@ -51,6 +51,10 @@ def sandbox(root: Path, state: dict) -> dict:
     scripts["install"] = 'while [ "${1:0:1}" = - ]; do case $1 in -m) shift 2 ;; *) shift ;; esac; done; mkdir -p "$@"'
     scripts["sleep"] = ":"
     scripts["flock"] = FLOCK
+    # curl -o <file> <address>: the file is the address, or what state.json's "web" gives for it
+    scripts["curl"] = ('echo "curl $*" >> "$FAKE_ROOT/calls.log"; while [ "$1" != -o ]; do shift; done\n'
+                       'exec "$FAKE_PYTHON" -c "import json, os, sys; s = json.load(open(os.environ[\'FAKE_ROOT\'] + \'/state.json\')); '
+                       'open(sys.argv[1], \'w\').write(s.get(\'web\', {}).get(sys.argv[2], sys.argv[2]))" "$2" "$3"')
     scripts["seq"] = "echo 1 2 3"  # no wait needs more tries here
     for name, body in scripts.items():
         with open(bin_dir / name, "w", encoding="utf-8", newline="\n") as f:
@@ -110,6 +114,14 @@ def powershell(root: Path, state: dict, vmid: str, line: str) -> tuple[int, str]
     vm = state["vms"][vmid]
     if m := LAB_FILE.search(line):
         return lab_out(root, state, vmid, m.group(1).split())
+    if m := re.search(r"LAB_APPS.*base-win-apps\.ps1'\) -Role (\w+)", line):
+        cd = [s for s in vm.get("set", []) if "scsi5" in s]
+        if not cd or "--delete" in cd[-1]:
+            return 1, "no such volume\r\n"
+        if vm.get("apps_fail"):
+            return 1, "FAILED: Zoom: msiexec exited 1603\r\n"
+        vm["apps"] = m.group(1)
+        return 0, "labbase-apps-ok\r\n"
     if m := re.search(r"-EncodedCommand ([A-Za-z0-9+/=]+)", line):
         text = base64.b64decode(m.group(1)).decode("utf-16-le")
         if m := re.search(r"-Stage (\w+) -Role (\w+) -Name (\S+) -Ip (\S+)", text):

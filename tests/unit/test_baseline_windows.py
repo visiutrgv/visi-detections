@@ -261,6 +261,7 @@ def running(vmid: str, role_ip: str, **more) -> dict:
     return {vmid: {"status": "running", "disk": "x", "ip": role_ip, "identity": IDENTITY, "begun": True, **more}}
 
 
+BOTH = {**running("173", "10.66.0.173"), **running("174", "10.66.0.174")}
 LINUX = {**running("175", "10.66.0.175"), **running("176", "10.66.0.176"), **running("177", "10.66.0.177")}
 
 
@@ -293,6 +294,13 @@ class CreateAndCollect(unittest.TestCase):
         "collect, no Windows yet": (pve(LINUX), "collect", ""),
         "collect, clock off": (pve({**running("173", "10.66.0.173", clock_off=-21600), **LINUX}), "collect", ""),
         "collect, not activated": (pve({**running("173", "10.66.0.173", licensed=False), **LINUX}), "collect", ""),
+        "apps": (pve(BOTH), "add-apps", ""),
+        "apps, one host": (pve(BOTH), "add-apps", "base-win-02"),
+        "apps, one fails": (pve({**running("173", "10.66.0.173", apps_fail=True), **running("174", "10.66.0.174")}), "add-apps", ""),
+        "apps, wrong file": (pve(BOTH, web={"https://example.test/b.msi": "something else"}), "add-apps", ""),
+        "apps, no such host": (pve(BOTH), "add-apps", "base-win-09"),
+        "apps, not set up": (pve(running("173", "10.66.0.173", begun=False)), "add-apps", "base-win-01"),
+        "apps, drive taken": (pve(running("173", "10.66.0.173", config="scsi5: something\n")), "add-apps", "base-win-01"),
         "status": (pve({**running("173", "10.66.0.173", clock_off=900), **running("174", "10.66.0.174"), **LINUX}), "status", ""),
     }
 
@@ -325,6 +333,8 @@ class CreateAndCollect(unittest.TestCase):
                 p = root.as_posix()
                 env |= {"STATE": f"{p}/state", "ISO_DIR": f"{p}/iso", "QEMU_CONF": f"{p}/conf", "MEMINFO": f"{p}/meminfo",
                         "SYSMON_ZIP": f"{p}/Sysmon.zip", "SLICE": "100",
+                        "WIN_APPS": "\n".join(f"{f} {hashlib.sha256(u.encode()).hexdigest()} {u}"
+                                              for f, u in (("a.msi", "https://example.test/a.msi"), ("b.msi", "https://example.test/b.msi"))),
                         "SYSMON_SHA256": hashlib.sha256((root / "Sysmon.zip").read_bytes()).hexdigest()}
                 (root / "state").mkdir()
                 (root / "state" / "hosts.txt").write_text("", encoding="utf-8")
@@ -401,6 +411,36 @@ class CreateAndCollect(unittest.TestCase):
                 self.assertIn("VM 173 is NOT finished", r.stdout)
                 self.assertEqual(vms["173"]["status"], "stopped")
                 self.assertNotIn("--onboot 1", " ".join(vms["173"]["set"]))
+
+    def test_apps(self):
+        for name, roles in {"apps": {"173": "server", "174": "desktop"}, "apps, one host": {"174": "desktop"}}.items():
+            with self.subTest(name):
+                r, vms, calls, files, _ = self.done[name]
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual({k: v["apps"] for k, v in vms.items() if "apps" in v}, roles)
+                for vmid in roles:  # the CD came and went, and nothing else changed
+                    self.assertEqual(vms[vmid]["set"], ["--scsi5 local:iso/visi-baseline-apps.iso,media=cdrom", "--delete scsi5"])
+                self.assertEqual({f for f in files if f.startswith(("iso/", "state/apps/"))}, {"state/apps/a.msi", "state/apps/b.msi"})
+                self.assertFalse([c for c in calls if re.search(r"qm (stop|shutdown|start|clone)|bridge=|-EncodedCommand|Bypass", c)])
+
+    def test_apps_that_fail_leave_no_cd(self):
+        r, vms, _, files, _ = self.done["apps, one fails"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("msiexec exited 1603", r.stdout)
+        self.assertIn("not all installed on base-win-01", r.stdout)
+        self.assertEqual((vms["173"]["status"], vms["173"]["set"][-1]), ("running", "--delete scsi5"))
+        self.assertNotIn("apps", vms["174"])
+        self.assertFalse([f for f in files if f.startswith("iso/")])
+
+    def test_apps_refusals_touch_no_host(self):
+        for name, why in {"apps, wrong file": "b.msi: sha256", "apps, no such host": "no such Windows host",
+                          "apps, not set up": "create-win base-win-01", "apps, drive taken": "already has a scsi5"}.items():
+            with self.subTest(name):
+                r, vms, _, files, _ = self.done[name]
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(why, r.stdout)
+                self.assertFalse([v for v in vms.values() if v.get("set")])
+                self.assertFalse([f for f in files if f.startswith("iso/") or f.endswith(".part") or f == "state/apps/b.msi" and name == "apps, wrong file"])
 
     def test_collect(self):
         r, _, _, files, chunks = self.done["collect"]
@@ -502,7 +542,7 @@ class Scripts(unittest.TestCase):
 
     def test_what_repeats_does_not_look_like_an_attack(self):
         bad = re.compile(r"-enc|bypass|hidden|DownloadString|Invoke-Expression|\biex\b", re.I)
-        for name in ("work-common.ps1", "work-server.ps1", "work-desktop.ps1", "labbase-cut.ps1", "labbase-out.ps1"):
+        for name in ("work-common.ps1", "work-server.ps1", "work-desktop.ps1", "labbase-cut.ps1", "labbase-out.ps1", "base-win-apps.ps1"):
             self.assertEqual(bad.findall(re.sub(r"'Hidden'|HideFileExt", "", self.text(WIN / name))), [], name)
         for line in self.text(WIN / "base-win-setup.ps1").splitlines():
             if "New-ScheduledTaskAction" in line:
@@ -520,6 +560,17 @@ class Scripts(unittest.TestCase):
         # every Run and Startup value the workloads write is one of those
         written = re.findall(r'\$startup\\([^"]+)"', "".join(self.text(WIN / f) for f in ("work-server.ps1", "work-desktop.ps1")))
         self.assertEqual(set(written), {"ops-logon.cmd", "To do.lnk", "open-intranet.cmd"})
+
+    def test_programs_agree(self):
+        """The CD, the install script and the work name the same files."""
+        shell, apps, common = (self.text(WIN / f) for f in ("pve-win.sh", "base-win-apps.ps1", "work-common.ps1"))
+        pins = re.findall(r"^(?:WIN_APPS=\$\{WIN_APPS:-\")?(\w+\.msi) ([0-9a-f]{64}) (https://\S+?)(?:\"\})?$", shell, re.M)
+        self.assertEqual({p[0] for p in pins}, set(re.findall(r"'(\w+\.msi)'", apps)))
+        self.assertEqual(len(pins), 4)
+        installed = set(re.findall(r"'(C:\\Program Files\\[^']+\.exe)'", apps))
+        used = set(re.findall(r"'(C:\\Program Files\\[^']+\.exe)'", common))
+        self.assertEqual(len(installed), 4)
+        self.assertLessEqual(installed, used)
 
     def test_hosts_agree(self):
         hosts = {h["name"] for h in yaml.safe_load(MANIFEST)["hosts"]}

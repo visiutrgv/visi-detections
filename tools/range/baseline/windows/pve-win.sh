@@ -21,7 +21,17 @@ ISO_DIR=${ISO_DIR:-/var/lib/vz/template/iso}
 # The same pinned Sysinternals zip as pve-wrecorder.sh
 SYSMON_ZIP=${SYSMON_ZIP:-/root/visi-detections-range/windows/dl/Sysmon.zip}
 SYSMON_SHA256=${SYSMON_SHA256:-7f9a33d68973834b02f0b37409aaf46f1d0b69e5f2ea3b1b5006b48b9da8660c}
+# The everyday programs of add-apps: file, sha256, where it comes from. The signatures were checked when a checksum was put
+# here (7-Zip's installer has none: its checksum is the one on its GitHub release). Chrome's address always gives the newest version: when it no longer matches, check the new file's signature
+# (Google LLC) and put its checksum here. What has been downloaded stays in $STATE/apps.
+WIN_APPS=${WIN_APPS:-"7zip.msi 6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi
+chrome.msi 530d3deb436dda7d8f83c03a86043b31023d1dff9f853000916467630a3fe6b9 https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
+libreoffice.msi ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi
+zoom.msi 04b389e4f8bff57d3894878d12d380f41cdb31021e1c57e29403f2d0c5d2093b https://cdn.zoom.us/prod/7.3.0.55624/x64/ZoomInstallerFull.msi"}
+APPS_ISO=visi-baseline-apps.iso
+APPS_DRIVE=scsi5   # a CD drive that can come and go while the host runs
 UNFINISHED=   # the VM win_undo has to stop
+APPS_VM=      # the VM apps_undo has to take the CD out of
 WIN_LATE=     # --late <host> for collect.py: hosts whose files did not all come over
 
 # ---------------------------------------------------------------- talking to a host
@@ -237,7 +247,71 @@ create_win() {  # create_win [base-win-01|base-win-02]: without a name, both
   done 5<<< "$WIN_HOSTS"
   rm -f "$ISO_DIR/$WIN_ISO"
   trap - EXIT INT TERM HUP
-  [ -z "$made" ] || echo "  running:$made. In 20 minutes, '$0 status' must show sysmon=Running, begun=True, license=1, clock_off_s near 0, a time for work= and, for base-win-02, user=dana"
+  [ -z "$made" ] || echo "  running:$made. Next: '$0 add-apps'. In 20 minutes, '$0 status' must show sysmon=Running, begun=True, license=1, clock_off_s near 0, a time for work= and, for base-win-02, user=dana"
+}
+
+# ---------------------------------------------------------------- add-apps
+apps_get() {  # every installer in $STATE/apps, downloaded when it is not there yet, with the checksum above
+  local file sha url got
+  install -d -m 700 "$STATE" "$STATE/apps"
+  while read -r file sha url <&5; do
+    if [ ! -s "$STATE/apps/$file" ]; then
+      echo "  downloading $file from $(cut -d/ -f3 <<< "$url")"
+      curl -fsSL --proto =https --proto-redir =https --max-time 900 -o "$STATE/apps/$file.part" "$url" || { rm -f "$STATE/apps/$file.part"; echo "  $file: the download failed"; return 1; }
+      got=$(sha256sum < "$STATE/apps/$file.part" | cut -c1-64)
+      if [ "$got" != "$sha" ]; then rm -f "$STATE/apps/$file.part"; echo "  $file: sha256 $got, want $sha (see WIN_APPS in windows/pve-win.sh)"; return 1; fi
+      mv "$STATE/apps/$file.part" "$STATE/apps/$file"
+    fi
+    got=$(sha256sum < "$STATE/apps/$file" | cut -c1-64)
+    [ "$got" = "$sha" ] || { echo "  $STATE/apps/$file: sha256 $got, want $sha"; return 1; }
+  done 5<<< "$WIN_APPS"
+}
+apps_iso() {  # the CD: the installers, the install script and the work that uses the programs
+  local f
+  for f in "$WIN_KIT"/base-win-apps.ps1 "$WIN_KIT"/work-{common,server,desktop}.ps1; do [ -s "$f" ] || { echo "  missing: $f"; return 1; }; done
+  rm -f "$ISO_DIR/$APPS_ISO"
+  genisoimage -quiet -J -r -V LAB_APPS -o "$ISO_DIR/$APPS_ISO.tmp" "$WIN_KIT"/base-win-apps.ps1 "$WIN_KIT"/work-{common,server,desktop}.ps1 \
+    $(awk -v d="$STATE/apps/" '{print d $1}' <<< "$WIN_APPS") && mv "$ISO_DIR/$APPS_ISO.tmp" "$ISO_DIR/$APPS_ISO"
+  [ -s "$ISO_DIR/$APPS_ISO" ] || { echo "  no CD with the programs"; return 1; }
+}
+apps_undo() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  set +e
+  if [ -n "$APPS_VM" ]; then qm set "$APPS_VM" --delete "$APPS_DRIVE" >/dev/null; fi
+  rm -f "$ISO_DIR/$APPS_ISO" "$ISO_DIR/$APPS_ISO.tmp"
+  exit "$rc"
+}
+win_apps() {  # win_apps <vmid> <role>: runs the install script from the CD. In plain text: this is logged and published
+  qm guest exec "$1" --timeout 2400 -- powershell -NoProfile -NonInteractive -Command \
+    "& ((Get-Volume -FileSystemLabel LAB_APPS).DriveLetter + ':\base-win-apps.ps1') -Role $2; exit \$LASTEXITCODE" </dev/null | agent_out
+}
+add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Windows host that is set up
+  local vmid name role ip out rc
+  if [ -n "${1:-}" ] && ! awk '{print $2}' <<< "$WIN_HOSTS" | grep -x "$1" >/dev/null; then echo "  no such Windows host: $1"; exit 2; fi
+  apps_get || exit 1
+  trap apps_undo EXIT
+  trap 'exit 130' INT TERM HUP
+  apps_iso
+  while read -r vmid name role ip <&5; do
+    [ -z "${1:-}" ] || [ "$1" = "$name" ] || continue
+    out=$(win_out "$vmid" state 2>/dev/null || true)
+    if [[ $out != *begun=True* ]]; then echo "  $name is not running as a finished host: make it first with '$0 create-win $name'"; exit 1; fi
+    if qm config "$vmid" | grep "^$APPS_DRIVE:" >/dev/null; then echo "  VM $vmid already has a $APPS_DRIVE: look at it first"; exit 1; fi
+    echo "=== programs on $name ($role)"
+    APPS_VM=$vmid
+    qm set "$vmid" --"$APPS_DRIVE" "local:iso/$APPS_ISO,media=cdrom" >/dev/null
+    sleep 15   # Windows finds the new drive
+    rc=0
+    out=$(win_apps "$vmid" "$role" | tr -d '\r') || rc=1
+    printf '%s\n' "$out"
+    if [ "$rc" != 0 ] || [[ $out != *labbase-apps-ok* ]]; then echo "  the programs were not all installed on $name; the host goes on as it is. Run this again after a look"; exit 1; fi
+    qm set "$vmid" --delete "$APPS_DRIVE" >/dev/null
+    APPS_VM=
+  done 5<<< "$WIN_HOSTS"
+  rm -f "$ISO_DIR/$APPS_ISO"
+  trap - EXIT INT TERM HUP
+  echo "  done; the next round of work uses them"
 }
 
 # ---------------------------------------------------------------- status and collect

@@ -1,0 +1,50 @@
+# Everyday programs for a baseline host: 7-Zip, Chrome, LibreOffice and Zoom.
+# pve-baseline.sh add-apps runs it from the LAB_APPS CD, as SYSTEM through the
+# QEMU guest agent, while the host is logging: an administrator who installs
+# software is part of the baseline, so everything runs in plain sight.
+# pve has checked the installers' checksums. Safe to re-run.
+param([Parameter(Mandatory = $true)][ValidateSet('server', 'desktop')][string]$Role)
+$ErrorActionPreference = 'Stop'
+$global:ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$src = Split-Path -Parent $MyInvocation.MyCommand.Path
+$base = 'C:\ProgramData\LabBase'
+$apps = @(   # name, installer, what must be there afterwards, the installer's own options
+  @('7-Zip', '7zip.msi', 'C:\Program Files\7-Zip\7z.exe', @()),
+  @('Chrome', 'chrome.msi', 'C:\Program Files\Google\Chrome\Application\chrome.exe', @()),
+  @('LibreOffice', 'libreoffice.msi', 'C:\Program Files\LibreOffice\program\soffice.exe', @('ISCHECKFORPRODUCTUPDATES=0', 'REGISTER_ALL_MSO_TYPES=0')),
+  @('Zoom', 'zoom.msi', 'C:\Program Files\Zoom\bin\Zoom.exe', @())
+)
+
+function Install-App($app) {
+  $name, $file, $exe, $options = $app
+  if (Test-Path -LiteralPath $exe) { Write-Output "  ${name}: already there"; return }
+  $words = @('/i', "`"$src\$file`"", '/qn', '/norestart') + $options
+  $p = Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $words -Wait -PassThru
+  if ($p.ExitCode -notin 0, 3010) { throw "${name}: msiexec exited $($p.ExitCode)" }   # 3010: done, a restart is wanted
+  if (-not (Test-Path -LiteralPath $exe)) { throw "${name}: installed, but $exe is missing" }
+  Write-Output "  ${name}: installed $((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion) ($($p.ExitCode))"
+}
+
+try {
+  if (-not (Test-Path "$base\cursor.txt")) { throw 'the baseline has not begun on this host: finish its setup first' }
+  foreach ($app in $apps) { Install-App $app }
+
+  # What an administrator sets for an office: no welcome page or question that covers the work.
+  $policy = 'HKLM:\SOFTWARE\Policies\Google\Chrome'
+  if (-not (Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+  foreach ($name in 'BrowserSignin', 'DefaultBrowserSettingEnabled', 'MetricsReportingEnabled', 'PrivacySandboxPromptEnabled') {
+    New-ItemProperty -Path $policy -Name $name -Value 0 -PropertyType DWord -Force | Out-Null
+  }
+  Set-Content 'C:\Program Files\Google\Chrome\Application\initial_preferences' '{"distribution":{"skip_first_run_ui":true,"make_chrome_default":false}}'
+
+  # The work that uses them.
+  Copy-Item -Force "$src\work-common.ps1" $base
+  Copy-Item -Force "$src\work-$Role.ps1" "$base\work.ps1"
+  foreach ($f in 'work-common.ps1', 'work.ps1') { (Get-Item "$base\$f").IsReadOnly = $false }   # read-only from the CD
+  Write-Output 'labbase-apps-ok'
+  exit 0
+} catch {
+  Write-Output "FAILED: $_"
+  exit 1
+}

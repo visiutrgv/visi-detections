@@ -6,6 +6,12 @@
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $sys32 = "$env:SystemRoot\System32"
+$programs = @{   # from base-win-apps.ps1. A host without them does the rest of its work.
+  zip = 'C:\Program Files\7-Zip\7z.exe'; zipWindow = 'C:\Program Files\7-Zip\7zFM.exe'
+  chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+  office = 'C:\Program Files\LibreOffice\program\soffice.exe'
+  zoom = 'C:\Program Files\Zoom\bin\Zoom.exe'
+}
 
 function Select-Some($list, [int]$n = 1) { @($list) | Get-Random -Count $n }
 function Wait-Some([int]$min = 2, [int]$max = 20) { Start-Sleep -Seconds (Get-Random -Minimum $min -Maximum ($max + 1)) }
@@ -32,6 +38,14 @@ function Remove-Old([string]$path, [double]$days) {
   if (-not (Test-Path $path)) { return }   # -Recurse would look for the missing name in all of the parent folder
   Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue |
     Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
+function Test-Program([string]$name) { Test-Path -LiteralPath $programs[$name] }
+# LibreOffice without a window, to turn a file into another kind. It is ended when it takes more than three minutes.
+function Convert-Document([string]$file, [string]$to, [string]$folder) {
+  New-Item -ItemType Directory -Force -Path $folder | Out-Null
+  $p = Start-Process $programs.office -ArgumentList '--headless', '--convert-to', $to, '--outdir', "`"$folder`"", "`"$file`"" -PassThru
+  if (-not $p.WaitForExit(180000)) { & "$sys32\taskkill.exe" /pid $p.Id /t /f }
 }
 
 function Get-Sentence([int]$words = 12) {

@@ -2,7 +2,7 @@
 # signed-in session, without administrator rights, one round at a time (scheduled
 # task \LabBase\Work, set up by base-win-setup.ps1): opens and edits documents,
 # uses Explorer, Settings and Edge, prints to PDF, changes preferences, signs out.
-# Only programs that are part of Windows.
+# With base-win-apps.ps1 also Chrome, LibreOffice, 7-Zip and Zoom.
 $state = "$env:LOCALAPPDATA\LabBase"
 New-Item -ItemType Directory -Force -Path $state | Out-Null
 . (Join-Path $PSScriptRoot 'work-common.ps1')
@@ -134,18 +134,56 @@ $jobs = @{
       Remove-Old $env:TEMP 7
     } }
   browser = @{ Weight = 6; Run = {
+      $browser = if ((Test-Program chrome) -and (Get-Random -Maximum 2)) { 'chrome' } else { 'msedge' }
       foreach ($i in 1..(Get-Random -Minimum 1 -Maximum 6)) {
         $url = switch (Get-Random -Maximum 4) {
           0 { "$site/" }
           1 { 'file:///' + ("$docs\Reports\report-$(Get-Random -Minimum 1 -Maximum 6).html" -replace '\\', '/') }
           default { "$site/docs/page$(Get-Random -Minimum 1 -Maximum 31).html" }
         }
-        if (Get-Random -Maximum 2) { Start-Process msedge.exe -ArgumentList "`"$url`"" } else { Open-Item $url }
+        if (Get-Random -Maximum 2) { Start-Process "$browser.exe" -ArgumentList "`"$url`"" } else { Open-Item $url }
         Wait-Some 5 45
       }
-      # A download: Edge saves a zip by itself.
-      if ((Get-Random -Maximum 5) -eq 0) { Start-Process msedge.exe -ArgumentList "$site/files/inventory.zip"; Wait-Some 10 20 }
-      Close-New msedge @() -Leave
+      # A download: both browsers save a zip by themselves.
+      if ((Get-Random -Maximum 5) -eq 0) { Start-Process "$browser.exe" -ArgumentList "$site/files/inventory.zip"; Wait-Some 10 20 }
+      Close-New msedge, chrome @() -Leave   # Open-Item uses the default browser
+    } }
+  office = @{ Weight = 4; Run = {
+      if (-not (Test-Program office)) { return }
+      $folder = "$docs\Office"
+      $n = Get-Random -Maximum 10
+      switch (Get-Random -Maximum 3) {
+        0 { Convert-Document (Select-Some (Get-ChildItem "$docs\Letters\*.txt").FullName) (Select-Some 'odt', 'docx', 'pdf') $folder }
+        1 {
+          Set-Content "$docs\Reports\costs-$n.csv" ("item,count,price`r`n" + ((1..30 | ForEach-Object { "part-$_,$(Get-Random -Maximum 90),$(Get-Random -Maximum 400)" }) -join "`r`n"))
+          Convert-Document "$docs\Reports\costs-$n.csv" (Select-Some 'ods', 'xlsx') $folder
+        }
+      }
+      $file = Select-Some (Get-ChildItem "$folder\*" -Include *.odt, *.docx, *.ods, *.xlsx -ErrorAction SilentlyContinue).FullName
+      if ($file) {
+        $before = Get-Ids soffice, soffice.bin
+        Start-Process $programs.office -ArgumentList '--norestore', "`"$file`""
+        Wait-Some 20 90
+        Close-New soffice, soffice.bin $before
+      }
+      Remove-Old $folder 14
+    } }
+  archives = @{ Weight = 2; Run = {
+      if (-not (Test-Program zip)) { return }
+      $file = "$docs\Old\papers-$(Get-Random -Maximum 20).$(Select-Some '7z', 'zip')"
+      & $programs.zip a $file "$docs\Letters" "$docs\Reports"
+      switch (Get-Random -Maximum 3) {
+        0 { & $programs.zip l $file }
+        1 { & $programs.zip x $file "-o$docs\Old\papers" -y }
+        2 { $before = Get-Ids 7zFM; Start-Process $programs.zipWindow -ArgumentList "`"$file`""; Wait-Some 5 30; Close-New 7zFM $before }
+      }
+    } }
+  meeting = @{ Weight = 1; Run = {   # without internet it only shows its sign-in window
+      if (-not (Test-Program zoom)) { return }
+      $before = Get-Ids Zoom
+      Start-Process $programs.zoom
+      Wait-Some 20 120
+      Close-New Zoom $before
     } }
   settings = @{ Weight = 3; Run = {
       foreach ($i in 1..(Get-Random -Minimum 1 -Maximum 4)) { Open-Item "ms-settings:$(Select-Some $settingPages)"; Wait-Some 4 20 }

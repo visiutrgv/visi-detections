@@ -108,6 +108,11 @@ $jobs = @{
       & "$sys32\robocopy.exe" $ops\scripts $ops\backup\scripts /MIR /R:1 /W:1 /NP
       if ($hasWeb) { & "$sys32\robocopy.exe" $www $ops\backup\wwwroot /MIR /R:1 /W:1 /NP "/LOG:$ops\logs\robocopy.log" }
       if (Get-Random -Maximum 2) { Compress-Archive -Path "$ops\reports", "$ops\scripts" -DestinationPath "$ops\backup\ops-$(Get-Date -Format yyyyMMdd).zip" -Force }
+      elseif (Test-Program zip) {
+        $file = "$ops\backup\ops-$(Get-Date -Format yyyyMMdd).7z"
+        & $programs.zip a $file "$ops\reports" "$ops\scripts"
+        & $programs.zip t $file
+      }
       Remove-Old "$ops\backup" 14
     } }
   users = @{ Weight = 1; Run = {
@@ -160,6 +165,16 @@ $jobs = @{
       }
       Add-Content "$ops\scripts\report.ps1" "# checked $(Get-Date -Format yyyy-MM-dd)"
       if ((Get-Item "$ops\scripts\report.ps1").Length -gt 20KB) { Remove-Item "$ops\scripts\report.ps1"; Initialize-Server }
+    } }
+  papers = @{ Weight = 1; Run = {   # a report for people, made without a window
+      if ((Get-Random -Maximum 2) -and (Test-Program office)) {
+        & "$sys32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File "$ops\scripts\report.ps1" | Set-Content "$ops\reports\daily.txt"
+        Convert-Document "$ops\reports\daily.txt" pdf "$ops\reports\pdf"
+      } elseif ($hasWeb -and (Test-Program chrome)) {
+        New-Item -ItemType Directory -Force -Path "$ops\reports\pdf"
+        $p = Start-Process $programs.chrome -ArgumentList '--headless', "--print-to-pdf=$ops\reports\pdf\intranet.pdf", 'http://localhost/index.html' -PassThru
+        if (-not $p.WaitForExit(120000)) { & "$sys32\taskkill.exe" /pid $p.Id /t /f }
+      }
     } }
   performance = @{ Weight = 1; Run = {
       & "$sys32\typeperf.exe" '\Processor(_Total)\% Processor Time' -sc 5 -o "$ops\logs\typeperf.csv" -f CSV -y
