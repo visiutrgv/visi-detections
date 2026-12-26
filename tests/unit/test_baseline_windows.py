@@ -305,6 +305,7 @@ class CreateAndCollect(unittest.TestCase):
         "no such host": (pve(), "create-win", "base-win-09"),
         "collect": (pve({**running("173", "10.66.0.173"), **running("174", "10.66.0.174"), **LINUX}), "collect", ""),
         "collect, slow answers": (pve({**BOTH, **LINUX}, fail=r"labbase-out\.ps1 b64", fail_times=2), "collect", ""),
+        "collect, no answers": (pve({**running("173", "10.66.0.173"), **LINUX}, fail=r"labbase-out\.ps1 b64"), "collect", ""),
         "collect, one garbled": (pve({**running("173", "10.66.0.173", garble=True), **LINUX}), "collect", ""),
         "collect, Sysmon down": (pve({**running("173", "10.66.0.173", state="sysmon=Stopped last_event_min=900 begun=True eval_days=9"),
                                       **LINUX}), "collect", ""),
@@ -533,6 +534,12 @@ class CreateAndCollect(unittest.TestCase):
         r, _, _, files, chunks = self.done["collect, slow answers"]
         self.assertEqual((r.returncode, chunks), (0, {"base-web-01", "base-win-01", "base-win-02"}), r.stdout + r.stderr)
         self.assertFalse([f for f in files if f.endswith((".part", ".slice"))])
+
+    def test_a_missing_answer_is_explained(self):
+        r, _, _, files, _ = self.done["collect, no answers"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((r.stdout + r.stderr).count("no answer from the guest agent"), 1)
+        self.assertFalse([f for f in files if f.endswith((".part", ".slice", ".why"))])
 
     def test_a_bad_transfer_keeps_the_file_and_the_linux_chunks(self):
         r, _, _, files, chunks = self.done["collect, one garbled"]

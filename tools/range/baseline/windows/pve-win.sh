@@ -365,13 +365,14 @@ win_identity() {  # win_identity <vmid> <name>: what collect.py must scrub; valu
 win_slice() {  # win_slice <vmid> <file> <offset> <to>: one piece of it, asked for again when the answer comes too late
   local try
   for try in 1 2 3; do
-    if win_out "$1" b64 "$2" "$3" "$SLICE" 2>/dev/null | tr -d '\r\n' | base64 -d > "$4.slice"; then
-      cat "$4.slice" >> "$4"; rm -f "$4.slice"
+    if win_out "$1" b64 "$2" "$3" "$SLICE" 2> "$4.why" | tr -d '\r\n' | base64 -d > "$4.slice"; then
+      cat "$4.slice" >> "$4"; rm -f "$4.slice" "$4.why"
       return 0
     fi
     [ "$try" = 3 ] || sleep 10
   done
-  rm -f "$4.slice"
+  cat "$4.why" >&2
+  rm -f "$4.slice" "$4.why"
   return 1
 }
 win_pull() {  # win_pull <vmid> <name>: 0 when every waiting file came over and nothing is wrong with the host
