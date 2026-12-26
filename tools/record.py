@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import html
 import json
 import re
 import shlex
@@ -167,6 +168,15 @@ class WindowsRemote(Remote):
                 if MACHINE_SID.match(machine):
                     self.machine_sid = machine
 
+    def autostart_keys(self) -> None:
+        """Windows makes a user's Run key at the first sign-in to a desktop, which labrunner never has. Without it
+        New-ItemProperty fails, the test still exits 0, and the recording has no event (found 2026-12-25)."""
+        r = self.ps("$ErrorActionPreference = 'Stop'; foreach ($k in 'Run', 'RunOnce') { "
+                    "$p = \"HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\$k\"; "
+                    "if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null } }")
+        if r.returncode != 0:
+            raise RuntimeError(f"the Run keys: {r.stderr.decode(errors='replace')[-500:]}")
+
     def prepare(self) -> None:
         pass
 
@@ -191,6 +201,18 @@ class WindowsRemote(Remote):
         return {"sysmon": [scrub_(l.strip()) for l in raw[0].splitlines() if l.lstrip().startswith("<Event")]}
 
 
+def errors_of(stderr: bytes | None) -> str:
+    """What a test wrote to stderr. A PowerShell command can fail and the test still exit 0. PowerShell sometimes sends
+    its errors and its progress records as CLIXML: the errors are read out of it, the rest is left out."""
+    out = []
+    for line in (stderr or b"").decode(errors="replace").splitlines():
+        if line.startswith("<Objs"):
+            line = html.unescape("".join(re.findall(r'<S S="Error">(.*?)</S>', line))).replace("_x000D_", "").replace("_x000A_", "\n")
+        if line.strip() and not line.startswith("#< CLIXML"):
+            out.append(line.rstrip())
+    return "\n".join(out)
+
+
 REMOTES = {"linux": Remote, "windows": WindowsRemote}
 
 
@@ -198,6 +220,7 @@ def record(emu: dict, vm: Remote, out: Path, settle: float = 3.0, sleep=time.sle
     """Run every test of the emulation on the VM; write the log files and recording.json into out."""
     if isinstance(vm, WindowsRemote):
         vm.learn_sids()
+        vm.autostart_keys()
     manifest = {"rule": emu["rule"], "platform": vm.platform,
                 "recorded": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 "vm": vm.vm, "about": " ".join(vm.scrubber()(vm.about()).split()), "tests": []}
@@ -225,8 +248,9 @@ def record(emu: dict, vm: Remote, out: Path, settle: float = 3.0, sleep=time.sle
                 counts += f", {len(got['dns'])} DNS queries"
             manifest["tests"].append(entry)
             print(f"{prefix} {i} {test['name']}: exit {res.returncode}, {counts}")
-            if res.returncode != 0:
-                print("   stderr:", res.stderr.decode(errors="replace").strip()[-400:])
+            said = vm.scrubber()(errors_of(res.stderr))
+            if res.returncode != 0 or said:
+                print("   stderr:", said[-400:])
         for key, fmt in vm.logs:
             (out / f"{prefix}-{fmt}.log").write_text("\n".join(collected[key]) + "\n", encoding="utf-8", newline="\n")
     (out / "recording.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8", newline="\n")
