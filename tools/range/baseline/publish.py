@@ -54,6 +54,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -147,6 +148,7 @@ def host_ok(value: str, hosts: set[str]) -> bool:
     return any(ip in n for n in SCRUBBED_NETS)
 
 
+@lru_cache(maxsize=4096)
 def windows_address_ok(value: str) -> bool:
     try:
         ip = ipaddress.ip_address(value)
@@ -161,6 +163,12 @@ def windows_address_ok(value: str) -> bool:
 
 def windows_problems(line: str, names: set[str], machine: re.Pattern):
     """What one Windows Sysmon event holds that must not leave the lab. names: the lower-case host names it may have."""
+    yield from text_problems(line, machine)
+    yield from field_problems(line, names)
+
+
+def text_problems(line: str, machine: re.Pattern):
+    """What must not be anywhere in an event. None of this looks across < or >: scrub_problems relies on it."""
     for pat, what in WINDOWS_FORBIDDEN:
         if pat.search(line):
             yield f"mentions {what}"
@@ -177,6 +185,9 @@ def windows_problems(line: str, names: set[str], machine: re.Pattern):
     for user in set(PROFILE.findall(line)):
         if not PROFILES.fullmatch(user) and "~" not in user:
             yield f"profile folder of {user!r}, not a lab account"
+
+
+def field_problems(line: str, names: set[str]):
     for m in COMPUTER.finditer(line):
         if m.group(1).lower() not in names:
             yield f"host name {m.group(1)!r} is not a baseline host or lab name"
@@ -216,11 +227,14 @@ def scrub_problems(path: Path, hosts: set[str], identity: Path | None = None) ->
         try:
             machine = machine_values(identity)
             names = {h.lower() for h in hosts | LAB_WINDOWS_NAMES}
+            # A day has over a million events, made of far fewer distinct values: each is looked at once.
+            bad = lru_cache(maxsize=winscrub.CACHE)(lambda piece: any(True for _ in text_problems(piece, machine)))
             with gzip.open(path, "rt", encoding="utf-8", errors="replace", newline="\n") as f:
                 for n, line in enumerate(f, 1):
                     if not line.startswith("<Event") or not line.rstrip().endswith("</Event>"):
                         add(f"line {n}: not one whole XML event")
-                    for problem in windows_problems(line, names, machine):
+                    whole = any(map(bad, winscrub.PIECES.findall(line)))
+                    for problem in windows_problems(line, names, machine) if whole else field_problems(line, names):
                         add(f"line {n}: {problem}")
         except (OSError, EOFError, ValueError) as e:
             add(f"cannot check it: {e}")

@@ -6,6 +6,12 @@
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'SilentlyContinue'
 $sys32 = "$env:SystemRoot\System32"
+$programs = @{   # from base-win-apps.ps1. A host without them does the rest of its work.
+  zip = 'C:\Program Files\7-Zip\7z.exe'; zipWindow = 'C:\Program Files\7-Zip\7zFM.exe'
+  chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+  office = 'C:\Program Files\LibreOffice\program\soffice.exe'
+  zoom = 'C:\Program Files\Zoom\bin\Zoom.exe'
+}
 
 function Select-Some($list, [int]$n = 1) { @($list) | Get-Random -Count $n }
 function Wait-Some([int]$min = 2, [int]$max = 20) { Start-Sleep -Seconds (Get-Random -Minimum $min -Maximum ($max + 1)) }
@@ -34,6 +40,14 @@ function Remove-Old([string]$path, [double]$days) {
     Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
+function Test-Program([string]$name) { Test-Path -LiteralPath $programs[$name] }
+# LibreOffice without a window, to turn a file into another kind. It is ended when it takes more than three minutes.
+function Convert-Document([string]$file, [string]$to, [string]$folder) {
+  New-Item -ItemType Directory -Force -Path $folder | Out-Null
+  $p = Start-Process $programs.office -ArgumentList '--headless', '--convert-to', $to, '--outdir', "`"$folder`"", "`"$file`"" -PassThru
+  if (-not $p.WaitForExit(180000)) { & "$sys32\taskkill.exe" /pid $p.Id /t /f }
+}
+
 function Get-Sentence([int]$words = 12) {
   $list = 'the', 'report', 'budget', 'meeting', 'moves', 'to', 'monday', 'please', 'check', 'numbers', 'for', 'spring', 'and', 'send',
     'a', 'copy', 'to', 'reception', 'we', 'need', 'two', 'more', 'chairs', 'printer', 'paper', 'arrived', 'inventory', 'is', 'done', 'today'
@@ -45,6 +59,19 @@ function Invoke-Round($jobs, [int]$count) {
   $bag = foreach ($k in $jobs.Keys) { for ($i = 0; $i -lt $jobs[$k].Weight; $i++) { $k } }
   for ($i = 0; $i -lt $count; $i++) {
     $name = Get-Random -InputObject $bag
+    Invoke-Job $name $jobs[$name].Run
+    Wait-Some 5 60
+  }
+}
+# Jobs asked for by name, one per line in $state\next.txt, are done once in the next round, whatever the hour. That is how
+# base-win-apps.ps1 has the new programs used right after the install. work.log then shows that a job ran and its program
+# could be started, not that the program did its work.
+function Invoke-Asked($jobs) {
+  if (-not (Test-Path "$state\next.txt")) { return }
+  $names = @(Get-Content "$state\next.txt")
+  Remove-Item "$state\next.txt" -Force
+  foreach ($name in $names) {
+    if (-not $jobs.Contains($name)) { continue }
     Invoke-Job $name $jobs[$name].Run
     Wait-Some 5 60
   }

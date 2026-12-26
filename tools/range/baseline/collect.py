@@ -52,11 +52,11 @@ def scrub(text: str) -> str:
     return text
 
 
-def windows_lines(path: Path, rules: list):
+def windows_lines(path: Path, scrub_line):
     with gzip.open(path, "rt", encoding="utf-8", errors="replace", newline="\n") as f:
         for line in f:
             if line.startswith("<Event"):
-                yield winscrub.scrub(line.rstrip("\r\n"), rules)
+                yield scrub_line(line.rstrip("\r\n"))
 
 
 def lines_of(path: Path, kind: str):
@@ -106,10 +106,11 @@ def main() -> int:
             if host in a.late and now < day_end + dt.timedelta(days=3):
                 print(f"  {day} {host} {fmt}: waits, some of its hourly files are still on the host")
                 continue
-            rules = None
+            scrub_line = None
             if kind == "winsysmon":
                 try:
-                    rules = winscrub.baseline_rules(host, winscrub.read_identity(a.state / "identity" / f"{host}.txt"))
+                    identity = winscrub.read_identity(a.state / "identity" / f"{host}.txt")
+                    scrub_line = winscrub.line_scrubber(winscrub.baseline_rules(host, identity))
                 except (OSError, ValueError) as e:
                     print(f"  {day} {host} {fmt}: not built, no identity to scrub with ({e})", file=sys.stderr)
                     failed = True
@@ -120,7 +121,7 @@ def main() -> int:
             n = 0
             with gzip.open(dest, "wt", encoding="utf-8", newline="\n", compresslevel=9) as w:
                 for _, f in files:
-                    for line in lines_of(f, kind) if rules is None else windows_lines(f, rules):
+                    for line in lines_of(f, kind) if scrub_line is None else windows_lines(f, scrub_line):
                         w.write(line + "\n")
                         n += 1
             digest = hashlib.sha256(dest.read_bytes()).hexdigest()

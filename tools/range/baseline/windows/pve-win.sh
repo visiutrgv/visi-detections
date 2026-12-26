@@ -12,7 +12,7 @@ WIN_STORAGE=${WIN_STORAGE:-ssd-thin}
 WIN_MEM_MB=4096
 MEM_KEEP_MB=${MEM_KEEP_MB:-8192}      # memory that must stay available on pve after a host starts
 POOL_MAX_PCT=${POOL_MAX_PCT:-85}      # how full the thin pool may be if a host fills its whole disk
-SLICE=${SLICE:-1048576}               # bytes of an hourly file per call: the guest agent's answers have a size limit
+SLICE=${SLICE:-524288}   # bytes of an hourly file per call. With 1 MiB the answer takes longer than Proxmox waits (2026-12-25)
 CHECK_URL=${CHECK_URL:-http://10.66.0.175/}   # base-web-01, for the setup's check that connections are logged
 CLOCK_MAX_S=120                       # how far a host's clock may be from pve's
 WIN_KIT="$HERE/windows"
@@ -21,7 +21,18 @@ ISO_DIR=${ISO_DIR:-/var/lib/vz/template/iso}
 # The same pinned Sysinternals zip as pve-wrecorder.sh
 SYSMON_ZIP=${SYSMON_ZIP:-/root/visi-detections-range/windows/dl/Sysmon.zip}
 SYSMON_SHA256=${SYSMON_SHA256:-7f9a33d68973834b02f0b37409aaf46f1d0b69e5f2ea3b1b5006b48b9da8660c}
+# The everyday programs of add-apps: file, sha256, where it comes from. The signatures were checked when a checksum was put
+# here (7-Zip's installer has none: its checksum is the one on its GitHub release). Chrome's address always gives the newest version: when it no longer matches, check the new file's signature
+# (Google LLC) and put its checksum here. What has been downloaded stays in $STATE/apps.
+WIN_APPS=${WIN_APPS:-"7zip.msi 6dc822569e777d9a3ecd5ffcbc22b55600af87e6c5d9810a64e8566cf5a4af9f https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi
+chrome.msi 530d3deb436dda7d8f83c03a86043b31023d1dff9f853000916467630a3fe6b9 https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
+libreoffice.msi ee44cbdb322e78eb730ccc4f6a3363443f71918b8ac7970dd3297a44da4588db https://download.documentfoundation.org/libreoffice/stable/26.8.4/win/x86_64/LibreOffice_26.8.4_Win_x86-64.msi
+zoom.msi 04b389e4f8bff57d3894878d12d380f41cdb31021e1c57e29403f2d0c5d2093b https://cdn.zoom.us/prod/7.3.0.55624/x64/ZoomInstallerFull.msi"}
+APPS_ISO=visi-baseline-apps.iso
+APPS_DRIVE=scsi5   # a CD drive that can come and go while the host runs
 UNFINISHED=   # the VM win_undo has to stop
+APPS_VM=      # the VM apps_undo has to take the CD out of, and its name
+APPS_NAME=
 WIN_LATE=     # --late <host> for collect.py: hosts whose files did not all come over
 
 # ---------------------------------------------------------------- talking to a host
@@ -237,7 +248,99 @@ create_win() {  # create_win [base-win-01|base-win-02]: without a name, both
   done 5<<< "$WIN_HOSTS"
   rm -f "$ISO_DIR/$WIN_ISO"
   trap - EXIT INT TERM HUP
-  [ -z "$made" ] || echo "  running:$made. In 20 minutes, '$0 status' must show sysmon=Running, begun=True, license=1, clock_off_s near 0, a time for work= and, for base-win-02, user=dana"
+  [ -z "$made" ] || echo "  running:$made. Next: '$0 add-apps'. In 20 minutes, '$0 status' must show sysmon=Running, begun=True, license=1, clock_off_s near 0, a time for work= and, for base-win-02, user=dana"
+}
+
+# ---------------------------------------------------------------- add-apps
+apps_get() {  # every installer in $STATE/apps, downloaded when it is not there yet, with the checksum above
+  local file sha url got
+  install -d -m 700 "$STATE" "$STATE/apps"
+  while read -r file sha url <&5; do
+    got=$(cat "$STATE/apps/$file" 2>/dev/null | sha256sum | cut -c1-64)
+    if [ "$got" != "$sha" ]; then   # not there yet, or an older version
+      echo "  downloading $file from $(cut -d/ -f3 <<< "$url")"
+      curl -fsSL --proto =https --proto-redir =https --max-time 900 -o "$STATE/apps/$file.part" "$url" || { rm -f "$STATE/apps/$file.part"; echo "  $file: the download failed"; return 1; }
+      got=$(sha256sum < "$STATE/apps/$file.part" | cut -c1-64)
+      if [ "$got" != "$sha" ]; then rm -f "$STATE/apps/$file.part"; echo "  $file: sha256 $got, want $sha (see WIN_APPS in windows/pve-win.sh)"; return 1; fi
+      mv "$STATE/apps/$file.part" "$STATE/apps/$file"
+    fi
+  done 5<<< "$WIN_APPS"
+}
+apps_iso() {  # the CD: the installers, the install script and the work that uses the programs
+  local f
+  for f in "$WIN_KIT"/base-win-apps.ps1 "$WIN_KIT"/work-{common,server,desktop}.ps1; do [ -s "$f" ] || { echo "  missing: $f"; return 1; }; done
+  rm -f "$ISO_DIR/$APPS_ISO"
+  genisoimage -quiet -J -r -V LAB_APPS -o "$ISO_DIR/$APPS_ISO.tmp" "$WIN_KIT"/base-win-apps.ps1 "$WIN_KIT"/work-{common,server,desktop}.ps1 \
+    $(awk -v d="$STATE/apps/" '{print d $1}' <<< "$WIN_APPS") && mv "$ISO_DIR/$APPS_ISO.tmp" "$ISO_DIR/$APPS_ISO"
+  [ -s "$ISO_DIR/$APPS_ISO" ] || { echo "  no CD with the programs"; return 1; }
+}
+apps_cd_out() {  # apps_cd_out <vmid>: Windows can need a minute to let go of the drive (2026-12-25), so ask until it is out
+  local conf
+  for _ in $(seq 12); do
+    qm set "$1" --delete "$APPS_DRIVE" >/dev/null 2>&1 || true
+    if conf=$(qm config "$1" --current 1 2>/dev/null) && [[ $'\n'$conf != *$'\n'"$APPS_DRIVE:"* ]]; then
+      # a new drive joins the boot order by itself
+      qm set "$1" --boot order=scsi0 >/dev/null || echo "  VM $1: the boot order was not set back. Later: 'qm set $1 --boot order=scsi0'"
+      return 0
+    fi
+    sleep 10
+  done
+  echo "  VM $1 still has the CD. Its file stays, or the host could not start again. Later: 'qm set $1 --delete $APPS_DRIVE',"
+  echo "  'qm set $1 --boot order=scsi0', and then remove $ISO_DIR/$APPS_ISO"
+  return 1
+}
+apps_undo() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  set +e
+  rm -f "$ISO_DIR/$APPS_ISO.tmp"
+  if [ -n "$APPS_VM" ]; then
+    win_identity "$APPS_VM" "$APPS_NAME" || echo "  $APPS_NAME: the volume ID of its CD is not known. Run add-apps again before anything is published"
+  fi
+  if [ -z "$APPS_VM" ] || apps_cd_out "$APPS_VM"; then rm -f "$ISO_DIR/$APPS_ISO"; fi
+  [ "$rc" != 0 ] || rc=1
+  exit "$rc"
+}
+win_apps() {  # win_apps <vmid> <role>: runs the install script from the CD. In plain text: this is logged and published
+  qm guest exec "$1" --timeout 2400 -- powershell -NoProfile -NonInteractive -Command \
+    "& ((Get-Volume -FileSystemLabel LAB_APPS).DriveLetter + ':\base-win-apps.ps1') -Role $2; exit \$LASTEXITCODE" </dev/null | agent_out
+}
+add_apps() {  # add_apps [base-win-01|base-win-02]: without a name, every Windows host that is set up
+  local vmid name role ip out rc
+  if [ -n "${1:-}" ] && ! awk '{print $2}' <<< "$WIN_HOSTS" | grep -x "$1" >/dev/null; then echo "  no such Windows host: $1"; exit 2; fi
+  apps_get || exit 1
+  while read -r vmid name role ip <&5; do   # every host, also the ones not asked for: a CD still in one needs its file
+    if [[ $'\n'$(qm config "$vmid" --current 1 2>/dev/null) == *$'\n'"$APPS_DRIVE:"* ]]; then
+      echo "  VM $vmid already has a $APPS_DRIVE. If it is the CD of an earlier run: 'qm set $vmid --delete $APPS_DRIVE' and 'qm set $vmid --boot order=scsi0'"
+      exit 1
+    fi
+  done 5<<< "$WIN_HOSTS"
+  trap apps_undo EXIT
+  trap 'exit 130' INT TERM HUP
+  apps_iso
+  while read -r vmid name role ip <&5; do
+    [ -z "${1:-}" ] || [ "$1" = "$name" ] || continue
+    out=$(win_out "$vmid" state 2>/dev/null || true)
+    if [ -z "$out" ] && [[ $(qm status "$vmid" 2>/dev/null) == *running* ]]; then   # still starting, as right after create-win
+      win_wait_agent "$vmid" 20 && out=$(win_out "$vmid" state 2>/dev/null || true)
+    fi
+    if [[ $out != *begun=True* ]]; then echo "  $name is not running as a finished host: make it first with '$0 create-win $name'"; exit 1; fi
+    echo "=== programs on $name ($role)"
+    APPS_VM=$vmid APPS_NAME=$name
+    qm set "$vmid" --"$APPS_DRIVE" "local:iso/$APPS_ISO,media=cdrom" >/dev/null
+    sleep 15   # Windows finds the new drive
+    win_identity "$vmid" "$name"   # with the volume ID it gave the CD, which is only there now
+    rc=0
+    out=$(win_apps "$vmid" "$role" | tr -d '\r') || rc=1
+    printf '%s\n' "$out"
+    if [ "$rc" != 0 ] || [[ $out != *labbase-apps-ok* ]]; then echo "  the programs were not all installed on $name; the host goes on as it is. Run this again after a look"; exit 1; fi
+    win_identity "$vmid" "$name"   # once more: by now Windows has surely read the CD
+    apps_cd_out "$vmid" || { trap - EXIT INT TERM HUP; exit 1; }
+    APPS_VM=
+  done 5<<< "$WIN_HOSTS"
+  rm -f "$ISO_DIR/$APPS_ISO"
+  trap - EXIT INT TERM HUP
+  echo "  done; the next round of work uses them"
 }
 
 # ---------------------------------------------------------------- status and collect
@@ -259,6 +362,19 @@ win_identity() {  # win_identity <vmid> <name>: what collect.py must scrub; valu
   { if [ -f "$file" ]; then cat "$file"; fi; printf '%s\n' "$new"; } | sort -u > "$file.new" && mv "$file.new" "$file"
 }
 
+win_slice() {  # win_slice <vmid> <file> <offset> <to>: one piece of it, asked for again when the answer comes too late
+  local try
+  for try in 1 2 3; do
+    if win_out "$1" b64 "$2" "$3" "$SLICE" 2> "$4.why" | tr -d '\r\n' | base64 -d > "$4.slice"; then
+      cat "$4.slice" >> "$4"; rm -f "$4.slice" "$4.why"
+      return 0
+    fi
+    [ "$try" = 3 ] || sleep 10
+  done
+  cat "$4.why" >&2
+  rm -f "$4.slice" "$4.why"
+  return 1
+}
 win_pull() {  # win_pull <vmid> <name>: 0 when every waiting file came over and nothing is wrong with the host
   local list f size sha dest off bad=0 state late=$WIN_LATE
   WIN_LATE="$late --late $2"
@@ -271,7 +387,7 @@ win_pull() {  # win_pull <vmid> <name>: 0 when every waiting file came over and 
     dest="$STATE/raw/$2/$f"
     : > "$dest.part"
     for ((off = 0; off < size; off += SLICE)); do
-      win_out "$1" b64 "$f" "$off" "$SLICE" | tr -d '\r\n' | base64 -d >> "$dest.part" || break
+      win_slice "$1" "$f" "$off" "$dest.part" || break
     done
     if [ "$(sha256sum < "$dest.part" | cut -c1-64)" = "$sha" ] && gzip -t "$dest.part" 2>/dev/null; then
       mv "$dest.part" "$dest"

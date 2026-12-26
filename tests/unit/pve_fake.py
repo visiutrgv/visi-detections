@@ -51,6 +51,10 @@ def sandbox(root: Path, state: dict) -> dict:
     scripts["install"] = 'while [ "${1:0:1}" = - ]; do case $1 in -m) shift 2 ;; *) shift ;; esac; done; mkdir -p "$@"'
     scripts["sleep"] = ":"
     scripts["flock"] = FLOCK
+    # curl -o <file> <address>: the file is the address, or what state.json's "web" gives for it
+    scripts["curl"] = ('echo "curl $*" >> "$FAKE_ROOT/calls.log"; while [ "$1" != -o ]; do shift; done\n'
+                       'exec "$FAKE_PYTHON" -c "import json, os, sys; s = json.load(open(os.environ[\'FAKE_ROOT\'] + \'/state.json\')); '
+                       'open(sys.argv[1], \'w\').write(s.get(\'web\', {}).get(sys.argv[2], sys.argv[2]))" "$2" "$3"')
     scripts["seq"] = "echo 1 2 3"  # no wait needs more tries here
     for name, body in scripts.items():
         with open(bin_dir / name, "w", encoding="utf-8", newline="\n") as f:
@@ -93,8 +97,13 @@ def lab_out(root: Path, state: dict, vmid: str, words: list[str]) -> tuple[int, 
         (folder / words[1]).unlink()
         return 0, ""
     if words[0] == "identity":
-        return 0, "".join(f"{k}\t{v}\r\n" for k, v in vm.get("identity", []))
+        # the volume ID of a CD is there only while the CD is
+        cd = [("volume", f"cd000000-0000-4000-8000-000000000{vmid}")] if "media=cdrom" in option(vm, "scsi5") else []
+        return 0, "".join(f"{k}\t{v}\r\n" for k, v in [*vm.get("identity", []), *cd])
     if words[0] == "state":
+        if vm.get("starting"):
+            vm["starting"] -= 1
+            return 1, ""
         utc = datetime.now(timezone.utc) + timedelta(seconds=vm.get("clock_off", 0))
         begun = vm.get("begun", False)
         line = vm.get("state", f"sysmon=Running last_event_min=0 begun={begun} gaps=0 work=never user=none eval_days=80")
@@ -110,6 +119,13 @@ def powershell(root: Path, state: dict, vmid: str, line: str) -> tuple[int, str]
     vm = state["vms"][vmid]
     if m := LAB_FILE.search(line):
         return lab_out(root, state, vmid, m.group(1).split())
+    if m := re.search(r"LAB_APPS.*base-win-apps\.ps1'\) -Role (\w+)", line):
+        if not option(vm, "scsi5"):
+            return 1, "no such volume\r\n"
+        if vm.get("apps_fail"):
+            return 1, "FAILED: Zoom: msiexec exited 1603\r\n"
+        vm["apps"] = m.group(1)
+        return 0, "labbase-apps-ok\r\n"
     if m := re.search(r"-EncodedCommand ([A-Za-z0-9+/=]+)", line):
         text = base64.b64decode(m.group(1)).decode("utf-16-le")
         if m := re.search(r"-Stage (\w+) -Role (\w+) -Name (\S+) -Ip (\S+)", text):
@@ -193,7 +209,9 @@ def qm(root: Path, state: dict, args: list[str]) -> tuple[int, str]:
     if cmd == "status":
         return 0, f"status: {vm['status']}\n"
     if cmd == "config":
-        return 0, vm.get("config", "")
+        # Proxmox: without --current a drive whose removal is still waiting is left out, although the VM has it
+        waiting = [] if "--current" in args else vm.get("waiting", [])
+        return 0, "".join(s + "\n" for s in vm.get("config", "").splitlines() if s.split(":")[0] not in waiting)
     if cmd == "listsnapshot":
         return 0, "".join(f"{' ' * i}`-> {n}   2026-12-20 10:11:12     {d}\n" for i, (n, _, d) in enumerate(snaps)) + \
             f"{' ' * len(snaps)}`-> current                             You are here!\n"
@@ -215,6 +233,14 @@ def qm(root: Path, state: dict, args: list[str]) -> tuple[int, str]:
             return 1, ""
         vm["snaps"] = [s for s in snaps if s[0] != args[2]]
     elif cmd == "set":
+        if "--delete" in args and option(vm, args[args.index("--delete") + 1]):
+            if vm.get("cd_busy"):  # Windows still uses the drive: Proxmox gives up, and it is still there
+                vm["cd_busy"] -= 1
+                vm["waiting"] = [args[args.index("--delete") + 1]]
+                return 1, ""
+            vm["config"] = re.sub(rf"^{args[args.index('--delete') + 1]}: .*\n", "", vm["config"], flags=re.M)
+        if "--scsi5" in args:
+            set_option(vm, "scsi5", args[args.index("--scsi5") + 1])
         vm.setdefault("set", []).append(" ".join(args[2:]))
         for key in ("smbios1", "localtime"):
             if f"--{key}" in args:

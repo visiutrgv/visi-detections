@@ -38,12 +38,13 @@ most like its attack.
 
 Two VMs on the same network, 4 GB of memory and 2 cores each, logged with the
 recorder's own Sysmon config ([visi-sysmon.xml](../windows/visi-sysmon.xml)).
-They use only what is part of Windows.
+They use what is part of Windows and, after `add-apps`, four everyday programs:
+7-Zip, Chrome, LibreOffice and Zoom.
 
 | Host | Made from | What it does all day |
 |---|---|---|
 | `base-win-01` (VM 173) | the template `tpl-windows-server-2025` (VM 9005: Windows Server 2025 Datacenter with the Desktop Experience) | Service restarts, scheduled tasks, intranet pages on IIS and a file share (when the image holds those features), event log exports, robocopy backups, temporary local users, settings administrators change in the registry, firewall rules, performance logs, a monthly restart |
-| `base-win-02` (VM 174) | the template `tpl-windows-11` (VM 9013: Windows 11 Enterprise) | One ordinary user, `dana`, signed in: opens and edits documents, uses Explorer, Settings and Edge on `base-win-01`'s pages, draws, zips, prints to PDF, changes preferences, signs out and in, restarts once a week |
+| `base-win-02` (VM 174) | the template `tpl-windows-11` (VM 9013: Windows 11 Enterprise) | One ordinary user, `dana`, signed in: opens and edits documents, uses Explorer, Settings and Edge on `base-win-01`'s pages, draws, zips, prints to PDF, changes preferences, writes and opens office documents, opens Zoom, signs out and in, restarts once a week |
 
 The work is in [windows/work-server.ps1](windows/work-server.ps1) and
 [windows/work-desktop.ps1](windows/work-desktop.ps1). A scheduled task starts a
@@ -65,17 +66,22 @@ too wide, or the match is an honest false positive to describe in the rule.
 | `base-win-01` | A Run entry in HKLM, `PerfLog`, that starts the server's own performance log (`logman.exe start lab-perf`) | about every 30 days |
 | `base-win-01` | A script in the Startup folder of all users, `ops-logon.cmd`, that notes who signed in | about every 30 days |
 | `base-win-01` | Scheduled tasks made and removed with `schtasks.exe` and PowerShell, one of them running PowerShell as SYSTEM | several times a day |
-| `base-win-01` | Local users `tmpuser0` to `tmpuser4` made, disabled and removed | about daily |
+| `base-win-01` | Local users `tmpuser0` to `tmpuser4` made, disabled and removed | several times a day |
 | `base-win-01` | Questions about the system: `whoami /all`, `systeminfo`, `tasklist /svc`, `netstat -ano`, `net user`, `net localgroup administrators`, `ipconfig /all` | many times a day |
 | `base-win-01` | Services stopped and started with `net.exe` and `sc.exe`, firewall rules added and removed, `reg.exe add` under `HKLM\...\Policies` | many times a day |
 | `base-win-02` | The Run entry `OneDrive` in HKCU removed and written again, as when its start at sign-in is switched off and on | about every 7 days |
 | `base-win-02` | A shortcut to a text file in the user's Startup folder, `To do.lnk` | about every 14 days |
 | `base-win-02` | A script in the user's Startup folder, `open-intranet.cmd`, that opens the intranet in the browser | about every 30 days |
 | `base-win-02` | What Windows, Edge and OneDrive write themselves at a first sign-in and after updates of their settings, Run and RunOnce entries included | whenever they do |
+| both | 7-Zip, Chrome, LibreOffice and Zoom installed with `msiexec /i ... /qn` by a script that SYSTEM runs from a CD, with the services, tasks, Run entries and policies that come with them | once |
+| both | The programs' own updaters, which find no internet (Google's runs from scheduled tasks and as a service) | several times a day |
+| `base-win-01` | Chrome without a window: `chrome.exe --headless --print-to-pdf=...` | several times a day |
+| both | LibreOffice without a window, started by PowerShell: `soffice.exe --headless --convert-to ...` (`pdf`; on `base-win-02` also `odt`, `docx`, `ods` and `xlsx`) | several times a day |
+| both | Folders packed with `7z.exe a`, which data thieves do too | several times a day |
 
 What the lab itself leaves in the logs, and nobody would see elsewhere: the tasks
-`\LabBase\Hourly log cut` and `\LabBase\Work`, the folder `C:\ProgramData\LabBase`
-and `labbase-out.ps1`, started by the guest agent every 6 hours.
+`\LabBase\Hourly log cut` and `\LabBase\Work`, the folder `C:\ProgramData\LabBase`,
+`labbase-out.ps1`, started by the guest agent every 6 hours, and `base-win-apps.ps1`.
 
 No command that repeats uses `-EncodedCommand`, `-ExecutionPolicy Bypass` or a
 hidden window. The setup does, and it is not in the baseline: the export starts
@@ -85,6 +91,7 @@ at the first event after `labbase-out.ps1 begin`, the last step of the setup.
 
 ```sh
 pve-baseline.sh create-win          # both, or: create-win base-win-01, create-win base-win-02
+pve-baseline.sh add-apps            # the four programs, on both or on one
 pve-baseline.sh status              # 20 minutes later
 ```
 
@@ -93,7 +100,13 @@ pve-baseline.sh status              # 20 minutes later
 A host whose setup fails is stopped and does not start with pve: remove it with
 `qm destroy 173 --purge` (or 174) and run `create-win` again.
 
-It checks two things before the baseline begins, and stops when one is wrong:
+`add-apps` downloads the installers on pve from their makers, compares each with the
+checksum in [windows/pve-win.sh](windows/pve-win.sh), and gives them to the hosts on a
+CD: the hosts themselves never get internet. It runs while the hosts are logging,
+because installing software is ordinary work too. Running it again also copies the
+current work scripts to the hosts, and is how a change to them gets there.
+
+`create-win` checks two things before the baseline begins, and stops when one is wrong:
 
 - **Activation.** Both are evaluation editions, activated once when their template
   was built. Windows keeps that only with the template's hardware ID, so the clone

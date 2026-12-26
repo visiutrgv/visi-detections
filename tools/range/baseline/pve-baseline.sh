@@ -7,6 +7,9 @@
 #   pve-baseline.sh create-win [base-win-01|base-win-02]
 #                             the two Windows hosts (windows/pve-win.sh): clones of
 #                             the Windows Server 2025 and Windows 11 templates
+#   pve-baseline.sh add-apps [base-win-01|base-win-02]
+#                             7-Zip, Chrome, LibreOffice and Zoom on the Windows
+#                             hosts, from a CD: they still get no internet
 #   pve-baseline.sh status    VM state and the hourly files waiting on each host
 #   pve-baseline.sh collect   pull the hourly files, then build day chunks
 #                             (collect.py) in /var/lib/visi-baseline/
@@ -129,7 +132,8 @@ collect() {
 case "${1:-}" in
   create) create ;;
   create-win) create_win "${2:-}" ;;
+  add-apps) add_apps "${2:-}" ;;
   status) status ;;
   collect) collect ;;
-  *) echo "usage: $0 create | create-win [host] | status | collect"; exit 2 ;;
+  *) echo "usage: $0 create | create-win [host] | add-apps [host] | status | collect"; exit 2 ;;
 esac

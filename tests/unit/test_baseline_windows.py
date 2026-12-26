@@ -118,6 +118,22 @@ class PublishChecks(unittest.TestCase):
                                              ("DestinationIp", "224.0.0.251"), ("SourceIp", "0:0:0:0:0:0:0:1")),
                                        event(("FileVersion", "1.10.66.0"))), [])
 
+    def test_piece_by_piece_is_the_same(self):
+        """line_scrubber and scrub_problems look at each value between angle brackets once, whatever stands around it."""
+        rules = winscrub.baseline_rules("base-win-01", IDENTITY)
+        fast = winscrub.line_scrubber(rules)
+        values = [v for _, v in IDENTITY] + [
+            "10.66.0.173", "1.10.66.0.5", "173.0.66.10.in-addr.arpa", "labrunner", "labrun~1", "visi-admin", "WIN-ABCDEFGHIJK",
+            "S-1-5-21-1-2-3-1001", "fe80::1:2%5", "BC-24-11-01-02-03", "bc2411010203", "ABCDE-12345-ABCDE-12345-ABCDE",
+            "00330-80000-00000-AA123", "nothing special"]
+        for a in values:
+            for around in ("{}", " {} ", "x{}", "{}9", "-{}-", "C:\\Users\\{}\\x", "{{{}}}"):
+                line = f"<Event><Data Name='A'>{around.format(a)}</Data><Data Name='{a}'>{a}</Data>{a}</Event>"
+                self.assertEqual(fast(line), winscrub.scrub(line, rules))
+                self.assertEqual(fast(line), winscrub.scrub(line, rules))  # now from the cache
+        for pat, _ in rules:
+            self.assertIsNone(pat.search("<" * 40 + ">" * 40), pat.pattern)
+
     def test_the_scrub_makes_a_raw_event_publishable(self):
         raw = event(("User", r"BASE-WIN-01\labrunner"), ("SourceIp", "10.66.0.170"), ("Details", f"{GUID} {SID}-500 BC-24-11-3A-5F-07"))
         self.assertTrue(self.problems(raw))
@@ -261,6 +277,7 @@ def running(vmid: str, role_ip: str, **more) -> dict:
     return {vmid: {"status": "running", "disk": "x", "ip": role_ip, "identity": IDENTITY, "begun": True, **more}}
 
 
+BOTH = {**running("173", "10.66.0.173"), **running("174", "10.66.0.174")}
 LINUX = {**running("175", "10.66.0.175"), **running("176", "10.66.0.176"), **running("177", "10.66.0.177")}
 
 
@@ -287,12 +304,30 @@ class CreateAndCollect(unittest.TestCase):
         "half made": (pve(running("174", "10.66.0.174", state="begun=False")), "create-win", "base-win-02"),
         "no such host": (pve(), "create-win", "base-win-09"),
         "collect": (pve({**running("173", "10.66.0.173"), **running("174", "10.66.0.174"), **LINUX}), "collect", ""),
+        "collect, slow answers": (pve({**BOTH, **LINUX}, fail=r"labbase-out\.ps1 b64", fail_times=2), "collect", ""),
+        "collect, no answers": (pve({**running("173", "10.66.0.173"), **LINUX}, fail=r"labbase-out\.ps1 b64"), "collect", ""),
         "collect, one garbled": (pve({**running("173", "10.66.0.173", garble=True), **LINUX}), "collect", ""),
         "collect, Sysmon down": (pve({**running("173", "10.66.0.173", state="sysmon=Stopped last_event_min=900 begun=True eval_days=9"),
                                       **LINUX}), "collect", ""),
         "collect, no Windows yet": (pve(LINUX), "collect", ""),
         "collect, clock off": (pve({**running("173", "10.66.0.173", clock_off=-21600), **LINUX}), "collect", ""),
         "collect, not activated": (pve({**running("173", "10.66.0.173", licensed=False), **LINUX}), "collect", ""),
+        "apps": (pve(BOTH), "add-apps", ""),
+        "apps, one host": (pve(BOTH), "add-apps", "base-win-02"),
+        "apps, still starting": (pve(running("173", "10.66.0.173", starting=1)), "add-apps", "base-win-01"),
+        "apps, CD busy": (pve(running("173", "10.66.0.173", cd_busy=2)), "add-apps", "base-win-01"),
+        "apps, CD stuck": (pve({**running("173", "10.66.0.173", cd_busy=99), **running("174", "10.66.0.174")}), "add-apps", ""),
+        "apps, again after a stuck CD": (pve({**running("173", "10.66.0.173", cd_busy=99, waiting=["scsi5"], config="scsi5: the CD\n"),
+                                               **running("174", "10.66.0.174")}), "add-apps", "base-win-02"),
+        "apps, no answer about the CD": (pve(running("173", "10.66.0.173", cd_busy=1), fail=r"^qm config 173 --current 1$", fail_times=2),
+                                         "add-apps", "base-win-01"),
+        "apps, volume ID fails once": (pve(running("173", "10.66.0.173"), fail=r"labbase-out\.ps1 identity", fail_times=1), "add-apps", "base-win-01"),
+        "apps, older file": (pve(BOTH), "add-apps", "base-win-02"),
+        "apps, one fails": (pve({**running("173", "10.66.0.173", apps_fail=True), **running("174", "10.66.0.174")}), "add-apps", ""),
+        "apps, wrong file": (pve(BOTH, web={"https://example.test/b.msi": "something else"}), "add-apps", ""),
+        "apps, no such host": (pve(BOTH), "add-apps", "base-win-09"),
+        "apps, not set up": (pve(running("173", "10.66.0.173", begun=False)), "add-apps", "base-win-01"),
+        "apps, drive taken": (pve(running("173", "10.66.0.173", config="scsi5: something\n")), "add-apps", "base-win-01"),
         "status": (pve({**running("173", "10.66.0.173", clock_off=900), **running("174", "10.66.0.174"), **LINUX}), "status", ""),
     }
 
@@ -325,13 +360,21 @@ class CreateAndCollect(unittest.TestCase):
                 p = root.as_posix()
                 env |= {"STATE": f"{p}/state", "ISO_DIR": f"{p}/iso", "QEMU_CONF": f"{p}/conf", "MEMINFO": f"{p}/meminfo",
                         "SYSMON_ZIP": f"{p}/Sysmon.zip", "SLICE": "100",
+                        "WIN_APPS": "\n".join(f"{f} {hashlib.sha256(u.encode()).hexdigest()} {u}"
+                                              for f, u in (("a.msi", "https://example.test/a.msi"), ("b.msi", "https://example.test/b.msi"))),
                         "SYSMON_SHA256": hashlib.sha256((root / "Sysmon.zip").read_bytes()).hexdigest()}
                 (root / "state").mkdir()
                 (root / "state" / "hosts.txt").write_text("", encoding="utf-8")
+                if name == "apps, older file":
+                    (root / "state" / "apps").mkdir()
+                    (root / "state" / "apps" / "a.msi").write_text("last year's", encoding="utf-8")
+                    (root / "state" / "apps" / "b.msi").write_text("https://example.test/b.msi", encoding="utf-8")
                 r = pve_fake.run(root, env, RANGE / "baseline" / "pve-baseline.sh", *[a for a in args if a])
                 files = {f.relative_to(root).as_posix() for f in root.rglob("*") if f.is_file()}
                 index = root / "state" / "chunks" / "index.json"
                 chunks = {c["host"] for c in json.loads(index.read_text())["chunks"]} if index.exists() else set()
+                for f in (root / "state" / "identity").glob("*.txt"):
+                    chunks |= {line for line in f.read_text(encoding="utf-8").splitlines() if "\tcd" in line}
                 return name, (r, pve_fake.load(root)["vms"], pve_fake.calls(root), files, chunks)
         with ThreadPoolExecutor(8) as pool:
             cls.done = dict(pool.map(one, cls.CASES.items()))
@@ -402,6 +445,81 @@ class CreateAndCollect(unittest.TestCase):
                 self.assertEqual(vms["173"]["status"], "stopped")
                 self.assertNotIn("--onboot 1", " ".join(vms["173"]["set"]))
 
+    def test_apps(self):
+        for name, roles in {"apps": {"173": "server", "174": "desktop"}, "apps, one host": {"174": "desktop"}}.items():
+            with self.subTest(name):
+                r, vms, calls, files, _ = self.done[name]
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual({k: v["apps"] for k, v in vms.items() if "apps" in v}, roles)
+                for vmid in roles:  # the CD came and went, and nothing else changed
+                    self.assertEqual(vms[vmid]["set"], ["--scsi5 local:iso/visi-baseline-apps.iso,media=cdrom", "--delete scsi5", "--boot order=scsi0"])
+                self.assertEqual({f for f in files if f.startswith(("iso/", "state/apps/"))}, {"state/apps/a.msi", "state/apps/b.msi"})
+                self.assertFalse([c for c in calls if re.search(r"qm (stop|shutdown|start|clone)|bridge=|-EncodedCommand|Bypass", c)])
+
+    def test_apps_know_the_volume_id_of_the_cd(self):
+        """Windows writes it to the registry, so the scrub must know it. It is gone with the CD, also when an install fails."""
+        self.assertEqual(self.done["apps"][4], {f"volume\tcd000000-0000-4000-8000-000000000{v}" for v in ("173", "174")})
+        self.assertEqual(self.done["apps, one fails"][4], {"volume\tcd000000-0000-4000-8000-000000000173"})
+
+    def test_apps_wait_for_a_host_that_starts(self):
+        r, vms, _, _, _ = self.done["apps, still starting"]
+        self.assertEqual((r.returncode, vms["173"].get("apps")), (0, "server"), r.stdout + r.stderr)
+
+    def test_apps_cd_that_windows_holds(self):
+        """2026-12-25: Windows let go of the CD later than Proxmox waits. Its file was gone while the host still had the drive."""
+        r, vms, _, files, _ = self.done["apps, CD busy"]
+        self.assertEqual((r.returncode, vms["173"]["set"][-2:]), (0, ["--delete scsi5", "--boot order=scsi0"]), r.stdout + r.stderr)
+        self.assertFalse([f for f in files if f.startswith("iso/")])
+        r, vms, _, files, _ = self.done["apps, CD stuck"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("VM 173 still has the CD", r.stdout)
+        self.assertEqual([f for f in files if f.startswith("iso/")], ["iso/visi-baseline-apps.iso"])
+        self.assertNotIn("apps", vms["174"])
+
+    def test_apps_keep_the_file_of_a_cd_that_is_still_in(self):
+        r, vms, calls, _, _ = self.done["apps, again after a stuck CD"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("VM 173 already has a scsi5", r.stdout)
+        self.assertNotIn("apps", vms["174"])
+        self.assertFalse([c for c in calls if c.startswith("genisoimage")])
+
+    def test_apps_believe_only_an_answer(self):
+        """A qm config that fails does not mean that the CD is out."""
+        r, vms, _, files, _ = self.done["apps, no answer about the CD"]
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn("scsi5", vms["173"]["config"])
+        self.assertFalse([f for f in files if f.startswith("iso/")])
+
+    def test_apps_get_the_volume_id_also_when_they_stop(self):
+        r, vms, _, _, chunks = self.done["apps, volume ID fails once"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("apps", vms["173"])
+        self.assertEqual(chunks, {"volume\tcd000000-0000-4000-8000-000000000173"})
+
+    def test_apps_fetch_a_newer_installer(self):
+        r, vms, calls, _, _ = self.done["apps, older file"]
+        self.assertEqual((r.returncode, vms["174"].get("apps")), (0, "desktop"), r.stdout + r.stderr)
+        self.assertEqual([c.split()[-1] for c in calls if c.startswith("curl")], ["https://example.test/a.msi"])
+
+    def test_apps_that_fail_leave_no_cd(self):
+        r, vms, _, files, _ = self.done["apps, one fails"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("msiexec exited 1603", r.stdout)
+        self.assertIn("not all installed on base-win-01", r.stdout)
+        self.assertEqual((vms["173"]["status"], vms["173"]["set"][-2:]), ("running", ["--delete scsi5", "--boot order=scsi0"]))
+        self.assertNotIn("apps", vms["174"])
+        self.assertFalse([f for f in files if f.startswith("iso/")])
+
+    def test_apps_refusals_touch_no_host(self):
+        for name, why in {"apps, wrong file": "b.msi: sha256", "apps, no such host": "no such Windows host",
+                          "apps, not set up": "create-win base-win-01", "apps, drive taken": "already has a scsi5"}.items():
+            with self.subTest(name):
+                r, vms, _, files, _ = self.done[name]
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(why, r.stdout)
+                self.assertFalse([v for v in vms.values() if v.get("set")])
+                self.assertFalse([f for f in files if f.startswith("iso/") or f.endswith(".part") or f == "state/apps/b.msi" and name == "apps, wrong file"])
+
     def test_collect(self):
         r, _, _, files, chunks = self.done["collect"]
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -411,6 +529,17 @@ class CreateAndCollect(unittest.TestCase):
     def test_collect_without_windows_hosts(self):
         r, _, _, _, chunks = self.done["collect, no Windows yet"]
         self.assertEqual((r.returncode, chunks), (0, {"base-web-01"}), r.stdout + r.stderr)
+
+    def test_a_slow_answer_is_asked_for_again(self):
+        r, _, _, files, chunks = self.done["collect, slow answers"]
+        self.assertEqual((r.returncode, chunks), (0, {"base-web-01", "base-win-01", "base-win-02"}), r.stdout + r.stderr)
+        self.assertFalse([f for f in files if f.endswith((".part", ".slice"))])
+
+    def test_a_missing_answer_is_explained(self):
+        r, _, _, files, _ = self.done["collect, no answers"]
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual((r.stdout + r.stderr).count("no answer from the guest agent"), 1)
+        self.assertFalse([f for f in files if f.endswith((".part", ".slice", ".why"))])
 
     def test_a_bad_transfer_keeps_the_file_and_the_linux_chunks(self):
         r, _, _, files, chunks = self.done["collect, one garbled"]
@@ -502,7 +631,7 @@ class Scripts(unittest.TestCase):
 
     def test_what_repeats_does_not_look_like_an_attack(self):
         bad = re.compile(r"-enc|bypass|hidden|DownloadString|Invoke-Expression|\biex\b", re.I)
-        for name in ("work-common.ps1", "work-server.ps1", "work-desktop.ps1", "labbase-cut.ps1", "labbase-out.ps1"):
+        for name in ("work-common.ps1", "work-server.ps1", "work-desktop.ps1", "labbase-cut.ps1", "labbase-out.ps1", "base-win-apps.ps1"):
             self.assertEqual(bad.findall(re.sub(r"'Hidden'|HideFileExt", "", self.text(WIN / name))), [], name)
         for line in self.text(WIN / "base-win-setup.ps1").splitlines():
             if "New-ScheduledTaskAction" in line:
@@ -520,6 +649,22 @@ class Scripts(unittest.TestCase):
         # every Run and Startup value the workloads write is one of those
         written = re.findall(r'\$startup\\([^"]+)"', "".join(self.text(WIN / f) for f in ("work-server.ps1", "work-desktop.ps1")))
         self.assertEqual(set(written), {"ops-logon.cmd", "To do.lnk", "open-intranet.cmd"})
+
+    def test_programs_agree(self):
+        """The CD, the install script and the work name the same files."""
+        shell, apps, common = (self.text(WIN / f) for f in ("pve-win.sh", "base-win-apps.ps1", "work-common.ps1"))
+        pins = re.findall(r"^(?:WIN_APPS=\$\{WIN_APPS:-\")?(\w+\.msi) ([0-9a-f]{64}) (https://\S+?)(?:\"\})?$", shell, re.M)
+        self.assertEqual({p[0] for p in pins}, set(re.findall(r"'(\w+\.msi)'", apps)))
+        self.assertEqual(len(pins), 4)
+        installed = set(re.findall(r"'(C:\\Program Files\\[^']+\.exe)'", apps))
+        used = set(re.findall(r"'(C:\\Program Files\\[^']+\.exe)'", common))
+        self.assertEqual(len(installed), 4)
+        self.assertLessEqual(installed, used)
+
+    def test_archives_leave_older_archives_out(self):
+        """The scripts job moves zips to Reports: packed again with everything else there, they fill the disk in days."""
+        self.assertIn("if exist Old\\*.zip move /y Old\\*.zip Reports", self.text(WIN / "work-desktop.ps1"))
+        self.assertRegex(self.text(WIN / "work-desktop.ps1"), r"\$programs\.zip a [^\n]*'-xr!\*\.zip' '-xr!\*\.7z'")
 
     def test_hosts_agree(self):
         hosts = {h["name"] for h in yaml.safe_load(MANIFEST)["hosts"]}
@@ -565,6 +710,21 @@ class PowerShell(unittest.TestCase):
             f = Path(tmp) / "t.ps1"
             f.write_text(head + "try { Get-ScheduledTask -TaskPath '\\LabBaseNone\\' -TaskName None | Out-Null; 'went on' } catch { 'stopped' }\n", encoding="ascii")
             self.assertEqual(self.ps(f"& '{f}'").split(), ["stopped"])
+
+    def test_jobs_asked_for_are_done_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "next.txt").write_text("b\nnone\na\nb\n", encoding="ascii")
+            out = self.ps(f"""$state = '{tmp}'; . '{WIN / "work-common.ps1"}'
+                function Wait-Some {{ }}
+                $jobs = [ordered]@{{ a = @{{ Weight = 1; Run = {{ [Console]::Out.WriteLine('did a') }} }}; b = @{{ Weight = 1; Run = {{ [Console]::Out.WriteLine('did b') }} }} }}
+                Invoke-Asked $jobs; Invoke-Asked $jobs""")
+            self.assertEqual(re.findall(r"did (\w)", out), ["b", "a", "b"])
+            self.assertFalse((Path(tmp) / "next.txt").exists())
+        for role, script in {"server": "work-server.ps1", "desktop": "work-desktop.ps1"}.items():
+            text, work = (WIN / "base-win-apps.ps1").read_text(encoding="utf-8"), (WIN / script).read_text(encoding="utf-8")
+            asked = re.findall(r"\$ask = (.*?)(?: \})?$", text, re.M)[0 if role == "server" else 1]
+            for job in re.findall(r"'(\w+)'", asked):
+                self.assertRegex(work, rf"(?m)^  {job} = @\{{", role)
 
     def test_slow_clock(self):
         with tempfile.TemporaryDirectory() as tmp:
