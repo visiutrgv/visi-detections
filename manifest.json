@@ -1,0 +1,1274 @@
+{
+ "version": 1,
+ "commit": "5b30c5cf27b237a760bdf6466befe35dffba5330",
+ "checked": {
+  "overlap": true,
+  "sigma": true,
+  "atomic": true,
+  "elastic": true
+ },
+ "submissions": [
+  {
+   "id": "sigma/linux_competing_cryptominer_purge",
+   "rule": "linux_competing_cryptominer_purge",
+   "target": "sigma",
+   "repo": "SigmaHQ/sigma",
+   "branch": "visi/linux-competing-cryptominer-purge",
+   "title": "New rule: Competing Cryptominer Purge on Linux",
+   "body": "### Summary of the Pull Request\n\nDetects a process kill aimed at a rival cryptominer by name, the clean-up step that Linux cryptojacking droppers run before starting their own XMRig. The Langflow CVE-2026-33017 campaign ran dozens of separate \"sh -c pkill ...\" commands against names such as kdevtmpfsi, kinsing, kthreaddi, dbused, xmrig, moneroocean, supportxmr, nanopool and c3pool, and stopped c3pool_miner.service. The rule fires on pkill, killall or kill (or a sh, bash, dash or BusyBox shell command line that runs one of them, the shell's own kill included) whose command line names a known rival miner, and on systemctl stopping, disabling, masking or killing a c3pool unit. pkill is also matched when it is reported under the pgrep binary it links to on Debian, and pkill, kill or killall when they run as BusyBox applets. The bare words \"miner\" and \"monero\" are left out on purpose because they appear in ordinary process names (for example a Monero wallet); \"moneroocean\" stays in.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 37 matches and the benign recording none.\n\nAttack scenarios recorded:\n- Langflow-style purge, one sh -c pkill per rival miner\n- killall over several rival miner names\n- Purge run as the unprivileged web user\n- pkill -f on a stratum pool URL from bash -c\n- Stop and disable c3pool_miner.service\n\nBenign look-alikes recorded:\n- Developer kills a dev server and a node process\n- Signal-only admin use of pkill and killall\n- CI teardown kills browsers and Xvfb\n- Service restarts during maintenance\n- Monero wallet and a game with \"miner\" in its name\n- Analyst hunts for miners without killing anything\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\n### Changelog\n\nnew: Competing Cryptominer Purge on Linux\n\n### Example Log Event\n\n### Fixed Issues\n\n### SigmaHQ Rule Creation Conventions\n\n- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/linux/process_creation/proc_creation_lnx_competing_cryptominer_purge.yml",
+     "mode": "add",
+     "src": "sigma/linux_competing_cryptominer_purge/00/proc_creation_lnx_competing_cryptominer_purge.yml",
+     "sha256": "9fd605de844d216a8a04efadad07530d4531416b3f28ce708c8e46d254d9d685",
+     "bytes": 4761
+    }
+   ],
+   "sha256": "f419b8ef13d0e2ae92ba10f604a336c7b352138c623bf6afb6b1905ebdb10cfb",
+   "blocked": [],
+   "notes": [],
+   "needs": [],
+   "url": "https://github.com/SigmaHQ/sigma/pull/6845"
+  },
+  {
+   "id": "attack_data/linux_competing_cryptominer_purge",
+   "rule": "linux_competing_cryptominer_purge",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/linux-competing-cryptominer-purge",
+   "title": "Add dataset: Competing Cryptominer Purge on Linux",
+   "body": "Adds `datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/`, the test data for a detection we will offer to security_content: **Competing Cryptominer Purge on Linux** (T1496.001, T1489).\n\n- `sysmon_linux.log`: sourcetype `sysmon:linux`, source `Syslog:Linux-Sysmon/Operational`\n- `linux_auditd.log`: sourcetype `auditd`, source `auditd`\n\nAttack scenarios recorded:\n- Langflow-style purge, one sh -c pkill per rival miner\n- killall over several rival miner names\n- Purge run as the unprivileged web user\n- pkill -f on a stratum pool URL from bash -c\n- Stop and disable c3pool_miner.service\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. The logs cover the whole recording window, so the VM's own background events are in them too.\n\n`environments/visi_range.md` describes the VM. The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_competing_cryptominer_purge/00/sysmon_linux.log",
+     "sha256": "e97502105bfd69ae1ee1cfdd4d5c7d05a80278d8e601261b73b17b183b5597e1",
+     "bytes": 956108
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_competing_cryptominer_purge/01/linux_auditd.log",
+     "sha256": "d98ed9de0419a5b932a8794f2ce6a9d761123e1f4e1d7aaf313ad5ef694b9e23",
+     "bytes": 665508
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/linux_competing_cryptominer_purge.yml",
+     "mode": "add",
+     "src": "attack_data/linux_competing_cryptominer_purge/02/linux_competing_cryptominer_purge.yml",
+     "sha256": "9caea7fb59b100ea7703ce9fb86005b37ce1b08a126b81cb0847a992eeb83a5e",
+     "bytes": 976
+    },
+    {
+     "path": "environments/visi_range.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/linux_competing_cryptominer_purge/03/visi_range.md",
+     "sha256": "31c152c3a5b064b53650dd2259fe3558cb3f4616ac55bf0b4b6850b98209d035",
+     "bytes": 801
+    }
+   ],
+   "sha256": "ecb5cd4d53ef1c2cc0b93c6b656acab772ab5546ce01c083cd79d92f2c2ae370",
+   "blocked": [
+    "it goes out with others, as attack_data/cryptominers_beavertail_esxi"
+   ],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": "https://github.com/splunk/attack_data/pull/1316"
+  },
+  {
+   "id": "security_content/linux_competing_cryptominer_purge",
+   "rule": "linux_competing_cryptominer_purge",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/linux-competing-cryptominer-purge",
+   "title": "New detection: Linux Competing Cryptominer Purge",
+   "body": "### Details\n\nNew detection: **Linux Competing Cryptominer Purge** (`detections/endpoint/linux_competing_cryptominer_purge.yml`), TTP, T1496.001, T1489, Sysmon for Linux EventID 1.\n\nThe following analytic detects a process kill aimed at a rival cryptominer by name, the clean-up step that Linux cryptojacking droppers run before they start their own XMRig. It uses Sysmon for Linux process creation data mapped to the Endpoint.Processes data model and looks for pkill, killall or kill (or a sh, bash, dash or BusyBox shell command line that runs one of them, the shell's own kill included) whose command line names a known rival miner such as kdevtmpfsi, kinsing, kthreaddi, dbused, xmrig, moneroocean, supportxmr, nanopool or c3pool, and for systemctl stopping, disabling, masking or killing a c3pool unit. On Debian /usr/bin/pkill is a symlink to pgrep, so Sysmon reports pkill runs with process_name pgrep; the search also accepts pgrep when its command line runs pkill, and BusyBox when it runs pkill, kill or killall as an applet. The Langflow CVE-2026-33017 cryptominer ran dozens of separate \"sh -c pkill ...\" commands of this kind. The bare words \"miner\" and \"monero\" are left out because they appear in ordinary process names. One dropper run produces a burst of results from the same parent process; group by dest and parent_process when triaging.\n\nTest data: `datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/` in splunk/attack_data, added in splunk/attack_data#1316. This PR's test downloads it from attack_data's master branch, so the test can pass only once that PR is merged.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 37 matches and the benign recording none.\n\nAttack scenarios recorded:\n- Langflow-style purge, one sh -c pkill per rival miner\n- killall over several rival miner names\n- Purge run as the unprivileged web user\n- pkill -f on a stratum pool URL from bash -c\n- Stop and disable c3pool_miner.service\n\nBenign look-alikes recorded:\n- Developer kills a dev server and a node process\n- Signal-only admin use of pkill and killall\n- CI teardown kills browsers and Xvfb\n- Service restarts during maintenance\n- Monero wallet and a game with \"miner\" in its name\n- Analyst hunts for miners without killing anything\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nOur CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. The benign recordings are in https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_competing_cryptominer_purge.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/endpoint/linux_competing_cryptominer_purge.yml",
+     "mode": "add",
+     "src": "security_content/linux_competing_cryptominer_purge/00/linux_competing_cryptominer_purge.yml",
+     "sha256": "827f7438f8e22f8fdd1243004089f047d6ca15c4fb4fc49fff3401627153d8d4",
+     "bytes": 7602
+    }
+   ],
+   "sha256": "d880ab28315f7947346aa3dd51818c229a53275b794007bc447858f89181ad5e",
+   "blocked": [
+    "it goes out with others, as security_content/cryptominers_beavertail_esxi"
+   ],
+   "notes": [
+    "\"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": "https://github.com/splunk/security_content/pull/4537"
+  },
+  {
+   "id": "ai-siem/linux_competing_cryptominer_purge",
+   "rule": "linux_competing_cryptominer_purge",
+   "target": "ai-siem",
+   "repo": "Sentinel-One/ai-siem",
+   "branch": "visi/linux-competing-cryptominer-purge",
+   "title": "Add community detection: Competing Cryptominer Purge on Linux",
+   "body": "## Summary\n\nAdds the community detection `detections/community/linux_competing_cryptominer_purge-latest/` (**Competing Cryptominer Purge on Linux**, T1496.001, T1489), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.\n\nWhat it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.\n\n## Component type\n\n- [ ] Parser\n- [ ] Dashboard\n- [x] Detection\n- [ ] Workflow\n- [ ] Pipeline / monitor / tooling\n- [ ] Docs / repo hygiene\n\n## Checklist\n\n- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`linux_competing_cryptominer_purge-latest/`, as the other community detections)\n- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)\n- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)\n- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`\n- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)\n- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)\n- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none\n- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)\n\n## How was this tested?\n\nThe query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#181, 2026-12-22) and passed. Real-time Custom Detection rule on a SentinelOne lab site, from a Linux host with the agent (Ubuntu 24.04). The query matched every positive test command (sh -c pkill, pkill -f, killall, busybox pkill, and systemctl stop of a c3pool unit) and not a benign pgrep -a: 6 commands gave 13 matching events, 3 of them from the test harness's own shell, whose command line listed the kill commands. The maintainer ran the query again after meminitsrv, hezb, bashirc and crypto-pool were added: it matched the same 13 events, and nothing else on the lab tenant in the last 30 days. In the review of Sentinel-One/ai-siem#187 on 2026-12-23 the maintainer ran the BusyBox killall applet: the agent reports image /usr/bin/busybox with command line killall ..., which matched and raised an alert, as did busybox killall, and a killall of an unlisted name did not match. The query changed after both tests and has not run on a tenant since: in a shell or BusyBox command line the kill command must stand where a shell runs one, and the shell's own kill counts, also in a BusyBox shell.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 37 matches and the benign recording none.\n\nAttack scenarios recorded:\n- Langflow-style purge, one sh -c pkill per rival miner\n- killall over several rival miner names\n- Purge run as the unprivileged web user\n- pkill -f on a stratum pool URL from bash -c\n- Stop and disable c3pool_miner.service\n\nBenign look-alikes recorded:\n- Developer kills a dev server and a node process\n- Signal-only admin use of pkill and killall\n- CI teardown kills browsers and Xvfb\n- Service restarts during maintenance\n- Monero wallet and a game with \"miner\" in its name\n- Analyst hunts for miners without killing anything\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/community/linux_competing_cryptominer_purge-latest/linux_competing_cryptominer_purge.conf",
+     "mode": "add",
+     "src": "ai-siem/linux_competing_cryptominer_purge/00/linux_competing_cryptominer_purge.conf",
+     "sha256": "6465973d867409ff26c8bebbef8ee291aacee109f32ff450fa7dc1bbaeafbf71",
+     "bytes": 1130
+    },
+    {
+     "path": "detections/community/linux_competing_cryptominer_purge-latest/metadata.yaml",
+     "mode": "add",
+     "src": "ai-siem/linux_competing_cryptominer_purge/01/metadata.yaml",
+     "sha256": "c67fa3bffac61db46a58691124df9bafe7117aa8a3a2e5d882a741b02a8e0ab4",
+     "bytes": 4216
+    },
+    {
+     "path": "CHANGELOG.md",
+     "mode": "changelog",
+     "src": "ai-siem/linux_competing_cryptominer_purge/02/CHANGELOG.md",
+     "sha256": "34f5da24a532fa7d8668d6734ca60529ef509482526f77e73a7454dee604708d",
+     "bytes": 288
+    }
+   ],
+   "sha256": "2b050e7afb1127303d3d9bca75489e33d4e1bb36a2a2223c243cab5342f355ea",
+   "blocked": [
+    "Sentinel-One/ai-siem already has it: name `linux_competing_cryptominer_purge-latest` / file `linux_competing_cryptominer_purge` matches `detections/community/linux_competing_cryptominer_purge-latest/linux_competing_cryptominer_purge.conf`"
+   ],
+   "notes": [],
+   "needs": [
+    "agpl",
+    "s1_tenant"
+   ],
+   "url": "https://github.com/Sentinel-One/ai-siem/pull/181"
+  },
+  {
+   "id": "atomic/linux_competing_cryptominer_purge",
+   "rule": "linux_competing_cryptominer_purge",
+   "target": "atomic",
+   "repo": "redcanaryco/atomic-red-team",
+   "branch": "visi/linux-competing-cryptominer-purge",
+   "title": "T1496.001: add a Linux test that kills competing cryptominers",
+   "body": "**Details:**\n\nAdds a Linux test for T1496.001 (Compute Hijacking), which had none. It starts harmless decoy scripts named after cryptomining malware, then kills each one with its own `sh -c \"pkill -9 <name>\"`, like droppers do before starting their own miner. I based it on [this Langflow cryptominer report](https://www.trendaisecurity.com/en-us/resources-insights/trendai-security-blog/from-langflow-to-monero-inside-cve-2026-33017-cryptominer); the `-9` is my choice.\n\n- Stops without killing anything if a matching process is already running.\n- Exits 1 if a decoy doesn't start, e.g. on a noexec `/tmp`.\n- Unlike the T1489 `pkill`/`killall` tests, it doesn't touch a real service.\n\n**Testing:**\n\nRan it on a Debian 13 VM (root and regular user), in Debian, Ubuntu, Fedora and Alpine containers, and through Invoke-AtomicRedTeam 2.3.0. `runner.py validate` passes.\n\n```\nkinsing is running\nkdevtmpfsi is running\nkthreaddi is running\ndbused is running\nxmrig is running\nkinsing was killed\nkdevtmpfsi was killed\nkthreaddi was killed\ndbused was killed\nxmrig was killed\n```\n\n**Associated Issues:**\n\nNone\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+   "files": [
+    {
+     "path": "atomics/T1496.001/T1496.001.yaml",
+     "mode": "add",
+     "src": "atomic/linux_competing_cryptominer_purge/00/T1496.001.yaml",
+     "sha256": "d071f9a367c5808f7a2f46697d507a60bda2b0259809216afa73a24d20a20f8e",
+     "bytes": 2900
+    }
+   ],
+   "sha256": "6f0e95fe0f045628780d68b15f6ce53f2dd37c8a2f95dca813ad92c0427a9cf4",
+   "blocked": [],
+   "notes": [],
+   "needs": [],
+   "url": "https://github.com/redcanaryco/atomic-red-team/pull/3543"
+  },
+  {
+   "id": "elastic/linux_competing_cryptominer_purge",
+   "rule": "linux_competing_cryptominer_purge",
+   "target": "elastic",
+   "repo": "elastic/detection-rules",
+   "branch": "visi/linux-competing-cryptominer-purge",
+   "title": "[New Rule] Competing Cryptominer Purge on Linux",
+   "body": "# Pull Request\n\n*Issue link(s)*: none, this is a new rule.\n\n## Summary - What I changed\n\nI added a Linux rule, **Competing Cryptominer Purge on Linux** (`rules/linux/impact_linux_competing_cryptominer_purge.toml`, T1496.001, T1489). Detects a process kill aimed at a rival cryptominer by name, the clean-up step that Linux cryptojacking droppers run before starting their own XMRig.\n\n- It is an EQL rule on process start events from Elastic Defend, Elastic Endgame, Crowdstrike and SentinelOne.\n- I converted it from my Sigma rule, [`sigma/linux_competing_cryptominer_purge.yml`](https://github.com/visiutrgv/visi-detections/blob/main/sigma/linux_competing_cryptominer_purge.yml).\n- The false positives I know of are in the rule.\n\n## How To Test\n\nI ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives 37 matches and the benign one gives none. Both are in [`datasets/linux_competing_cryptominer_purge`](https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_competing_cryptominer_purge).\n\nThe logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.\n\nAttacks in the recording:\n\n- Langflow-style purge, one sh -c pkill per rival miner\n- killall over several rival miner names\n- Purge run as the unprivileged web user\n- pkill -f on a stratum pool URL from bash -c\n- Stop and disable c3pool_miner.service\n\n## Checklist\n\n- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits\n- [x] Secret and sensitive material has been managed correctly\n\n## Contributor checklist\n\n- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes\n- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/linux/impact_linux_competing_cryptominer_purge.toml",
+     "mode": "add",
+     "src": "elastic/linux_competing_cryptominer_purge/00/impact_linux_competing_cryptominer_purge.toml",
+     "sha256": "5e6e1d0a7ad7f579d73454fa887094417aa95271a4cdba91446fbb615160b596",
+     "bytes": 8429
+    }
+   ],
+   "sha256": "34fb5ba935ef38eb5eedf34e13d34ea4d84a93ecf91fe47fd53c0b79d5463adb",
+   "blocked": [],
+   "notes": [],
+   "needs": [
+    "elastic_cla",
+    "elastic_data"
+   ],
+   "url": null
+  },
+  {
+   "id": "sigma/linux_python_hidden_extensionless_script",
+   "rule": "linux_python_hidden_extensionless_script",
+   "target": "sigma",
+   "repo": "SigmaHQ/sigma",
+   "branch": "visi/linux-python-hidden-extensionless-script",
+   "title": "New rule: Python Running an Extensionless Hidden Script From a Home Directory",
+   "body": "### Summary of the Pull Request\n\nDetects a Python interpreter started with a single hidden, extensionless script in a home directory as its only argument, for example \"python3 /home/<user>/.npl\", \"python3 /home/<user>/.sysinfo\" or \"python3 /home/<user>/.n2/pay\". This is how the BeaverTail loader starts the InvisibleFerret Python backdoor in the DPRK \"Contagious Interview\" campaign, which targets developers and students with fake job-interview coding tasks and npm packages: the loader saves the next stage as a hidden file in the home directory (.npl in Unit 42's reporting, .sysinfo in eSentire's) and its modules in a hidden folder (.n2/pay, .n2/bow, and .n2/mlip in eSentire's). On Linux and macOS it runs them with the system python3. On Windows it downloads a bundled interpreter to %USERPROFILE%\\.pyp\\python.exe; a Linux build that does the same would match by the interpreter's name, but that has not been reported. The rule matches the interpreter (python, python2, python3 or python3.N, in any folder), then a command line made of the interpreter, optional flags that still run the script after them (such as -u, -Xutf8 or -W ignore) and one script path of the form /home/<user>/.<name> or /root/.<name>, or one level deeper inside such a hidden folder, with no dot in the name (no extension). \"-m\" and \"-c\" runs do not match, attached or not (-mhttp.server, -cpass). Tools that pip, pyenv or an IDE server install sit two folders deep (~/.local/bin/<tool>) and do not match.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 7 matches and the benign recording none.\n\nAttack scenarios recorded:\n- system python3 runs ~/.sysinfo as a normal user\n- python3 -u runs a module in the hidden ~/.n2 folder\n- bundled interpreter under ~/.pyp runs ~/.sysinfo\n- node parent spawns python3 on ~/.sysinfo, directly and through sh -c\n- root runs a hidden extensionless script in /root\n- payload hidden in a tool's own folder\n\nBenign look-alikes recorded:\n- python scripts with a .py extension, in and out of hidden folders\n- venv creation, venv interpreter and -m module runs\n- extensionless tools installed under hidden folders\n- extensionless python tool reading a hidden file as its argument\n- attached -c and -m, and another program under ~/.pyp\n- hidden extensionless files run by something other than python\n- node-gyp style node parent running a .py build helper\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\n### Changelog\n\nnew: Python Running an Extensionless Hidden Script From a Home Directory\n\n### Example Log Event\n\n### Fixed Issues\n\n### SigmaHQ Rule Creation Conventions\n\n- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/linux/process_creation/proc_creation_lnx_python_hidden_extensionless_script.yml",
+     "mode": "add",
+     "src": "sigma/linux_python_hidden_extensionless_script/00/proc_creation_lnx_python_hidden_extensionless_script.yml",
+     "sha256": "201f5053b57d55dabd28334a8fb4265d7a476852104aa58a65414790d560e050",
+     "bytes": 3032
+    }
+   ],
+   "sha256": "edca575de69345a4756d800c1f993d168ec3e10801cedefcc158d318039284d1",
+   "blocked": [],
+   "notes": [],
+   "needs": [],
+   "url": "https://github.com/SigmaHQ/sigma/pull/6846"
+  },
+  {
+   "id": "attack_data/linux_python_hidden_extensionless_script",
+   "rule": "linux_python_hidden_extensionless_script",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/linux-python-hidden-extensionless-script",
+   "title": "Add dataset: Python Running an Extensionless Hidden Script From a Home Directory",
+   "body": "Adds `datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/`, the test data for a detection we will offer to security_content: **Python Running an Extensionless Hidden Script From a Home Directory** (T1059.006).\n\n- `sysmon_linux.log`: sourcetype `sysmon:linux`, source `Syslog:Linux-Sysmon/Operational`\n- `linux_auditd.log`: sourcetype `auditd`, source `auditd`\n\nAttack scenarios recorded:\n- system python3 runs ~/.sysinfo as a normal user\n- python3 -u runs a module in the hidden ~/.n2 folder\n- bundled interpreter under ~/.pyp runs ~/.sysinfo\n- node parent spawns python3 on ~/.sysinfo, directly and through sh -c\n- root runs a hidden extensionless script in /root\n- payload hidden in a tool's own folder\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. The logs cover the whole recording window, so the VM's own background events are in them too.\n\n`environments/visi_range.md` describes the VM. The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_python_hidden_extensionless_script/00/sysmon_linux.log",
+     "sha256": "0e3e41d2e06bb81b1e5b5a2f47216436c62de3b6accc13a5e534144fc2ce7159",
+     "bytes": 1084380
+    },
+    {
+     "path": "datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_python_hidden_extensionless_script/01/linux_auditd.log",
+     "sha256": "03859560437d96ae3faaeb3805190c4c524e51a32063d7a285a0c10f4e7fdd77",
+     "bytes": 1938864
+    },
+    {
+     "path": "datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/linux_python_hidden_extensionless_script.yml",
+     "mode": "add",
+     "src": "attack_data/linux_python_hidden_extensionless_script/02/linux_python_hidden_extensionless_script.yml",
+     "sha256": "717ddf41a06960d6fa497b0ec47b684a467783d062a0519302b2218b521d578e",
+     "bytes": 1109
+    },
+    {
+     "path": "environments/visi_range.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/linux_python_hidden_extensionless_script/03/visi_range.md",
+     "sha256": "31c152c3a5b064b53650dd2259fe3558cb3f4616ac55bf0b4b6850b98209d035",
+     "bytes": 801
+    }
+   ],
+   "sha256": "28e6339d316a46fd285b4e2183f2b29e49723c7e500e8455c0ba5c752cc55da2",
+   "blocked": [
+    "it goes out with others, as attack_data/cryptominers_beavertail_esxi"
+   ],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": "https://github.com/splunk/attack_data/pull/1317"
+  },
+  {
+   "id": "security_content/linux_python_hidden_extensionless_script",
+   "rule": "linux_python_hidden_extensionless_script",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/linux-python-hidden-extensionless-script",
+   "title": "New detection: Linux Python Hidden Extensionless Script",
+   "body": "### Details\n\nNew detection: **Linux Python Hidden Extensionless Script** (`detections/endpoint/linux_python_hidden_extensionless_script.yml`), Anomaly, T1059.006, Sysmon for Linux EventID 1.\n\nThe following analytic detects a Python interpreter started with a single hidden, extensionless script in a home directory, for example \"python3 /home/<user>/.npl\", \"python3 /home/<user>/.sysinfo\" or \"python3 /home/<user>/.n2/pay\". This is how the BeaverTail loader starts the InvisibleFerret Python backdoor in the DPRK \"Contagious Interview\" campaign, which targets developers and students with fake job-interview coding tasks and npm packages. On Linux the loader runs these scripts with the system python3; on Windows it uses a bundled interpreter under %USERPROFILE%\\.pyp. It leverages Sysmon for Linux process creation data mapped to the Endpoint data model and matches a command line made of the interpreter, optional flags that still run the script after them (such as -u, -Xutf8 or -W ignore) and one script path of the form /home/<user>/.<name> or /root/.<name>, or one level deeper inside such a hidden folder, with no extension. \"-m\" and \"-c\" runs do not match. Tools that pip, pyenv or an IDE server install sit two folders deep (~/.local/bin/<tool>) and do not match either. If confirmed malicious, the host runs a backdoor that steals browser data, credentials and crypto wallets and gives the operator remote access.\n\nTest data: `datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/` in splunk/attack_data, added in splunk/attack_data#1317. This PR's test downloads it from attack_data's master branch, so the test can pass only once that PR is merged.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 7 matches and the benign recording none.\n\nAttack scenarios recorded:\n- system python3 runs ~/.sysinfo as a normal user\n- python3 -u runs a module in the hidden ~/.n2 folder\n- bundled interpreter under ~/.pyp runs ~/.sysinfo\n- node parent spawns python3 on ~/.sysinfo, directly and through sh -c\n- root runs a hidden extensionless script in /root\n- payload hidden in a tool's own folder\n\nBenign look-alikes recorded:\n- python scripts with a .py extension, in and out of hidden folders\n- venv creation, venv interpreter and -m module runs\n- extensionless tools installed under hidden folders\n- extensionless python tool reading a hidden file as its argument\n- attached -c and -m, and another program under ~/.pyp\n- hidden extensionless files run by something other than python\n- node-gyp style node parent running a .py build helper\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nOur CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. The benign recordings are in https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_python_hidden_extensionless_script.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/endpoint/linux_python_hidden_extensionless_script.yml",
+     "mode": "add",
+     "src": "security_content/linux_python_hidden_extensionless_script/00/linux_python_hidden_extensionless_script.yml",
+     "sha256": "468062a726e776cdd7754bbb8adbfbe20f93a3b2181435c52c55190ffb63437d",
+     "bytes": 6085
+    }
+   ],
+   "sha256": "f768d998640b55eea7d8cb1dd3198cc9e002c6107a1b8b09ffe669558e411677",
+   "blocked": [
+    "it goes out with others, as security_content/cryptominers_beavertail_esxi"
+   ],
+   "notes": [
+    "\"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": "https://github.com/splunk/security_content/pull/4538"
+  },
+  {
+   "id": "ai-siem/linux_python_hidden_extensionless_script",
+   "rule": "linux_python_hidden_extensionless_script",
+   "target": "ai-siem",
+   "repo": "Sentinel-One/ai-siem",
+   "branch": "visi/linux-python-hidden-extensionless-script",
+   "title": "Add community detection: Python Running an Extensionless Hidden Script From a Home Directory",
+   "body": "## Summary\n\nAdds the community detection `detections/community/linux_python_hidden_extensionless_script-latest/` (**Python Running an Extensionless Hidden Script From a Home Directory**, T1059.006), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.\n\nWhat it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.\n\n## Component type\n\n- [ ] Parser\n- [ ] Dashboard\n- [x] Detection\n- [ ] Workflow\n- [ ] Pipeline / monitor / tooling\n- [ ] Docs / repo hygiene\n\n## Checklist\n\n- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`linux_python_hidden_extensionless_script-latest/`, as the other community detections)\n- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)\n- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)\n- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`\n- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)\n- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)\n- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none\n- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)\n\n## How was this tested?\n\nThe query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#182, 2026-12-23) and passed. Real-time Custom Detection rule on a SentinelOne lab site, from an Ubuntu 24.04 host with the agent, using harmless stand-in scripts. It matched all 4 positive cases (python3 ~/.<name>, python3 -u ~/.<dir>/pay, a copy of Python under ~/.pyp/ running ~/.<name>, and python3 /root/.<name>) and none of the 4 negative cases (a .py script in a hidden folder, a script under ~/.local/, python3 -c, and sh ~/.<name>). The agent reports /usr/bin/python3 as /usr/bin/python3.12, which the interpreter check matches. The four positive cases shared one parent and raised a single alert. Over the 30 days before the test the query matched nothing on the lab tenant (about 300 Linux Python process starts). The maintainer ran the query again after its regexes became matches:matchcase and -W and -X with a value were accepted: 5 positive cases (python3 ~/.<name>, -u ~/.<dir>/pay, -X utf8, -Xutf8 and -W ignore) matched and raised one alert, and a .py file in a hidden folder, a script under ~/.local/, python3 -c and -W ignore -m json.tool ~/.<name> did not match. The query changed after both tests and has not run on a tenant since: the tool-folder exclusion (~/.local, ~/.cache and others) and the .pyp branch are gone, so of the cases above a script directly in ~/.local/ now matches, and -c and -m are ruled out by the option list.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 7 matches and the benign recording none.\n\nAttack scenarios recorded:\n- system python3 runs ~/.sysinfo as a normal user\n- python3 -u runs a module in the hidden ~/.n2 folder\n- bundled interpreter under ~/.pyp runs ~/.sysinfo\n- node parent spawns python3 on ~/.sysinfo, directly and through sh -c\n- root runs a hidden extensionless script in /root\n- payload hidden in a tool's own folder\n\nBenign look-alikes recorded:\n- python scripts with a .py extension, in and out of hidden folders\n- venv creation, venv interpreter and -m module runs\n- extensionless tools installed under hidden folders\n- extensionless python tool reading a hidden file as its argument\n- attached -c and -m, and another program under ~/.pyp\n- hidden extensionless files run by something other than python\n- node-gyp style node parent running a .py build helper\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/community/linux_python_hidden_extensionless_script-latest/linux_python_hidden_extensionless_script.conf",
+     "mode": "add",
+     "src": "ai-siem/linux_python_hidden_extensionless_script/00/linux_python_hidden_extensionless_script.conf",
+     "sha256": "9b09c3fd4b55b68f7a3d678ef1227d28f75e0bc3b09cc20e38991171a266bf15",
+     "bytes": 330
+    },
+    {
+     "path": "detections/community/linux_python_hidden_extensionless_script-latest/metadata.yaml",
+     "mode": "add",
+     "src": "ai-siem/linux_python_hidden_extensionless_script/01/metadata.yaml",
+     "sha256": "1a5da3b7696d91488e039731f660ef7d7c3551d589bf4cc83b97f1bdd8b49fc8",
+     "bytes": 4636
+    },
+    {
+     "path": "CHANGELOG.md",
+     "mode": "changelog",
+     "src": "ai-siem/linux_python_hidden_extensionless_script/02/CHANGELOG.md",
+     "sha256": "b318731cd7bdebd1c40a57f29bb4bfb4bf8f43e29cf7cf090408aa60adcee835",
+     "bytes": 319
+    }
+   ],
+   "sha256": "f1b3798b6cb615214aa9c08bc66625a14190255eb9fdb265d9f8c7d8e231b7ca",
+   "blocked": [
+    "Sentinel-One/ai-siem already has it: name `linux_python_hidden_extensionless_script-latest` / file `linux_python_hidden_extensionless_script` matches `detections/community/linux_python_hidden_extensionless_script-latest/linux_python_hidden_extensionless_script.conf`"
+   ],
+   "notes": [],
+   "needs": [
+    "agpl",
+    "s1_tenant"
+   ],
+   "url": "https://github.com/Sentinel-One/ai-siem/pull/182"
+  },
+  {
+   "id": "elastic/linux_python_hidden_extensionless_script",
+   "rule": "linux_python_hidden_extensionless_script",
+   "target": "elastic",
+   "repo": "elastic/detection-rules",
+   "branch": "visi/linux-python-hidden-extensionless-script",
+   "title": "[New Rule] Python Running an Extensionless Hidden Script From a Home Directory",
+   "body": "# Pull Request\n\n*Issue link(s)*: none, this is a new rule.\n\n## Summary - What I changed\n\nI added a Linux rule, **Python Running an Extensionless Hidden Script From a Home Directory** (`rules/linux/execution_linux_python_hidden_extensionless_script.toml`, T1059.006). Detects a Python interpreter started with a single hidden, extensionless script in a home directory as its only argument, for example \"python3 /home/<user>/.npl\", \"python3 /home/<user>/.sysinfo\" or \"python3 /home/<user>/.n2/pay\".\n\n- It is an EQL rule on process start events from Elastic Defend, Elastic Endgame, Crowdstrike and SentinelOne.\n- I converted it from my Sigma rule, [`sigma/linux_python_hidden_extensionless_script.yml`](https://github.com/visiutrgv/visi-detections/blob/main/sigma/linux_python_hidden_extensionless_script.yml).\n- The false positives I know of are in the rule.\n\n## How To Test\n\nI ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives 7 matches and the benign one gives none. Both are in [`datasets/linux_python_hidden_extensionless_script`](https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_python_hidden_extensionless_script).\n\nThe logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.\n\nAttacks in the recording:\n\n- system python3 runs ~/.sysinfo as a normal user\n- python3 -u runs a module in the hidden ~/.n2 folder\n- bundled interpreter under ~/.pyp runs ~/.sysinfo\n- node parent spawns python3 on ~/.sysinfo, directly and through sh -c\n- root runs a hidden extensionless script in /root\n- payload hidden in a tool's own folder\n\n## Checklist\n\n- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits\n- [x] Secret and sensitive material has been managed correctly\n\n## Contributor checklist\n\n- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes\n- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/linux/execution_linux_python_hidden_extensionless_script.toml",
+     "mode": "add",
+     "src": "elastic/linux_python_hidden_extensionless_script/00/execution_linux_python_hidden_extensionless_script.toml",
+     "sha256": "603780a3be73376dce8d3c325cfc84d6eb1851009486b1417454c82fde93888a",
+     "bytes": 7182
+    }
+   ],
+   "sha256": "dab196f174c9c6731e8acfbd6948513b2c555b2e8c04713db7c7c07f65accfd0",
+   "blocked": [],
+   "notes": [],
+   "needs": [
+    "elastic_cla",
+    "elastic_data"
+   ],
+   "url": null
+  },
+  {
+   "id": "sigma/linux_selinux_context_change_on_temp_path",
+   "rule": "linux_selinux_context_change_on_temp_path",
+   "target": "sigma",
+   "repo": "SigmaHQ/sigma",
+   "branch": "visi/linux-selinux-context-change-on-temp-path",
+   "title": "New rule: SELinux Context Change or Relabel Applied to a File in a Temporary Directory",
+   "body": "### Summary of the Pull Request\n\nDetects SELinux context changes, made with the standard tools, on files in world-writable drop folders, which can take a dropped program out of confinement. The idea comes from a Rekoobe (Tiny SHell based) backdoor variant that changes its own context. It does that by writing to /proc/self/attr/current, which starts no process, so this rule does not find it, and we found no public report of an attacker running these commands. Fires when an argument path starts with /tmp/, /var/tmp/ or /dev/shm/ and one of: (1) chcon or runcon is executed (relabel a file, or run a program under a chosen context); (2) setfattr writes the security.selinux extended attribute. The path regex requires whitespace before the path, so a tool started from a temp folder does not match on its own image path. Not covered: implants that call setxattr()/setcon() or write to /proc/self/attr/current themselves with no child process, BusyBox applets of the same names, targets outside the three temp folders, a relative path after a change of folder (cd /tmp/x && chcon -t bin_t ./drop), and sh -c wrappers (their image is not the tool). Tuning: container volume labels (container_file_t, svirt_sandbox_file_t) are filtered; add other build or CI labels seen in your fleet.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 4 matches and the benign recording none.\n\nAttack scenarios recorded:\n- chcon relabels a dropped binary in /tmp as bin_t\n- chcon copies the sshd label onto a file in /var/tmp\n- runcon starts a /dev/shm payload unconfined\n- setfattr writes security.selinux on a dropped file\n\nBenign look-alikes recorded:\n- admin labels web content under /srv\n- CI labels a build cache in /tmp for a container volume\n- setfattr writes a user attribute on a temp file\n- chcon help and context listing\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\n### Changelog\n\nnew: SELinux Context Change or Relabel Applied to a File in a Temporary Directory\n\n### Example Log Event\n\n### Fixed Issues\n\n### SigmaHQ Rule Creation Conventions\n\n- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "rules/linux/process_creation/proc_creation_lnx_selinux_context_change_on_temp_path.yml",
+     "mode": "add",
+     "src": "sigma/linux_selinux_context_change_on_temp_path/00/proc_creation_lnx_selinux_context_change_on_temp_path.yml",
+     "sha256": "f00cfc68ffc6f29dc888eaad22da95f051e08fd0c4bfaffd54ef5d39ead438ac",
+     "bytes": 2447
+    }
+   ],
+   "sha256": "c7fc9ce43d53b4075d0e5d0726d0e6d5256acb9f440189104f75f688ccb8a0a6",
+   "blocked": [],
+   "notes": [],
+   "needs": [],
+   "url": null
+  },
+  {
+   "id": "attack_data/linux_selinux_context_change_on_temp_path",
+   "rule": "linux_selinux_context_change_on_temp_path",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/linux-selinux-context-change-on-temp-path",
+   "title": "Add dataset: SELinux Context Change or Relabel Applied to a File in a Temporary Directory",
+   "body": "Adds `datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/`, the test data for a detection we will offer to security_content: **SELinux Context Change or Relabel Applied to a File in a Temporary Directory** (T1222.002, T1685).\n\n- `sysmon_linux.log`: sourcetype `sysmon:linux`, source `Syslog:Linux-Sysmon/Operational`\n- `linux_auditd.log`: sourcetype `auditd`, source `auditd`\n\nAttack scenarios recorded:\n- chcon relabels a dropped binary in /tmp as bin_t\n- chcon copies the sshd label onto a file in /var/tmp\n- runcon starts a /dev/shm payload unconfined\n- setfattr writes security.selinux on a dropped file\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. The logs cover the whole recording window, so the VM's own background events are in them too.\n\n`environments/visi_range.md` describes the VM. The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_selinux_context_change_on_temp_path/00/sysmon_linux.log",
+     "sha256": "2b388d91c087dffbc7a3cf6821320f9abec591a970c8f7a280ac3ffaf217156f",
+     "bytes": 449585
+    },
+    {
+     "path": "datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_selinux_context_change_on_temp_path/01/linux_auditd.log",
+     "sha256": "f005986e3e9e7ec8f2c457fa6ed2b33383a1f5b1449d4af4aae0aec02da89d4d",
+     "bytes": 388756
+    },
+    {
+     "path": "datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/linux_selinux_context_change_on_temp_path.yml",
+     "mode": "add",
+     "src": "attack_data/linux_selinux_context_change_on_temp_path/02/linux_selinux_context_change_on_temp_path.yml",
+     "sha256": "c95aaf48ae0eedda427f3f6df8729ed177036efca5163c971c72db336d2ba403",
+     "bytes": 1021
+    },
+    {
+     "path": "environments/visi_range.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/linux_selinux_context_change_on_temp_path/03/visi_range.md",
+     "sha256": "31c152c3a5b064b53650dd2259fe3558cb3f4616ac55bf0b4b6850b98209d035",
+     "bytes": 801
+    }
+   ],
+   "sha256": "f573d8192d0b10fef005744ab0eef59843aca507719cb95631439e47f2f9aef7",
+   "blocked": [
+    "held back: Its detection is held back from Splunk, and a dataset is not offered without one."
+   ],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": null
+  },
+  {
+   "id": "security_content/linux_selinux_context_change_on_temp_path",
+   "rule": "linux_selinux_context_change_on_temp_path",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/linux-selinux-context-change-on-temp-path",
+   "title": "New detection: Linux SELinux Context Change on Temp Path",
+   "body": "### Details\n\nNew detection: **Linux SELinux Context Change on Temp Path** (`detections/endpoint/linux_selinux_context_change_on_temp_path.yml`), Anomaly, T1222.002, T1685, Sysmon for Linux EventID 1.\n\nThe following analytic detects SELinux context changes, made with the standard tools, on files in world-writable drop folders. The idea comes from a Rekoobe (Tiny SHell based) backdoor variant that changes its own context. It does that by writing to /proc/self/attr/current, which starts no process, so this search does not find it, and we found no public report of an attacker running these commands. It leverages Sysmon for Linux process creation data mapped to the Endpoint data model and matches when an argument path starts with /tmp/, /var/tmp/ or /dev/shm/ and either chcon or runcon is executed (relabel a file, or run a program under a chosen context) or setfattr writes the security.selinux extended attribute. The path must follow a space, so a tool started from a temp folder does not match on its own image path. The container volume labels container_file_t and svirt_sandbox_file_t are left out. Not covered are implants that call setxattr() or setcon() or write to /proc/self/attr/current themselves with no child process, targets outside the three folders, a relative path after a change of folder (cd /tmp/x && chcon -t bin_t ./drop), \"sh -c\" wrappers, whose process is not the tool, and the BusyBox applets of the same names. If confirmed malicious, a dropped file runs with an SELinux context that its folder would not have given it, which can take it out of confinement.\n\nTest data: `datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/` in splunk/attack_data.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 4 matches and the benign recording none.\n\nAttack scenarios recorded:\n- chcon relabels a dropped binary in /tmp as bin_t\n- chcon copies the sshd label onto a file in /var/tmp\n- runcon starts a /dev/shm payload unconfined\n- setfattr writes security.selinux on a dropped file\n\nBenign look-alikes recorded:\n- admin labels web content under /srv\n- CI labels a build cache in /tmp for a container volume\n- setfattr writes a user attribute on a temp file\n- chcon help and context listing\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nOur CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. The benign recordings are in https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_selinux_context_change_on_temp_path.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "detections/endpoint/linux_selinux_context_change_on_temp_path.yml",
+     "mode": "add",
+     "src": "security_content/linux_selinux_context_change_on_temp_path/00/linux_selinux_context_change_on_temp_path.yml",
+     "sha256": "f66241cdfa712ac4e20e7095302217f6a5b0fdd9741ad202a6d81be89c62bd38",
+     "bytes": 5884
+    }
+   ],
+   "sha256": "34c216c33829ea5f7f2c0ba0f0a91510bbda5bccb9d5262c63a99a43bb59eb2d",
+   "blocked": [
+    "held back: No report shows attackers using chcon, runcon or setfattr on temp folders, and the only reference shows another method. The owner decides whether to offer it as a general behavior rule."
+   ],
+   "notes": [
+    "\"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": null
+  },
+  {
+   "id": "ai-siem/linux_selinux_context_change_on_temp_path",
+   "rule": "linux_selinux_context_change_on_temp_path",
+   "target": "ai-siem",
+   "repo": "Sentinel-One/ai-siem",
+   "branch": "visi/linux-selinux-context-change-on-temp-path",
+   "title": "Add community detection: SELinux Context Change or Relabel Applied to a File in a Temporary Directory",
+   "body": "## Summary\n\nAdds the community detection `detections/community/linux_selinux_context_change_on_temp_path-latest/` (**SELinux Context Change or Relabel Applied to a File in a Temporary Directory**, T1222.002, T1685), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.\n\nWhat it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.\n\n## Component type\n\n- [ ] Parser\n- [ ] Dashboard\n- [x] Detection\n- [ ] Workflow\n- [ ] Pipeline / monitor / tooling\n- [ ] Docs / repo hygiene\n\n## Checklist\n\n- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`linux_selinux_context_change_on_temp_path-latest/`, as the other community detections)\n- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)\n- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)\n- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`\n- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)\n- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)\n- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none\n- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)\n\n## How was this tested?\n\nThe query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#192, 2026-12-24) and passed. Custom Detection rule on a SentinelOne lab tenant, with the real chcon and runcon and a harmless stand-in named setfattr on a Linux endpoint. All 4 positive events matched and a live alert was raised (chcon -t and chcon --reference, runcon -t, and setfattr on security.selinux). chcon with container_file_t, chcon on a path under /srv, setfattr on a user attribute and chcon --help did not match. Over the 30 days before the test the query matched nothing on that tenant, which has little Linux traffic.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 4 matches and the benign recording none.\n\nAttack scenarios recorded:\n- chcon relabels a dropped binary in /tmp as bin_t\n- chcon copies the sshd label onto a file in /var/tmp\n- runcon starts a /dev/shm payload unconfined\n- setfattr writes security.selinux on a dropped file\n\nBenign look-alikes recorded:\n- admin labels web content under /srv\n- CI labels a build cache in /tmp for a container volume\n- setfattr writes a user attribute on a temp file\n- chcon help and context listing\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "detections/community/linux_selinux_context_change_on_temp_path-latest/linux_selinux_context_change_on_temp_path.conf",
+     "mode": "add",
+     "src": "ai-siem/linux_selinux_context_change_on_temp_path/00/linux_selinux_context_change_on_temp_path.conf",
+     "sha256": "e89c3d409645b89887a93ffe6f56e438eddb552282abb579e053dbb2e6eefdc0",
+     "bytes": 377
+    },
+    {
+     "path": "detections/community/linux_selinux_context_change_on_temp_path-latest/metadata.yaml",
+     "mode": "add",
+     "src": "ai-siem/linux_selinux_context_change_on_temp_path/01/metadata.yaml",
+     "sha256": "aa65f21681a2be140142c271b9dc22ca28cdff4f269f1204ba09febdaf898e3b",
+     "bytes": 2917
+    },
+    {
+     "path": "CHANGELOG.md",
+     "mode": "changelog",
+     "src": "ai-siem/linux_selinux_context_change_on_temp_path/02/CHANGELOG.md",
+     "sha256": "018128ac37fb722eb1e626fb86556d44061d6bb47036d4072f0963b80272636d",
+     "bytes": 336
+    }
+   ],
+   "sha256": "e92e1cc0dfc245a8579e2e337924c152bb8ed5b4cb0215bd14c72e9078122bac",
+   "blocked": [
+    "Sentinel-One/ai-siem already has it: name `linux_selinux_context_change_on_temp_path-latest` / file `linux_selinux_context_change_on_temp_path` matches `detections/community/linux_selinux_context_change_on_temp_path-latest/linux_selinux_context_change_on_temp_path.conf`"
+   ],
+   "notes": [],
+   "needs": [
+    "agpl",
+    "s1_tenant"
+   ],
+   "url": "https://github.com/Sentinel-One/ai-siem/pull/192"
+  },
+  {
+   "id": "elastic/linux_selinux_context_change_on_temp_path",
+   "rule": "linux_selinux_context_change_on_temp_path",
+   "target": "elastic",
+   "repo": "elastic/detection-rules",
+   "branch": "visi/linux-selinux-context-change-on-temp-path",
+   "title": "[New Rule] SELinux Context Change or Relabel Applied to a File in a Temporary Directory",
+   "body": "# Pull Request\n\n*Issue link(s)*: none, this is a new rule.\n\n## Summary - What I changed\n\nI added a Linux rule, **SELinux Context Change or Relabel Applied to a File in a Temporary Directory** (`rules/linux/defense_evasion_linux_selinux_context_change_on_temp_path.toml`, T1222.002, T1685). Detects SELinux context changes, made with the standard tools, on files in world-writable drop folders, which can take a dropped program out of confinement.\n\n- It is an EQL rule on process start events from Elastic Defend, Elastic Endgame, Crowdstrike and SentinelOne.\n- I converted it from my Sigma rule, [`sigma/linux_selinux_context_change_on_temp_path.yml`](https://github.com/visiutrgv/visi-detections/blob/main/sigma/linux_selinux_context_change_on_temp_path.yml).\n- The false positives I know of are in the rule.\n\n## How To Test\n\nI ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives 4 matches and the benign one gives none. Both are in [`datasets/linux_selinux_context_change_on_temp_path`](https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_selinux_context_change_on_temp_path).\n\nThe logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.\n\nAttacks in the recording:\n\n- chcon relabels a dropped binary in /tmp as bin_t\n- chcon copies the sshd label onto a file in /var/tmp\n- runcon starts a /dev/shm payload unconfined\n- setfattr writes security.selinux on a dropped file\n\n## Checklist\n\n- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits\n- [x] Secret and sensitive material has been managed correctly\n\n## Contributor checklist\n\n- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes\n- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "rules/linux/defense_evasion_linux_selinux_context_change_on_temp_path.toml",
+     "mode": "add",
+     "src": "elastic/linux_selinux_context_change_on_temp_path/00/defense_evasion_linux_selinux_context_change_on_temp_path.toml",
+     "sha256": "e13c18af099131753cee047bbc1276b529d52d3d1369da4eaaaead39555326c4",
+     "bytes": 6593
+    }
+   ],
+   "sha256": "f75ae9559ed87f1233875421f2f47e0eab034cb48b0cb8d7c3ac8c662b18293b",
+   "blocked": [
+    "it overlaps an existing rule, File Permission Modification in Writable Directory; extend that one by hand instead"
+   ],
+   "notes": [],
+   "needs": [
+    "elastic_cla",
+    "elastic_data"
+   ],
+   "url": null
+  },
+  {
+   "id": "sigma/linux_shell_vmware_esxi_version_check",
+   "rule": "linux_shell_vmware_esxi_version_check",
+   "target": "sigma",
+   "repo": "SigmaHQ/sigma",
+   "branch": "visi/linux-shell-vmware-esxi-version-check",
+   "title": "New rule: Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)",
+   "body": "### Summary of the Pull Request\n\nDetects the VMware ESXi version check 'vmware -v' (or -vl) on a Linux host. The Akira Linux locker ran it from VISI's sandbox as 'sh -c vmware -v 2>/dev/null' to learn whether it was on ESXi before encrypting. Two branches: (1) a shell (sh, dash, bash, busybox) with 'vmware -v' in its command line, also inside $(...) or backticks, in quotes, behind a launcher, or next to a pipe, ';' or '&&'; (2) any binary whose image ends in /vmware started with -v or -vl. 'vmware' must be a whole word, so open-vm-tools commands such as 'vmware-toolbox-cmd -v' and 'vmware-checkvm' do not match. A shell command that only mentions 'vmware -v', such as a grep for it, does match. Not covered: lockers that read /etc/vmware-release, call esxcli or uname, or skip the shell and the binary name. Tune by excluding inventory agents that probe for ESXi on purpose.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 3 matches and the benign recording none.\n\nAttack scenarios recorded:\n- locker stand-in runs sh -c vmware -v and lsb_release\n- shell runs a vmware binary with -v\n\nBenign look-alikes recorded:\n- open-vm-tools version check\n- distro check through sh -c\n- systemd virtualization detection\n\nNo malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nThe rule was also checked against real malware: it matched 1 of the 10 Sysmon events of a sample of the Akira family (MalwareBazaar sha256 `adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42`) and its child processes, recorded when it ran in VISI's isolated malware sandbox (no internet access), and none of that run's other events. That telemetry is not published.\n\n### Changelog\n\nnew: Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)\n\n### Example Log Event\n\n### Fixed Issues\n\n### SigmaHQ Rule Creation Conventions\n\n- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "rules/linux/process_creation/proc_creation_lnx_shell_vmware_esxi_version_check.yml",
+     "mode": "add",
+     "src": "sigma/linux_shell_vmware_esxi_version_check/00/proc_creation_lnx_shell_vmware_esxi_version_check.yml",
+     "sha256": "3445edd95e36f72ea6d89c686739a5245d378737c1eadf92ae2129609bd741a3",
+     "bytes": 2196
+    }
+   ],
+   "sha256": "82483f783854e81dc63f0abcf125d54928e6db3fe56808e31e330f189bfb2440",
+   "blocked": [],
+   "notes": [],
+   "needs": [],
+   "url": null
+  },
+  {
+   "id": "attack_data/linux_shell_vmware_esxi_version_check",
+   "rule": "linux_shell_vmware_esxi_version_check",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/linux-shell-vmware-esxi-version-check",
+   "title": "Add dataset: Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)",
+   "body": "Adds `datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/`, the test data for a detection we will offer to security_content: **Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)** (T1082).\n\n- `sysmon_linux.log`: sourcetype `sysmon:linux`, source `Syslog:Linux-Sysmon/Operational`\n- `linux_auditd.log`: sourcetype `auditd`, source `auditd`\n\nAttack scenarios recorded:\n- locker stand-in runs sh -c vmware -v and lsb_release\n- shell runs a vmware binary with -v\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. The logs cover the whole recording window, so the VM's own background events are in them too.\n\n`environments/visi_range.md` describes the VM. The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_shell_vmware_esxi_version_check/00/sysmon_linux.log",
+     "sha256": "e0556c290c642b432066ca3323fe1d1c6c8442cc1e4b27e659511a6c90fb22c7",
+     "bytes": 254009
+    },
+    {
+     "path": "datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_shell_vmware_esxi_version_check/01/linux_auditd.log",
+     "sha256": "dea6a5dc6355012ee205d7cd783c91358422667c1651d10b3bdc433f6c9e1730",
+     "bytes": 208283
+    },
+    {
+     "path": "datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/linux_shell_vmware_esxi_version_check.yml",
+     "mode": "add",
+     "src": "attack_data/linux_shell_vmware_esxi_version_check/02/linux_shell_vmware_esxi_version_check.yml",
+     "sha256": "06bf1a148320ebdc41e7dc8fcfcafdb9ef81f4a07b9354915c5fcdd36af227be",
+     "bytes": 875
+    },
+    {
+     "path": "environments/visi_range.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/linux_shell_vmware_esxi_version_check/03/visi_range.md",
+     "sha256": "31c152c3a5b064b53650dd2259fe3558cb3f4616ac55bf0b4b6850b98209d035",
+     "bytes": 801
+    }
+   ],
+   "sha256": "bed338478e4644ec7ad9df57e2c0d00c3691320bc1794cca443405921310b82c",
+   "blocked": [
+    "it goes out with others, as attack_data/cryptominers_beavertail_esxi"
+   ],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": "https://github.com/splunk/attack_data/pull/1321"
+  },
+  {
+   "id": "security_content/linux_shell_vmware_esxi_version_check",
+   "rule": "linux_shell_vmware_esxi_version_check",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/linux-shell-vmware-esxi-version-check",
+   "title": "New detection: Linux Shell VMware ESXi Version Check",
+   "body": "### Details\n\nNew detection: **Linux Shell VMware ESXi Version Check** (`detections/endpoint/linux_shell_vmware_esxi_version_check.yml`), Anomaly, T1082, Sysmon for Linux EventID 1.\n\nThe following analytic detects the VMware ESXi version check \"vmware -v\" (or -vl) on a Linux host. The Akira Linux locker ran it in VISI's malware sandbox as \"sh -c vmware -v 2>/dev/null\" to learn whether it was on ESXi before encrypting. It leverages Sysmon for Linux process creation data mapped to the Endpoint data model and has two branches. The first is a shell (sh, dash, bash or busybox) with \"vmware -v\" in its command line, also inside $(...) or backticks, in quotes, behind a launcher, or next to a pipe, a semicolon or \"&&\". The second is any process named vmware started with -v or -vl. The word vmware must stand alone, so open-vm-tools commands such as \"vmware-toolbox-cmd -v\" and \"vmware-checkvm\" do not match. Not covered are lockers that read /etc/vmware-release, call esxcli or uname, or skip both the shell and the binary name. If confirmed malicious, a locker on this host is working out what it can encrypt.\n\nTest data: `datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/` in splunk/attack_data, added in splunk/attack_data#1321. This PR's test downloads it from attack_data's master branch, so the test can pass only once that PR is merged.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 3 matches and the benign recording none.\n\nAttack scenarios recorded:\n- locker stand-in runs sh -c vmware -v and lsb_release\n- shell runs a vmware binary with -v\n\nBenign look-alikes recorded:\n- open-vm-tools version check\n- distro check through sh -c\n- systemd virtualization detection\n\nNo malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nThe rule was also checked against real malware: it matched 1 of the 10 Sysmon events of a sample of the Akira family (MalwareBazaar sha256 `adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42`) and its child processes, recorded when it ran in VISI's isolated malware sandbox (no internet access), and none of that run's other events. That telemetry is not published.\n\nOur CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. The benign recordings are in https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_shell_vmware_esxi_version_check.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "detections/endpoint/linux_shell_vmware_esxi_version_check.yml",
+     "mode": "add",
+     "src": "security_content/linux_shell_vmware_esxi_version_check/00/linux_shell_vmware_esxi_version_check.yml",
+     "sha256": "4eea30af1ced3ca1800fe71e76f122c60e40615f36589baa9dbedcce47dc735b",
+     "bytes": 5780
+    }
+   ],
+   "sha256": "1adfa83f1f44737715833bda2c440c465c610b73e41989799372031f5133f07f",
+   "blocked": [
+    "it goes out with others, as security_content/cryptominers_beavertail_esxi"
+   ],
+   "notes": [
+    "\"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": null
+  },
+  {
+   "id": "ai-siem/linux_shell_vmware_esxi_version_check",
+   "rule": "linux_shell_vmware_esxi_version_check",
+   "target": "ai-siem",
+   "repo": "Sentinel-One/ai-siem",
+   "branch": "visi/linux-shell-vmware-esxi-version-check",
+   "title": "Add community detection: Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)",
+   "body": "## Summary\n\nAdds the community detection `detections/community/linux_shell_vmware_esxi_version_check-latest/` (**Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)**, T1082), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.\n\nWhat it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.\n\n## Component type\n\n- [ ] Parser\n- [ ] Dashboard\n- [x] Detection\n- [ ] Workflow\n- [ ] Pipeline / monitor / tooling\n- [ ] Docs / repo hygiene\n\n## Checklist\n\n- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`linux_shell_vmware_esxi_version_check-latest/`, as the other community detections)\n- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)\n- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)\n- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`\n- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)\n- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)\n- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none\n- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)\n\n## How was this tested?\n\nThe query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#191, 2026-12-24) and passed. Custom Detection rule on a SentinelOne lab tenant, with harmless stand-ins on a Linux endpoint. All 4 positive events matched and a live alert was raised (sh -c with vmware -v on a host with no vmware binary, a binary named vmware run with -vl, and bash -c with a full path, which matched on the shell and on the child). vmware-toolbox-cmd, vmware-checkvm, lsb_release and the sudo and systemd-run wrappers did not match. Over the 30 days before the test the query matched nothing on that tenant, which has little Linux traffic. The shell branch was widened after that test and has not run on a tenant since: it now also finds vmware -v in $(...), in backticks, in quotes or next to a pipe.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 3 matches and the benign recording none.\n\nAttack scenarios recorded:\n- locker stand-in runs sh -c vmware -v and lsb_release\n- shell runs a vmware binary with -v\n\nBenign look-alikes recorded:\n- open-vm-tools version check\n- distro check through sh -c\n- systemd virtualization detection\n\nNo malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nThe rule was also checked against real malware: it matched 1 of the 10 Sysmon events of a sample of the Akira family (MalwareBazaar sha256 `adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42`) and its child processes, recorded when it ran in VISI's isolated malware sandbox (no internet access), and none of that run's other events. That telemetry is not published.\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "detections/community/linux_shell_vmware_esxi_version_check-latest/linux_shell_vmware_esxi_version_check.conf",
+     "mode": "add",
+     "src": "ai-siem/linux_shell_vmware_esxi_version_check/00/linux_shell_vmware_esxi_version_check.conf",
+     "sha256": "3f8813968c5685e3441e4b050f2b1c502d32275ab2075eb4c843669f3d14839a",
+     "bytes": 368
+    },
+    {
+     "path": "detections/community/linux_shell_vmware_esxi_version_check-latest/metadata.yaml",
+     "mode": "add",
+     "src": "ai-siem/linux_shell_vmware_esxi_version_check/01/metadata.yaml",
+     "sha256": "9ea0ab836f5a6a4dd214934b78a49fdee9a66756ebfbfcf12113f4eb45045d8b",
+     "bytes": 2777
+    },
+    {
+     "path": "CHANGELOG.md",
+     "mode": "changelog",
+     "src": "ai-siem/linux_shell_vmware_esxi_version_check/02/CHANGELOG.md",
+     "sha256": "b54ed3741cc94e20012737a3d5ef1eea23344ece914c023dbafcf8b42b3484e3",
+     "bytes": 321
+    }
+   ],
+   "sha256": "af8ca768224ba4002b1f01d8882ee3ad6ac2f1570e03a49257c05f2b56fa716b",
+   "blocked": [
+    "Sentinel-One/ai-siem already has it: name `linux_shell_vmware_esxi_version_check-latest` / file `linux_shell_vmware_esxi_version_check` matches `detections/community/linux_shell_vmware_esxi_version_check-latest/linux_shell_vmware_esxi_version_check.conf`"
+   ],
+   "notes": [],
+   "needs": [
+    "agpl",
+    "s1_tenant"
+   ],
+   "url": "https://github.com/Sentinel-One/ai-siem/pull/191"
+  },
+  {
+   "id": "elastic/linux_shell_vmware_esxi_version_check",
+   "rule": "linux_shell_vmware_esxi_version_check",
+   "target": "elastic",
+   "repo": "elastic/detection-rules",
+   "branch": "visi/linux-shell-vmware-esxi-version-check",
+   "title": "[New Rule] Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)",
+   "body": "# Pull Request\n\n*Issue link(s)*: none, this is a new rule.\n\n## Summary - What I changed\n\nI added a Linux rule, **Linux VMware ESXi Version Check Through a Shell (Akira-Style Host Discovery)** (`rules/linux/discovery_linux_shell_vmware_esxi_version_check.toml`, T1082). Detects the VMware ESXi version check 'vmware -v' (or -vl) on a Linux host.\n\n- It is an EQL rule on process start events from Elastic Defend, Elastic Endgame, Crowdstrike and SentinelOne.\n- I converted it from my Sigma rule, [`sigma/linux_shell_vmware_esxi_version_check.yml`](https://github.com/visiutrgv/visi-detections/blob/main/sigma/linux_shell_vmware_esxi_version_check.yml).\n- The false positives I know of are in the rule.\n\n## How To Test\n\nI ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives 3 matches and the benign one gives none. Both are in [`datasets/linux_shell_vmware_esxi_version_check`](https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_shell_vmware_esxi_version_check).\n\nThe logs are Sysmon events mapped to ECS fields. Sysmon has no argument list, so `process.args` is the command line split at spaces. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.\n\nAttacks in the recording:\n\n- locker stand-in runs sh -c vmware -v and lsb_release\n- shell runs a vmware binary with -v\n\n## Checklist\n\n- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits\n- [x] Secret and sensitive material has been managed correctly\n\n## Contributor checklist\n\n- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes\n- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes\n\nPrepared by VISI's detection tooling. The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person.",
+   "files": [
+    {
+     "path": "rules/linux/discovery_linux_shell_vmware_esxi_version_check.toml",
+     "mode": "add",
+     "src": "elastic/linux_shell_vmware_esxi_version_check/00/discovery_linux_shell_vmware_esxi_version_check.toml",
+     "sha256": "09c570b3d40837fd74adae04a8c7fec87d98cb1e1bda5859a27573ed471c13f4",
+     "bytes": 6354
+    }
+   ],
+   "sha256": "f773f882fc023e92e004d06224926bc25eb35efb55c4c0b9970c69766a2fe723",
+   "blocked": [],
+   "notes": [],
+   "needs": [
+    "elastic_cla",
+    "elastic_data"
+   ],
+   "url": "https://github.com/elastic/detection-rules/pull/7421"
+  },
+  {
+   "id": "sigma/linux_xmrig_style_miner_execution",
+   "rule": "linux_xmrig_style_miner_execution",
+   "target": "sigma",
+   "repo": "SigmaHQ/sigma",
+   "branch": "visi/linux-xmrig-style-miner-execution",
+   "title": "New rule: Linux XMRig-Style Miner Execution",
+   "body": "### Summary of the Pull Request\n\nDetects a Linux process started with the command line of an XMRig-style Monero miner, renamed or not. Any one of four branches fires: (1) miner-only flags: a stratum+tcp or stratum+ssl pool URL, --donate-level, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm, the RandomX huge-page and MSR options, or the 'modprobe msr allow_writes=on' child XMRig spawns as root; (2) a pool given as host:port on a common stratum port after -o or --url, together with -u or --user: ports current Monero pools publish (3333, 5555, 7777, 9000, 10300, 10343, 13333, 14444, 15555, 17777, 19999, 33333) and ports seen in older miner logs (4444, 14433, 45700); (3) a binary named xmrig run from a config file (-c or --config, any file name); (4) the '-h ssh' process-name masquerade of the 2026 botnet build of XMRig 6.25.0 (-h followed by the bare word ssh, case-sensitive, so docker -H ssh://host and psql -h ssh-gw do not match), when the image is not the real ssh client. It extends SigmaHQ's Linux Crypto Mining Indicators with the TLS stratum scheme, IP:port pools, the RandomX and huge-page flags, config-driven runs and the ssh masquerade. Not covered by a single event: a renamed binary run with only '-c config.json' or with no arguments at all (the config holds the pool). Hunt for those as a process started from /tmp, /var/tmp, /dev/shm or a hidden directory that then holds a CPU for minutes.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 10 matches and the benign recording none.\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags under nohup\n- stratum over TLS pool\n- xmrig run from a JSON config\n- MSR modprobe child\n- ssh process-name masquerade\n- miner as an unprivileged user from shared memory\n\nBenign look-alikes recorded:\n- curl download with -o, -u and a mining port in the URL\n- wget with --user, a log file and a mining port\n- ssh with -o options and a jump host on port 4444\n- real ssh client with -h ssh in its remote command\n- docker over ssh and a client on an ssh-named host\n- CPU-heavy work under nice and renice\n- database-style huge page setting\n- modprobe dry run for the msr module\n- binary named xmrig without a config, and a renamed tool with -c config.json\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\n### Changelog\n\nnew: Linux XMRig-Style Miner Execution\n\n### Example Log Event\n\n### Fixed Issues\n\n### SigmaHQ Rule Creation Conventions\n\n- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/linux/process_creation/proc_creation_lnx_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "sigma/linux_xmrig_style_miner_execution/00/proc_creation_lnx_xmrig_style_miner_execution.yml",
+     "sha256": "4c068e3c8a6aa7e2bd934559cbf2875ed21ee3bf73139f82f8695b8ae3e7c4ca",
+     "bytes": 4286
+    }
+   ],
+   "sha256": "ab40b0cab052d93d3a079ea8fe6cacac4db2f016a2afc8fa289713acf4732c86",
+   "blocked": [
+    "it overlaps an existing rule, Linux Crypto Mining Indicators; extend that one by hand instead",
+    "SigmaHQ's validators reject it: Rule contains a falsepositive entry that doesn't start with a capital letter; Rule has a branch GitHub link instead of a permalink. Use e.g. https://github.com/SigmaHQ/sigma/blob/bd2a4c37efde5f69f87040173e990f1f6ff9e234/README.md instead of https://github.com/SigmaHQ/sigma/blob/master/README.md"
+   ],
+   "notes": [],
+   "needs": [],
+   "url": "https://github.com/SigmaHQ/sigma/pull/6834"
+  },
+  {
+   "id": "attack_data/linux_xmrig_style_miner_execution",
+   "rule": "linux_xmrig_style_miner_execution",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/linux-xmrig-style-miner-execution",
+   "title": "Add dataset: Linux XMRig-Style Miner Execution",
+   "body": "Adds `datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/`, the test data for a detection we will offer to security_content: **Linux XMRig-Style Miner Execution** (T1496.001).\n\n- `sysmon_linux.log`: sourcetype `sysmon:linux`, source `Syslog:Linux-Sysmon/Operational`\n- `linux_auditd.log`: sourcetype `auditd`, source `auditd`\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags under nohup\n- stratum over TLS pool\n- xmrig run from a JSON config\n- MSR modprobe child\n- ssh process-name masquerade\n- miner as an unprivileged user from shared memory\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. The logs cover the whole recording window, so the VM's own background events are in them too.\n\n`environments/visi_range.md` describes the VM. The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_xmrig_style_miner_execution/00/sysmon_linux.log",
+     "sha256": "b7c536e313adfd7e5e37fb7a81e5fb3ddb69a60c4e1faaebd895eff1fc4f39c9",
+     "bytes": 799238
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/linux_xmrig_style_miner_execution/01/linux_auditd.log",
+     "sha256": "6a73be004fcf0c3993648ddde4bb85b81d5ef89ea0edfa0bd1a6254563eb35b7",
+     "bytes": 692032
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/linux_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "attack_data/linux_xmrig_style_miner_execution/02/linux_xmrig_style_miner_execution.yml",
+     "sha256": "7cdcec5466e0fa4aea46d0fb493be7c4d1d72a8599448934ed17e41f353fc510",
+     "bytes": 971
+    },
+    {
+     "path": "environments/visi_range.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/linux_xmrig_style_miner_execution/03/visi_range.md",
+     "sha256": "31c152c3a5b064b53650dd2259fe3558cb3f4616ac55bf0b4b6850b98209d035",
+     "bytes": 801
+    }
+   ],
+   "sha256": "9ed2cc1faa8cb44a70e5026d748c17709b44244fe300c29d18d2342eaa8d076b",
+   "blocked": [
+    "it goes out with others, as attack_data/cryptominers_beavertail_esxi"
+   ],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": "https://github.com/splunk/attack_data/pull/1318"
+  },
+  {
+   "id": "security_content/linux_xmrig_style_miner_execution",
+   "rule": "linux_xmrig_style_miner_execution",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/linux-xmrig-style-miner-execution",
+   "title": "New detection: Linux XMRig-Style Miner Execution",
+   "body": "### Details\n\nNew detection: **Linux XMRig-Style Miner Execution** (`detections/endpoint/linux_xmrig_style_miner_execution.yml`), TTP, T1496.001, Sysmon for Linux EventID 1.\n\nThe following analytic detects a Linux process started with the command line of an XMRig-style Monero miner, whether the binary is named xmrig or renamed. It leverages Sysmon for Linux process creation data mapped to the Endpoint data model and matches miner-only arguments (a stratum+tcp or stratum+ssl pool URL, --donate-level, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm, the RandomX huge-page and MSR options, or the \"modprobe msr allow_writes=on\" child that XMRig spawns as root), a pool given as host:port on a common stratum port after -o or --url together with -u or --user, a binary named xmrig run from a config file, or the \"-h ssh\" process-name masquerade of the botnet build of XMRig 6.25.0 described by Group-IB when the image is not the real ssh client. Miners of this kind were dropped on Linux servers in the Langflow CVE-2026-33017 campaign. If confirmed malicious, the host's CPU is being used to mine for an attacker, and the access that installed the miner can be used for more.\n\nTest data: `datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/` in splunk/attack_data, added in splunk/attack_data#1318. This PR's test downloads it from attack_data's master branch, so the test can pass only once that PR is merged.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 10 matches and the benign recording none.\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags under nohup\n- stratum over TLS pool\n- xmrig run from a JSON config\n- MSR modprobe child\n- ssh process-name masquerade\n- miner as an unprivileged user from shared memory\n\nBenign look-alikes recorded:\n- curl download with -o, -u and a mining port in the URL\n- wget with --user, a log file and a mining port\n- ssh with -o options and a jump host on port 4444\n- real ssh client with -h ssh in its remote command\n- docker over ssh and a client on an ssh-named host\n- CPU-heavy work under nice and renice\n- database-style huge page setting\n- modprobe dry run for the msr module\n- binary named xmrig without a config, and a renamed tool with -c config.json\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nOur CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. The benign recordings are in https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_xmrig_style_miner_execution.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/endpoint/linux_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "security_content/linux_xmrig_style_miner_execution/00/linux_xmrig_style_miner_execution.yml",
+     "sha256": "55b14d7cc62603e80b481643ec948afc47e358a299dd57f0dfcc88724c00ec66",
+     "bytes": 7200
+    }
+   ],
+   "sha256": "57dacdc6576570c7c88baa66cddc9ee9e364b88f8202c7a183b8aab314af9b31",
+   "blocked": [
+    "it goes out with others, as security_content/cryptominers_beavertail_esxi"
+   ],
+   "notes": [
+    "\"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": "https://github.com/splunk/security_content/pull/4539"
+  },
+  {
+   "id": "ai-siem/linux_xmrig_style_miner_execution",
+   "rule": "linux_xmrig_style_miner_execution",
+   "target": "ai-siem",
+   "repo": "Sentinel-One/ai-siem",
+   "branch": "visi/linux-xmrig-style-miner-execution",
+   "title": "Add community detection: Linux XMRig-Style Miner Execution",
+   "body": "## Summary\n\nAdds the community detection `detections/community/linux_xmrig_style_miner_execution-latest/` (**Linux XMRig-Style Miner Execution**, T1496.001), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.\n\nWhat it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.\n\n## Component type\n\n- [ ] Parser\n- [ ] Dashboard\n- [x] Detection\n- [ ] Workflow\n- [ ] Pipeline / monitor / tooling\n- [ ] Docs / repo hygiene\n\n## Checklist\n\n- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`linux_xmrig_style_miner_execution-latest/`, as the other community detections)\n- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)\n- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)\n- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`\n- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)\n- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)\n- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none\n- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)\n\n## How was this tested?\n\nThe query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#183, 2026-12-23) and passed. Real-time Custom Detection rule on a SentinelOne lab site, from an Ubuntu 24.04 host with the agent. The stand-ins were copies of /bin/true given miner-style arguments, with RFC 5737 addresses and .invalid pool names. All 6 positive cases matched and raised live alerts (--donate-level with a pool and wallet, -o host:4444 -u wallet, xmrig -c config.json, -h ssh, modprobe msr allow_writes=on, and a stratum+ssl URL), and the sudo and systemd-run processes that launched them matched too. A curl run with -o and -u did not match. Over the 30 days before the test the query matched nothing on the lab tenant (about 12,000 Linux process starts). The maintainer ran the query again after its regexes became matches:matchcase, stratum+udp was removed and the newer pool ports were added: -o host:13333 -u wallet and -h ssh matched and raised live alerts, and -H ssh and a stratum+udp URL did not match. The query changed after both tests and has not run on a tenant since: xmrig's config file may have any name, and more than one space may follow -o, --url and -h.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 10 matches and the benign recording none.\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags under nohup\n- stratum over TLS pool\n- xmrig run from a JSON config\n- MSR modprobe child\n- ssh process-name masquerade\n- miner as an unprivileged user from shared memory\n\nBenign look-alikes recorded:\n- curl download with -o, -u and a mining port in the URL\n- wget with --user, a log file and a mining port\n- ssh with -o options and a jump host on port 4444\n- real ssh client with -h ssh in its remote command\n- docker over ssh and a client on an ssh-named host\n- CPU-heavy work under nice and renice\n- database-style huge page setting\n- modprobe dry run for the msr module\n- binary named xmrig without a config, and a renamed tool with -c config.json\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/community/linux_xmrig_style_miner_execution-latest/linux_xmrig_style_miner_execution.conf",
+     "mode": "add",
+     "src": "ai-siem/linux_xmrig_style_miner_execution/00/linux_xmrig_style_miner_execution.conf",
+     "sha256": "0ea99038b9853c4cceebc05ab36e23df5c606be1779e056b030d67e582d3b74a",
+     "bytes": 860
+    },
+    {
+     "path": "detections/community/linux_xmrig_style_miner_execution-latest/metadata.yaml",
+     "mode": "add",
+     "src": "ai-siem/linux_xmrig_style_miner_execution/01/metadata.yaml",
+     "sha256": "b26a1dc9e5291736843564b6ed3888de9b81286327e4530049ba9b006055380a",
+     "bytes": 4725
+    },
+    {
+     "path": "CHANGELOG.md",
+     "mode": "changelog",
+     "src": "ai-siem/linux_xmrig_style_miner_execution/02/CHANGELOG.md",
+     "sha256": "5275b6371abee5ad9fb59f2103f429669b930f0fedc668d4e424790adc09c2cd",
+     "bytes": 278
+    }
+   ],
+   "sha256": "711b1098b9eeb7a6628d6c94dc0e16b32cae72096ab70608325b0456341ca636",
+   "blocked": [
+    "Sentinel-One/ai-siem already has it: name `linux_xmrig_style_miner_execution-latest` / file `linux_xmrig_style_miner_execution` matches `detections/community/linux_xmrig_style_miner_execution-latest/linux_xmrig_style_miner_execution.conf`"
+   ],
+   "notes": [],
+   "needs": [
+    "agpl",
+    "s1_tenant"
+   ],
+   "url": "https://github.com/Sentinel-One/ai-siem/pull/183"
+  },
+  {
+   "id": "elastic/linux_xmrig_style_miner_execution",
+   "rule": "linux_xmrig_style_miner_execution",
+   "target": "elastic",
+   "repo": "elastic/detection-rules",
+   "branch": "visi/linux-xmrig-style-miner-execution",
+   "title": "[New Rule] Linux XMRig-Style Miner Execution",
+   "body": "# Pull Request\n\n*Issue link(s)*: none, this is a new rule.\n\n## Summary - What I changed\n\nI added a Linux rule, **Linux XMRig-Style Miner Execution** (`rules/linux/impact_linux_xmrig_style_miner_execution.toml`, T1496.001). Detects a Linux process started with the command line of an XMRig-style Monero miner, renamed or not.\n\n- It is an EQL rule on process start events from Elastic Defend, Elastic Endgame, Crowdstrike and SentinelOne.\n- I converted it from my Sigma rule, [`sigma/linux_xmrig_style_miner_execution.yml`](https://github.com/visiutrgv/visi-detections/blob/main/sigma/linux_xmrig_style_miner_execution.yml).\n- The false positives I know of are in the rule.\n\n## How To Test\n\nI ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives 10 matches and the benign one gives none. Both are in [`datasets/linux_xmrig_style_miner_execution`](https://github.com/visiutrgv/visi-detections/tree/main/datasets/linux_xmrig_style_miner_execution).\n\nThe logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.\n\nAttacks in the recording:\n\n- renamed miner with an IP:port pool and wallet user\n- miner flags under nohup\n- stratum over TLS pool\n- xmrig run from a JSON config\n- MSR modprobe child\n- ssh process-name masquerade\n- miner as an unprivileged user from shared memory\n\n## Checklist\n\n- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits\n- [x] Secret and sensitive material has been managed correctly\n\n## Contributor checklist\n\n- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes\n- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/linux/impact_linux_xmrig_style_miner_execution.toml",
+     "mode": "add",
+     "src": "elastic/linux_xmrig_style_miner_execution/00/impact_linux_xmrig_style_miner_execution.toml",
+     "sha256": "1536b68ad4a0f4784307d2a7e0a8a16692251a9d4c88cc39fb49d52e487f20d2",
+     "bytes": 8078
+    }
+   ],
+   "sha256": "c90e4fd98b7abe7d11f74cb3a860edb3298b04c048b24541d075f6ce5c06a0b4",
+   "blocked": [],
+   "notes": [],
+   "needs": [
+    "elastic_cla",
+    "elastic_data"
+   ],
+   "url": null
+  },
+  {
+   "id": "sigma/win_xmrig_style_miner_execution",
+   "rule": "win_xmrig_style_miner_execution",
+   "target": "sigma",
+   "repo": "SigmaHQ/sigma",
+   "branch": "visi/win-xmrig-style-miner-execution",
+   "title": "Update Potential Crypto Mining Activity",
+   "body": "<!--\nThanks for your contribution. Please make sure to fill the contents of this template with the necessary information to ease and speed up the review process.\n\n!!! PLEASE DO NOT DELETE ANY SECTION, COMMENT OR THE CONTENT OF THE TEMPLATE. !!!\n-->\n\n### Summary of the Pull Request\n\n<!--\n**Please note that this section is required and must be filled**\nA short summary of your pull request.\n-->\n\n`Potential Crypto Mining Activity` (`66c3b204-9f88-4d0a-a7f7-8a57d521ca55`) misses several common ways XMRig and its renamed builds are started on Windows. We emulated eight miner start-ups on a Windows Server 2025 host with Sysmon. The current rule matches 2 of the 9 process creation events that carry a miner command line. With this change it matches 4.\n\nWhat it adds:\n\n- `stratum+ssl://` pools, plain and base64 (`stratum+tcp://` and `stratum+udp://` were already covered)\n- `-a rx/0`, `--algo rx/0`, and `--algo=rx/0` at the end of the command line (the current entry needs a trailing space)\n- `--cpu-priority 0` (space-separated form), `--cpu-max-threads-hint`, `--coin monero`, and the options `--randomx-1gb-pages`, `--randomx-wrmsr`, `--randomx-no-rdmsr` and `--huge-pages-jit`\n- `--donate-level` with any value, instead of only `--donate-level=0`\n- an image ending in `\\xmrig.exe` started with `-c` or `--config`, where the pool and wallet are only in the config file\n\nIt also adds a false positive note and a regression test. The existing filter is unchanged and also applies to the new selection.\n\nThe five events it still misses are renamed miners given only a pool and a wallet, such as `-o <ip>:3333 -u <wallet>`. They do not fit a substring rule, so they are left out of this PR.\n\nTesting:\n\n- The events were recorded on a disposable Windows Server 2025 VM with no internet access. No miner was run: every \"miner\" is a copy of `whoami.exe`, and pools are RFC 5737 addresses or `.invalid` names.\n- Benign set: 110 process creation events, including a download tool with `-o` and `-u`, an agent in `C:\\ProgramData` with `-o` and `--user`, `sqlcmd` with `-o`, an `-o ProxyJump=...` client, `xmrig.exe --version`, and a renamed tool with `-c config.json`. No matches.\n- I checked the match counts with a small Python evaluator, not with `json_checker`, so the regression job in CI will be its first run there.\n\n### Changelog\n\n<!--\n** Don't remove this comment **\nYou need to add one line for every changed file of the PR and prefix one of the following tags:\nnew:\t<title>\nupdate:\t<title> - <optional comment>\nfix:\t<title> - <optional comment>\nremove:\t<title> - <optional comment>\nchore: for non-detection related changes (e.g. dates/titles) and changes on workflow\n\ne.g.\nnew: Brute-Force Attacks on Azure Admin Account\nupdate: Suspicious Microsoft Office Child Process - add MSPUB.EXE\nfix: Malware User Agent - remove legitimate Firefox UA\nchore: workflow - update checkout version\nremove: Suspicious Office Execution - deprecated in favour of 8f922766-a1d3-4b57-9966-b27de37fddd2\n-->\n\nupdate: Potential Crypto Mining Activity - add stratum+ssl, RandomX, huge page, thread hint, coin and algorithm options, xmrig.exe with a config file, and a regression test\n\n### Example Log Event\n\n<!--\nFill this in case of false positive fixes\n-->\n\nSysmon EventID 1. The full events are in the regression sample.\n\n```\nImage: C:\\visi-tmp\\x\\procq.exe   CommandLine: \"C:\\visi-tmp\\x\\procq.exe\" -o stratum+ssl://pool.invalid:443 --tls -u 47TESTWALLETxxxxxxxx -p x\nImage: C:\\visi-tmp\\xm\\xmrig.exe  CommandLine: \"C:\\visi-tmp\\xm\\xmrig.exe\" -c config.json\n```\n\n### Fixed Issues\n\n<!--\nLink the fixed issues here, in case your commit fixes issues with rules or code\n-->\n\n### SigmaHQ Rule Creation Conventions\n\n- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml",
+     "mode": "update",
+     "src": "sigma/win_xmrig_style_miner_execution/00/proc_creation_win_susp_crypto_mining_monero.yml",
+     "sha256": "1140099fd05df502b0dfd71f184dfafbfb5a2eff6140ef23531c93b452b754dc",
+     "bytes": 2741,
+     "base": "4bd45eca0b854c5678b9fe71a725facf433a5a0c",
+     "diff": "--- a/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml\n+++ b/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero.yml\n@@ -1,12 +1,16 @@\n title: Potential Crypto Mining Activity\n id: 66c3b204-9f88-4d0a-a7f7-8a57d521ca55\n status: stable\n-description: Detects command line parameters or strings often used by crypto miners\n+description: |\n+    Detects command line parameters or strings often used by crypto miners, such as XMRig-style Monero miners.\n+    This includes pool URLs using the stratum schemes, miner-only options (donate level, CPU priority and thread hint, RandomX huge pages and MSR options, coin and algorithm selection),\n+    and a binary named xmrig.exe started with a configuration file.\n references:\n     - https://web.archive.org/web/20220816044708/https://www.poolwatch.io/coin/monero\n-author: Florian Roth (Nextron Systems)\n+    - https://xmrig.com/docs/miner/command-line-options\n+author: Florian Roth (Nextron Systems), Damian Villarreal (VISI)\n date: 2021-10-26\n-modified: 2023-02-13\n+modified: 2026-12-22\n tags:\n     - attack.impact\n     - attack.t1496\n@@ -14,33 +18,55 @@\n     category: process_creation\n     product: windows\n detection:\n-    selection:\n+    selection_cli:\n         CommandLine|contains:\n             - ' --cpu-priority='\n-            - '--donate-level=0'\n+            - ' --cpu-priority '\n+            - '--cpu-max-threads-hint'\n+            - '--donate-level'\n             - ' -o pool.'\n             - ' --nicehash'\n-            - ' --algo=rx/0 '\n+            - ' --algo=rx/0'\n+            - ' --algo rx/0'\n+            - ' -a rx/0'\n+            - '--coin=monero'\n+            - '--coin monero'\n+            - '--randomx-1gb-pages'\n+            - '--randomx-wrmsr'\n+            - '--randomx-no-rdmsr'\n+            - '--huge-pages-jit'\n             - 'stratum+tcp://'\n             - 'stratum+udp://'\n+            - 'stratum+ssl://'\n             # base64 encoded: --donate-level=\n             - 'LS1kb25hdGUtbGV2ZWw9'\n             - '0tZG9uYXRlLWxldmVsP'\n             - 'tLWRvbmF0ZS1sZXZlbD'\n-            # base64 encoded: stratum+tcp:// and stratum+udp://\n+            # base64 encoded: stratum+tcp://, stratum+udp:// and stratum+ssl://\n             - 'c3RyYXR1bSt0Y3A6Ly'\n             - 'N0cmF0dW0rdGNwOi8v'\n             - 'zdHJhdHVtK3RjcDovL'\n             - 'c3RyYXR1bSt1ZHA6Ly'\n             - 'N0cmF0dW0rdWRwOi8v'\n             - 'zdHJhdHVtK3VkcDovL'\n+            - 'c3RyYXR1bStzc2w6Ly'\n+            - 'N0cmF0dW0rc3NsOi8v'\n+            - 'zdHJhdHVtK3NzbDovL'\n+    selection_xmrig_config_img:\n+        Image|endswith: '\\xmrig.exe'\n+    selection_xmrig_config_cli:\n+        CommandLine|contains:\n+            - ' -c '\n+            - ' --config'\n     filter:\n         CommandLine|contains:\n             - ' pool.c '\n             - ' pool.o '\n             - 'gcc -'\n-    condition: selection and not filter\n+    condition: (selection_cli or all of selection_xmrig_config_*) and not filter\n falsepositives:\n     - Legitimate use of crypto miners\n     - Some build frameworks\n+    - Scripts or analysts searching for these strings (e.g. 'findstr /c:\"--donate-level\"'), as their own command line contains the string\n level: high\n+regression_tests_path: regression_data/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero/info.yml\n"
+    },
+    {
+     "path": "regression_data/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero/66c3b204-9f88-4d0a-a7f7-8a57d521ca55.json",
+     "mode": "add",
+     "src": "sigma/win_xmrig_style_miner_execution/01/66c3b204-9f88-4d0a-a7f7-8a57d521ca55.json",
+     "sha256": "7e367878aea845a7bdf4453c771d745a66103cc718172b34422304e09a44cde1",
+     "bytes": 6914
+    },
+    {
+     "path": "regression_data/rules/windows/process_creation/proc_creation_win_susp_crypto_mining_monero/info.yml",
+     "mode": "add",
+     "src": "sigma/win_xmrig_style_miner_execution/02/info.yml",
+     "sha256": "bf57ef1963493b9be95607a16335b84bb5de32acbc9a6366388411cc2f434005",
+     "bytes": 549
+    }
+   ],
+   "sha256": "1cc46666716926dfecbee72f9f866242b82bf959c07772d94017b5d806d36351",
+   "blocked": [],
+   "notes": [],
+   "needs": [],
+   "url": "https://github.com/SigmaHQ/sigma/pull/6847"
+  },
+  {
+   "id": "attack_data/win_xmrig_style_miner_execution",
+   "rule": "win_xmrig_style_miner_execution",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/win-xmrig-style-miner-execution",
+   "title": "Add dataset: Windows XMRig-Style Miner Execution",
+   "body": "Adds `datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/`, the test data for a detection we will offer to security_content: **Windows XMRig-Style Miner Execution** (T1496.001).\n\n- `sysmon_windows.log`: sourcetype `XmlWinEventLog`, source `XmlWinEventLog:Microsoft-Windows-Sysmon/Operational`\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags on a masquerading svchost.exe\n- stratum over TLS pool\n- xmrig.exe run from a JSON config\n- renamed miner in C:\\Users\\Public on an ordinary port\n- renamed miner in the user's TEMP folder with --url and --user\n- miner in C:\\ProgramData through cmd /c\n- hidden Start-Process launch on 7777\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are RFC 5737 addresses or `.invalid` names, and the lab VM had no internet access. The logs cover the whole recording window, so the VM's own background events are in them too.\n\n`environments/visi_range_windows.md` describes the VM. The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/sysmon_windows.log",
+     "mode": "lfs",
+     "src": "attack_data/win_xmrig_style_miner_execution/00/sysmon_windows.log",
+     "sha256": "e450acac8777e5958b3a54280ccc8d62c146dc68153841e3850644ac2a4a1a1b",
+     "bytes": 597205
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/win_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "attack_data/win_xmrig_style_miner_execution/01/win_xmrig_style_miner_execution.yml",
+     "sha256": "02d4fd566f0d38e4be6ef8a6ea72e34b03fa780ac3dc108258a20283e38bcfe3",
+     "bytes": 973
+    },
+    {
+     "path": "environments/visi_range_windows.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/win_xmrig_style_miner_execution/02/visi_range_windows.md",
+     "sha256": "d6b26706b30dc6ab2f191d281535c9c95bf8878e03a6350f9e6602be0766fdcf",
+     "bytes": 687
+    }
+   ],
+   "sha256": "687ea86d750c1eb5fd2adb993a9588df16f00dbc2a915a4bab062877d33e75a1",
+   "blocked": [
+    "it goes out with others, as attack_data/cryptominers_beavertail_esxi"
+   ],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": "https://github.com/splunk/attack_data/pull/1319"
+  },
+  {
+   "id": "security_content/win_xmrig_style_miner_execution",
+   "rule": "win_xmrig_style_miner_execution",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/win-xmrig-style-miner-execution",
+   "title": "New detection: Windows XMRig-Style Miner Execution",
+   "body": "### Details\n\nNew detection: **Windows XMRig-Style Miner Execution** (`detections/endpoint/windows_xmrig_style_miner_execution.yml`), TTP, T1496.001, Sysmon EventID 1, Windows Event Log Security 4688, CrowdStrike ProcessRollup2, Cisco Endpoint Visibility Module Process Activity.\n\nThe following analytic detects a Windows process started with the command line of an XMRig-style Monero miner, whether the binary is named xmrig.exe or renamed. It leverages process creation data from EDR agents mapped to the Endpoint.Processes data model and matches miner-only arguments (a stratum+tcp or stratum+ssl pool URL, --donate-level, --cpu-max-threads-hint, --cpu-priority, --nicehash, --coin monero, the rx/0 algorithm, or the RandomX huge-page and MSR options), a pool given as host:port on a common stratum port after -o or --url together with -u or --user, a binary named xmrig.exe run from a config file, or a process in a usual drop folder (AppData\\Local\\Temp, AppData\\Roaming, Windows\\Temp, Users\\Public, ProgramData, PerfLogs) given a pool as host:port on any port with a user. If confirmed malicious, the host's CPU is being used to mine for an attacker, and the access that installed the miner can be used for more.\n\nTest data: `datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/` in splunk/attack_data, added in splunk/attack_data#1319. This PR's test downloads it from attack_data's master branch, so the test can pass only once that PR is merged.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 9 matches and the benign recording none.\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags on a masquerading svchost.exe\n- stratum over TLS pool\n- xmrig.exe run from a JSON config\n- renamed miner in C:\\Users\\Public on an ordinary port\n- renamed miner in the user's TEMP folder with --url and --user\n- miner in C:\\ProgramData through cmd /c\n- hidden Start-Process launch on 7777\n\nBenign look-alikes recorded:\n- download tool with -o, -u and a mining port in the URL\n- agent in C:\\ProgramData with -o log file and --user\n- installer helper in TEMP with an https --url and --user\n- database client with -S host,port, -U and -o\n- remote-shell client with an -o jump host on port 4444\n- binary named xmrig.exe without a config, and a renamed tool with -c config.json\n- admin looks at busy processes\n- CPU-heavy PowerShell loop at low priority\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nOur CI also runs this search on a live Splunk against the attack recording, which must give a result, and the benign recording, which must not. The benign recordings are in https://github.com/visiutrgv/visi-detections/tree/main/datasets/win_xmrig_style_miner_execution.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: this detection uses no lookups.)\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/endpoint/windows_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "security_content/win_xmrig_style_miner_execution/00/windows_xmrig_style_miner_execution.yml",
+     "sha256": "374604e458404689170e2bb66adf726d5c5fd644e1b886e67436c054d62f3296",
+     "bytes": 7766
+    }
+   ],
+   "sha256": "8ea1f2543d1098e1b352081844569685be667389f854a2c18eee566a02854ff7",
+   "blocked": [
+    "it goes out with others, as security_content/cryptominers_beavertail_esxi"
+   ],
+   "notes": [
+    "\"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": "https://github.com/splunk/security_content/pull/4540"
+  },
+  {
+   "id": "ai-siem/win_xmrig_style_miner_execution",
+   "rule": "win_xmrig_style_miner_execution",
+   "target": "ai-siem",
+   "repo": "Sentinel-One/ai-siem",
+   "branch": "visi/win-xmrig-style-miner-execution",
+   "title": "Add community detection: Windows XMRig-Style Miner Execution",
+   "body": "## Summary\n\nAdds the community detection `detections/community/win_xmrig_style_miner_execution-latest/` (**Windows XMRig-Style Miner Execution**, T1496.001), a STAR rule in PowerQuery for SentinelOne EDR process events. It is read-only: it raises alerts and takes no action.\n\nWhat it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in https://github.com/visiutrgv/visi-detections.\n\n## Component type\n\n- [ ] Parser\n- [ ] Dashboard\n- [x] Detection\n- [ ] Workflow\n- [ ] Pipeline / monitor / tooling\n- [ ] Docs / repo hygiene\n\n## Checklist\n\n- [x] Follows the `vendor-usecase-vX.Y` naming convention and directory layout (`win_xmrig_style_miner_execution-latest/`, as the other community detections)\n- [x] Includes a complete `metadata.yaml` (`.yaml`, not `.yml`)\n- [ ] Parsers: sample logs added under `tests/fixtures/` (not applicable: a detection)\n- [x] No real credentials, tenant hostnames or IDs (account, site, alert), customer data or internal hostnames. Use placeholders such as `your-console.sentinelone.net`\n- [x] Write-capable components (anything that creates, changes or deletes tenant objects, takes response actions, or ingests data) are called out in the description, and default to read-only or disabled where possible (not applicable: read-only, it only raises alerts)\n- [x] Dependencies, GitHub Actions and images are pinned (commit SHA, image digest or exact version), not floating tags (not applicable: no dependencies)\n- [ ] Linked the tracking or review ticket, if one exists (issue number or ticket reference): none\n- [x] `CHANGELOG.md` updated under **Unreleased** (if user-visible)\n\n## How was this tested?\n\nThe query was run on a SentinelOne tenant (a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#184, 2026-12-23) and passed. Checked on a SentinelOne lab tenant, but not fired live: the lab site had no Windows host to run stand-ins on, so it has not yet fired on a live Windows host. The Custom Detection rules API accepted the query as a real-time rule. Over the 30 days before the check it matched nothing in about 990,000 Windows process starts from real agents. The pool regexes were evaluated in PowerQuery on sample command lines: a quoted pool on port 3333 matched the pool branch, a pool on port 9000 and a stratum+tcp URL on port 443 matched the user-writable-folder branch's pool regex, and tool.exe -o C:\\out\\x.txt -u w was not taken for a pool. The maintainer checked the query again after stratum+udp was removed and the newer pool ports were added: the rules API accepted it, the pool regex matched host:13333 and a quoted host:9000, and the user-writable-folder regex rejected stratum+udp. The query changed after both checks and has not run on a tenant since: xmrig.exe's config file may have any name, more than one space may follow -o and --url, and the image path has to end in \\xmrig.exe, where the checked query looked for it anywhere.\n\nThe rule is maintained in https://github.com/visiutrgv/visi-detections. On every change its CI replays recorded logs from an isolated lab VM with no internet access: the attack recording must give at least 9 matches and the benign recording none.\n\nAttack scenarios recorded:\n- renamed miner with an IP:port pool and wallet user\n- miner flags on a masquerading svchost.exe\n- stratum over TLS pool\n- xmrig.exe run from a JSON config\n- renamed miner in C:\\Users\\Public on an ordinary port\n- renamed miner in the user's TEMP folder with --url and --user\n- miner in C:\\ProgramData through cmd /c\n- hidden Start-Process launch on 7777\n\nBenign look-alikes recorded:\n- download tool with -o, -u and a mining port in the URL\n- agent in C:\\ProgramData with -o log file and --user\n- installer helper in TEMP with an https --url and --user\n- database client with -S host,port, -U and -o\n- remote-shell client with an -o jump host on port 4444\n- binary named xmrig.exe without a config, and a renamed tool with -c config.json\n- admin looks at busy processes\n- CPU-heavy PowerShell loop at low priority\n\nNo malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are RFC 5737 addresses or `.invalid` names.\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "detections/community/win_xmrig_style_miner_execution-latest/win_xmrig_style_miner_execution.conf",
+     "mode": "add",
+     "src": "ai-siem/win_xmrig_style_miner_execution/00/win_xmrig_style_miner_execution.conf",
+     "sha256": "752f91dc3727d5302294eed549ebf8e785c3765862d99eb31f23f948798e9b99",
+     "bytes": 1093
+    },
+    {
+     "path": "detections/community/win_xmrig_style_miner_execution-latest/metadata.yaml",
+     "mode": "add",
+     "src": "ai-siem/win_xmrig_style_miner_execution/01/metadata.yaml",
+     "sha256": "260d2a6db0ab99851f9ca757fda4579f97393d303087a9d987b611afc5a49b5a",
+     "bytes": 4706
+    },
+    {
+     "path": "CHANGELOG.md",
+     "mode": "changelog",
+     "src": "ai-siem/win_xmrig_style_miner_execution/02/CHANGELOG.md",
+     "sha256": "5134bd3f3eb8a91a91a88682d34b289d1739bf4f7ac848fd77e6b28fd048d452",
+     "bytes": 278
+    }
+   ],
+   "sha256": "3303d2d40e32bff84723c2633c50468f409e9db6d596c9b46cf1eefc811f9965",
+   "blocked": [
+    "Sentinel-One/ai-siem already has it: name `win_xmrig_style_miner_execution-latest` / file `win_xmrig_style_miner_execution` matches `detections/community/win_xmrig_style_miner_execution-latest/win_xmrig_style_miner_execution.conf`"
+   ],
+   "notes": [],
+   "needs": [
+    "agpl",
+    "s1_tenant"
+   ],
+   "url": "https://github.com/Sentinel-One/ai-siem/pull/184"
+  },
+  {
+   "id": "elastic/win_xmrig_style_miner_execution",
+   "rule": "win_xmrig_style_miner_execution",
+   "target": "elastic",
+   "repo": "elastic/detection-rules",
+   "branch": "visi/win-xmrig-style-miner-execution",
+   "title": "[New Rule] Windows XMRig-Style Miner Execution",
+   "body": "# Pull Request\n\n*Issue link(s)*: none, this is a new rule.\n\n## Summary - What I changed\n\nI added a Windows rule, **Windows XMRig-Style Miner Execution** (`rules/windows/impact_win_xmrig_style_miner_execution.toml`, T1496.001). Detects a Windows process started with the command line of an XMRig-style Monero miner, renamed or not.\n\n- It is an EQL rule on process start events from Elastic Endgame, Elastic Defend, Windows Security Event Logs, Microsoft Defender XDR, Sysmon, SentinelOne and Crowdstrike.\n- I converted it from my Sigma rule, [`sigma/win_xmrig_style_miner_execution.yml`](https://github.com/visiutrgv/visi-detections/blob/main/sigma/win_xmrig_style_miner_execution.yml).\n- The false positives I know of are in the rule.\n\n## How To Test\n\nI ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives 9 matches and the benign one gives none. Both are in [`datasets/win_xmrig_style_miner_execution`](https://github.com/visiutrgv/visi-detections/tree/main/datasets/win_xmrig_style_miner_execution).\n\nThe logs are Sysmon events mapped to ECS fields. **I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.\n\nAttacks in the recording:\n\n- renamed miner with an IP:port pool and wallet user\n- miner flags on a masquerading svchost.exe\n- stratum over TLS pool\n- xmrig.exe run from a JSON config\n- renamed miner in C:\\Users\\Public on an ordinary port\n- renamed miner in the user's TEMP folder with --url and --user\n- miner in C:\\ProgramData through cmd /c\n- hidden Start-Process launch on 7777\n\n## Checklist\n\n- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits\n- [x] Secret and sensitive material has been managed correctly\n\n## Contributor checklist\n\n- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes\n- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes\n\nPrepared by VISI's detection tooling.",
+   "files": [
+    {
+     "path": "rules/windows/impact_win_xmrig_style_miner_execution.toml",
+     "mode": "add",
+     "src": "elastic/win_xmrig_style_miner_execution/00/impact_win_xmrig_style_miner_execution.toml",
+     "sha256": "942656d78abfec7c8a23252ba1c574e920a404b38f973f04053f7f8616f578f2",
+     "bytes": 7067
+    }
+   ],
+   "sha256": "ae4ecf89a7d9261d85c9d0140cb4929171264cf3abd2d1c49b8efc5105574de5",
+   "blocked": [],
+   "notes": [],
+   "needs": [
+    "elastic_cla",
+    "elastic_data"
+   ],
+   "url": null
+  },
+  {
+   "id": "security_content/cryptominers_beavertail_esxi",
+   "rule": "cryptominers_beavertail_esxi",
+   "target": "security_content",
+   "repo": "splunk/security_content",
+   "branch": "visi/cryptominers-beavertail-esxi",
+   "title": "Add 5 detections: Cryptominer Purge, XMRig-Style Miners (Linux and Windows), Hidden Python Script, ESXi Version Check",
+   "body": "### Details\n\nI put my five new detections into this one pull request, so that they are easier to review. It replaces #4538, #4539 and #4540.\n\n- **Linux Competing Cryptominer Purge** (`detections/endpoint/linux_competing_cryptominer_purge.yml`), TTP, T1496.001, T1489. A process kill or service stop aimed at a rival miner by name. Linux Impair Defenses Process Kill is a Hunting search that returns every pkill run. This one needs a known miner name, and also covers killall, kill, BusyBox, `sh -c` and systemctl.\n  - Recorded: 5 attacks (at least 37 matching events) and 6 benign look-alikes (none).\n- **Linux XMRig-Style Miner Execution** (`detections/endpoint/linux_xmrig_style_miner_execution.yml`), TTP, T1496.001. A miner started with XMRig's own options or a mining pool, also when the binary was renamed.\n  - Recorded: 7 attacks (at least 10 matching events) and 9 benign look-alikes (none).\n- **Windows XMRig-Style Miner Execution** (`detections/endpoint/windows_xmrig_style_miner_execution.yml`), TTP, T1496.001. The same for Windows, plus a pool on any port when the program runs from a usual drop folder (Temp, Roaming, Public, ProgramData, PerfLogs). I tested it with Sysmon data only, not with the other sources it lists.\n  - Recorded: 8 attacks (at least 9 matching events) and 8 benign look-alikes (none).\n- **Linux Python Hidden Extensionless Script** (`detections/endpoint/linux_python_hidden_extensionless_script.yml`), Anomaly, T1059.006. Python running a hidden script without an extension from a home directory, the way BeaverTail starts InvisibleFerret.\n  - Recorded: 6 attacks (at least 7 matching events) and 7 benign look-alikes (none).\n- **Linux Shell VMware ESXi Version Check** (`detections/endpoint/linux_shell_vmware_esxi_version_check.yml`), Anomaly, T1082. `vmware -v` run through a shell on Linux, as an Akira locker did in our sandbox. ESXi System Information Discovery reads the syslog of ESXi itself, this one reads process events.\n  - Recorded: 2 attacks (at least 3 matching events) and 3 benign look-alikes (none).\n\nThe datasets are in splunk/attack_data#1316. The tests download them from attack_data's master branch, so they can pass only once that PR is merged.\n\nHow I tested them:\n\n- I write each one from a Sigma rule in https://github.com/visiutrgv/visi-detections. The CI there replays logs recorded on isolated lab VMs, against the Sigma rule and against the search on a live Splunk. Both must give the counts above.\n- The recordings are real logs of harmless stand-ins, named like the real programs. No malware was run on the recorder.\n- Linux Shell VMware ESXi Version Check was also checked against a real Akira sample (MalwareBazaar sha256 `adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42`) run in our isolated sandbox: its Sigma rule matched 1 of 10 Sysmon events. That log is not published.\n\n### Checklist\n\n- [ ] Validate name matches `<platform>_<mitre att&ck technique>_<short description>` nomenclature (the names start with the platform and leave out the technique, like the other files in the folder)\n- [ ] [CI/CD](https://github.com/splunk/security_content/actions) jobs passed ✔️ (the unit tests need the datasets first)\n- [x] Validated SPL logic.\n- [x] Validated tags, description, and how to implement.\n- [ ] Verified references match analytic.\n- [ ] Confirm updates to lookups are handled properly. (Not applicable: no lookups.)\n\nPrepared by VISI's detection tooling. I wrote these with help from Claude, an AI model, and tested them on lab recordings.",
+   "files": [
+    {
+     "path": "detections/endpoint/linux_competing_cryptominer_purge.yml",
+     "mode": "add",
+     "src": "security_content/cryptominers_beavertail_esxi/00/linux_competing_cryptominer_purge.yml",
+     "sha256": "827f7438f8e22f8fdd1243004089f047d6ca15c4fb4fc49fff3401627153d8d4",
+     "bytes": 7602
+    },
+    {
+     "path": "detections/endpoint/linux_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "security_content/cryptominers_beavertail_esxi/01/linux_xmrig_style_miner_execution.yml",
+     "sha256": "55b14d7cc62603e80b481643ec948afc47e358a299dd57f0dfcc88724c00ec66",
+     "bytes": 7200
+    },
+    {
+     "path": "detections/endpoint/windows_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "security_content/cryptominers_beavertail_esxi/02/windows_xmrig_style_miner_execution.yml",
+     "sha256": "374604e458404689170e2bb66adf726d5c5fd644e1b886e67436c054d62f3296",
+     "bytes": 7766
+    },
+    {
+     "path": "detections/endpoint/linux_python_hidden_extensionless_script.yml",
+     "mode": "add",
+     "src": "security_content/cryptominers_beavertail_esxi/03/linux_python_hidden_extensionless_script.yml",
+     "sha256": "468062a726e776cdd7754bbb8adbfbe20f93a3b2181435c52c55190ffb63437d",
+     "bytes": 6085
+    },
+    {
+     "path": "detections/endpoint/linux_shell_vmware_esxi_version_check.yml",
+     "mode": "add",
+     "src": "security_content/cryptominers_beavertail_esxi/04/linux_shell_vmware_esxi_version_check.yml",
+     "sha256": "4eea30af1ced3ca1800fe71e76f122c60e40615f36589baa9dbedcce47dc735b",
+     "bytes": 5780
+    }
+   ],
+   "sha256": "9823bf192aff4b8c7cf3b30309b778611dd4d2421fcc2229f67614632bdb6103",
+   "blocked": [],
+   "notes": [
+    "linux_competing_cryptominer_purge: \"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)",
+    "linux_xmrig_style_miner_execution: \"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)",
+    "win_xmrig_style_miner_execution: \"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)",
+    "linux_python_hidden_extensionless_script: \"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)",
+    "linux_shell_vmware_esxi_version_check: \"Verified references match analytic\" is not ticked: nobody has recorded that the references show this behavior (references_checked in dataset.yml)"
+   ],
+   "needs": [
+    "splunk_agreement",
+    "attack_data_merged",
+    "splunk_test"
+   ],
+   "url": "https://github.com/splunk/security_content/pull/4537",
+   "rules": [
+    "linux_competing_cryptominer_purge",
+    "linux_xmrig_style_miner_execution",
+    "win_xmrig_style_miner_execution",
+    "linux_python_hidden_extensionless_script",
+    "linux_shell_vmware_esxi_version_check"
+   ]
+  },
+  {
+   "id": "attack_data/cryptominers_beavertail_esxi",
+   "rule": "cryptominers_beavertail_esxi",
+   "target": "attack_data",
+   "repo": "splunk/attack_data",
+   "branch": "visi/cryptominers-beavertail-esxi",
+   "title": "Add 5 datasets: Cryptominer Purge, XMRig-Style Miners (Linux and Windows), Hidden Python Script, ESXi Version Check",
+   "body": "I put my five datasets into this one pull request, so that they are easier to review. It replaces #1317, #1318, #1319 and #1321.\n\nThese are the test data for the detections in splunk/security_content#4537.\n\n- `datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/`: `sysmon_linux.log` (`sysmon:linux`), `linux_auditd.log` (`auditd`)\n  - Attacks: Langflow-style purge, one sh -c pkill per rival miner; killall over several rival miner names; Purge run as the unprivileged web user; pkill -f on a stratum pool URL from bash -c; Stop and disable c3pool_miner.service.\n- `datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/`: `sysmon_linux.log` (`sysmon:linux`), `linux_auditd.log` (`auditd`)\n  - Attacks: renamed miner with an IP:port pool and wallet user; miner flags under nohup; stratum over TLS pool; xmrig run from a JSON config; MSR modprobe child; ssh process-name masquerade; miner as an unprivileged user from shared memory.\n- `datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/`: `sysmon_windows.log` (`XmlWinEventLog`)\n  - Attacks: renamed miner with an IP:port pool and wallet user; miner flags on a masquerading svchost.exe; stratum over TLS pool; xmrig.exe run from a JSON config; renamed miner in C:\\Users\\Public on an ordinary port; renamed miner in the user's TEMP folder with --url and --user; miner in C:\\ProgramData through cmd /c; hidden Start-Process launch on 7777.\n- `datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/`: `sysmon_linux.log` (`sysmon:linux`), `linux_auditd.log` (`auditd`)\n  - Attacks: system python3 runs ~/.sysinfo as a normal user; python3 -u runs a module in the hidden ~/.n2 folder; bundled interpreter under ~/.pyp runs ~/.sysinfo; node parent spawns python3 on ~/.sysinfo, directly and through sh -c; root runs a hidden extensionless script in /root; payload hidden in a tool's own folder.\n- `datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/`: `sysmon_linux.log` (`sysmon:linux`), `linux_auditd.log` (`auditd`)\n  - Attacks: locker stand-in runs sh -c vmware -v and lsb_release; shell runs a vmware binary with -v.\n\nAbout the data:\n\n- They are real logs of harmless stand-ins, named like the real programs. No malware was run, and the lab VMs had no internet access.\n- Network endpoints are RFC 5737 addresses or `.invalid` names.\n- The logs cover the whole recording window, so the VM's own background events are in them too.\n- `environments/visi_range.md` and `environments/visi_range_windows.md` describe the lab.\n- The `.log` files are stored with Git LFS.\n\nPrepared by VISI's detection tooling. I wrote these with help from Claude, an AI model, and tested them on lab recordings.",
+   "files": [
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/00/sysmon_linux.log",
+     "sha256": "e97502105bfd69ae1ee1cfdd4d5c7d05a80278d8e601261b73b17b183b5597e1",
+     "bytes": 956108
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/01/linux_auditd.log",
+     "sha256": "d98ed9de0419a5b932a8794f2ce6a9d761123e1f4e1d7aaf313ad5ef694b9e23",
+     "bytes": 665508
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_competing_cryptominer_purge/linux_competing_cryptominer_purge.yml",
+     "mode": "add",
+     "src": "attack_data/cryptominers_beavertail_esxi/02/linux_competing_cryptominer_purge.yml",
+     "sha256": "9caea7fb59b100ea7703ce9fb86005b37ce1b08a126b81cb0847a992eeb83a5e",
+     "bytes": 976
+    },
+    {
+     "path": "environments/visi_range.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/cryptominers_beavertail_esxi/03/visi_range.md",
+     "sha256": "31c152c3a5b064b53650dd2259fe3558cb3f4616ac55bf0b4b6850b98209d035",
+     "bytes": 801
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/04/sysmon_linux.log",
+     "sha256": "b7c536e313adfd7e5e37fb7a81e5fb3ddb69a60c4e1faaebd895eff1fc4f39c9",
+     "bytes": 799238
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/05/linux_auditd.log",
+     "sha256": "6a73be004fcf0c3993648ddde4bb85b81d5ef89ea0edfa0bd1a6254563eb35b7",
+     "bytes": 692032
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/linux_xmrig_style_miner_execution/linux_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "attack_data/cryptominers_beavertail_esxi/06/linux_xmrig_style_miner_execution.yml",
+     "sha256": "7cdcec5466e0fa4aea46d0fb493be7c4d1d72a8599448934ed17e41f353fc510",
+     "bytes": 971
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/sysmon_windows.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/07/sysmon_windows.log",
+     "sha256": "e450acac8777e5958b3a54280ccc8d62c146dc68153841e3850644ac2a4a1a1b",
+     "bytes": 597205
+    },
+    {
+     "path": "datasets/attack_techniques/T1496.001/win_xmrig_style_miner_execution/win_xmrig_style_miner_execution.yml",
+     "mode": "add",
+     "src": "attack_data/cryptominers_beavertail_esxi/08/win_xmrig_style_miner_execution.yml",
+     "sha256": "02d4fd566f0d38e4be6ef8a6ea72e34b03fa780ac3dc108258a20283e38bcfe3",
+     "bytes": 973
+    },
+    {
+     "path": "environments/visi_range_windows.md",
+     "mode": "add_if_missing",
+     "src": "attack_data/cryptominers_beavertail_esxi/09/visi_range_windows.md",
+     "sha256": "d6b26706b30dc6ab2f191d281535c9c95bf8878e03a6350f9e6602be0766fdcf",
+     "bytes": 687
+    },
+    {
+     "path": "datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/10/sysmon_linux.log",
+     "sha256": "0e3e41d2e06bb81b1e5b5a2f47216436c62de3b6accc13a5e534144fc2ce7159",
+     "bytes": 1084380
+    },
+    {
+     "path": "datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/11/linux_auditd.log",
+     "sha256": "03859560437d96ae3faaeb3805190c4c524e51a32063d7a285a0c10f4e7fdd77",
+     "bytes": 1938864
+    },
+    {
+     "path": "datasets/attack_techniques/T1059.006/linux_python_hidden_extensionless_script/linux_python_hidden_extensionless_script.yml",
+     "mode": "add",
+     "src": "attack_data/cryptominers_beavertail_esxi/12/linux_python_hidden_extensionless_script.yml",
+     "sha256": "717ddf41a06960d6fa497b0ec47b684a467783d062a0519302b2218b521d578e",
+     "bytes": 1109
+    },
+    {
+     "path": "datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/sysmon_linux.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/13/sysmon_linux.log",
+     "sha256": "e0556c290c642b432066ca3323fe1d1c6c8442cc1e4b27e659511a6c90fb22c7",
+     "bytes": 254009
+    },
+    {
+     "path": "datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/linux_auditd.log",
+     "mode": "lfs",
+     "src": "attack_data/cryptominers_beavertail_esxi/14/linux_auditd.log",
+     "sha256": "dea6a5dc6355012ee205d7cd783c91358422667c1651d10b3bdc433f6c9e1730",
+     "bytes": 208283
+    },
+    {
+     "path": "datasets/attack_techniques/T1082/linux_shell_vmware_esxi_version_check/linux_shell_vmware_esxi_version_check.yml",
+     "mode": "add",
+     "src": "attack_data/cryptominers_beavertail_esxi/15/linux_shell_vmware_esxi_version_check.yml",
+     "sha256": "06bf1a148320ebdc41e7dc8fcfcafdb9ef81f4a07b9354915c5fcdd36af227be",
+     "bytes": 875
+    }
+   ],
+   "sha256": "f320c160f56c399c8b2a8c8b7d2d702bca7995d1f1fae852078d38ab7f615c4a",
+   "blocked": [],
+   "notes": [],
+   "needs": [
+    "splunk_agreement"
+   ],
+   "url": "https://github.com/splunk/attack_data/pull/1316",
+   "rules": [
+    "linux_competing_cryptominer_purge",
+    "linux_xmrig_style_miner_execution",
+    "win_xmrig_style_miner_execution",
+    "linux_python_hidden_extensionless_script",
+    "linux_shell_vmware_esxi_version_check"
+   ]
+  }
+ ]
+}
