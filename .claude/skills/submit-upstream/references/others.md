@@ -5,6 +5,9 @@ As of 2026-12-24. None of ours has had a maintainer's review yet; Copilot review
 **SigmaHQ/sigma.** Follows its own [conventions](https://github.com/SigmaHQ/sigma-specification) for file names, titles
 and tags. A technique tag without a tactic it belongs to is refused. Prefer an update to an existing
 rule (`upstream/updates/<rule>/`) with regression data over a second rule.
+- `sigma check` is not all they run. Their yamllint wants four spaces a level, and `tests/test_rules.py` refuses
+  `\x22`, `\x27` and `\x60` in a regex. #6845, #6846 and #6854 failed on that. The builder now writes both the
+  way they want and runs their yamllint settings and rule tests too.
 
 **elastic/detection-rules.** EQL, converted by `tools/elastic_convert.py`.
 - Copilot comments on every pull request. Seven of ten points were right, two partly, one wrong.

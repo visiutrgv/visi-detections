@@ -156,3 +156,19 @@ chunks:
     start: '2026-12-22T00:00:01Z'
     end: '2026-12-23T00:00:00Z'
     events: 162054
+  - path: 2026-12-26/base-win-01-sysmon_windows.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-windows/2026-12-26_base-win-01-sysmon_windows.log.gz
+    sha256: 99cc9957f3603a82594fe739e75cba821acda178f69dc32b27ffa92191ef2264
+    host: base-win-01
+    format: sysmon_windows
+    start: '2026-12-26T00:00:02Z'
+    end: '2026-12-27T00:00:00Z'
+    events: 439785
+  - path: 2026-12-26/base-win-02-sysmon_windows.log.gz
+    url: https://github.com/visiutrgv/visi-detections/releases/download/baseline-windows/2026-12-26_base-win-02-sysmon_windows.log.gz
+    sha256: 8692e352d21e3ed960fe7ff0cadc4b70d230f58c2dc64b45385fc4dff13dcb1c
+    host: base-win-02
+    format: sysmon_windows
+    start: '2026-12-26T00:00:04Z'
+    end: '2026-12-27T00:00:00Z'
+    events: 487656

@@ -32,8 +32,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -q "pyyaml>=6" sigma-cli "pySigma-validators-sigmahq==0.21.*" "pydantic>=2.14" ruamel.yaml typing_extensions -r tools/requirements-elastic.txt
-      - name: SigmaHQ's validator settings
+      - run: pip install -q "pyyaml>=6" sigma-cli "pySigma-validators-sigmahq==0.21.*" yamllint colorama "pydantic>=2.14" ruamel.yaml typing_extensions -r tools/requirements-elastic.txt
+      - name: SigmaHQ's own checks
         run: |
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/SigmaHQ/sigma.git /tmp/sigma
           git -C /tmp/sigma sparse-checkout set tests

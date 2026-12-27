@@ -551,7 +551,7 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
     conditions = SigmaRule.from_yaml(sigma.read_text(encoding="utf-8")).detection.parsed_condition
     if len(conditions) != 1:
         raise CannotTest("the Sigma rule has more than one condition")
-    tree = conditions[0].parsed
+    tree = et.ec.Query.expanded(conditions[0].parsed)
 
     def hits(events: list[Event], where: str) -> int:
         """How many events the query matches, an accepted difference counted as the Sigma rule has it."""
