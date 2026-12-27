@@ -1,0 +1,29 @@
+# Test data for sigma/win_asyncrat_style_logon_task_or_temp_batch_relaunch.yml, recorded with tools/record.py from emulation/win_asyncrat_style_logon_task_or_temp_batch_relaunch.yaml.
+# Drafted in VISI TIP and recorded on the VISI range by tip-runner (draft.evaluate).
+rule: win_asyncrat_style_logon_task_or_temp_batch_relaunch
+recorded: '2026-12-27T01:29:48Z'
+recorded_on: Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31 (tools/range/windows/recorder-setup.ps1)
+emulation: emulation/win_asyncrat_style_logon_task_or_temp_batch_relaunch.yaml
+true_positive:
+- path: tp-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 3
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+benign:
+- path: benign-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+sandbox_check:
+  date: '2026-12-27'
+  family: AsyncRAT
+  malwarebazaar_sha256: c48104caf420b760048570b9d525b5ab2fb07c00c7c7bd83c6fca527004f94af
+  matches: 3
+  events: 511
+  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.

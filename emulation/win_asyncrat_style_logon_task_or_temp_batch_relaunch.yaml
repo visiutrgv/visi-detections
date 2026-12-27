@@ -1,0 +1,66 @@
+rule: win_asyncrat_style_logon_task_or_temp_batch_relaunch
+platform: windows
+description: |
+  Reproduces the process command lines of AsyncRAT's install step, as seen in VISI's sandbox.
+  No task is created and no RAT runs.
+  The cmd /c schtasks wrapper is played by a copy of C:\Windows\System32\whoami.exe. Its literal
+  arguments carry the schtasks text; whoami rejects them and exits at once, so only the process
+  name and command line are real.
+  Defender blocks schtasks /create text with a /tr program in AppData\Roaming, so the tests use
+  C:\Users\Public and %TEMP% actions for the same branch. The exact sandbox form is in the match
+  example lines.
+  The relaunch batch is a file the test writes with the content '@echo off' and runs through
+  cmd.exe. Each test removes what it creates.
+true_positive:
+  - name: cmd-style schtasks onlogon highest task to Users Public
+    description: |
+      A stand-in named loader.exe carries the wrapper's arguments: schtasks /create, ONLOGON,
+      HIGHEST and an action under C:\Users\Public. One event matches (the stand-in).
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\loader.exe
+      & C:\visi-tmp\x\loader.exe /c schtasks /create /f /sc onlogon /rl highest /tn Updater /tr C:\Users\Public\upd.exe *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: dash options, upper case and an action under %TEMP%
+    description: The same task with dash options, upper-case values and an action under %TEMP%. One event matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\stub.exe
+      & C:\visi-tmp\x\stub.exe /c schtasks.exe -create -f -tn EdgeUpd -tr %TEMP%\edgeupd.exe -rl HIGHEST -sc ONLOGON *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: cmd runs a temp-named relaunch batch
+    description: The test writes tmpB7F0.tmp.bat (content '@echo off') and runs it with cmd.exe /c. One event matches (cmd.exe).
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\Temp | Out-Null
+      Set-Content -Path C:\visi-tmp\Temp\tmpB7F0.tmp.bat -Value '@echo off'
+      & cmd.exe /c C:\visi-tmp\Temp\tmpB7F0.tmp.bat *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\Temp
+benign:
+  - name: vendor logon task with highest run level in Program Files
+    description: Near miss for branch 1. ONLOGON and HIGHEST, but the action is under Program Files, not a user folder.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\vendorsetup.exe
+      & C:\visi-tmp\b\vendorsetup.exe schtasks /create /f /sc onlogon /rl highest /tn ContosoAgent /tr 'C:\Program Files\Contoso\agent.exe' *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: daily backup task from Users Public
+    description: Near miss for branch 1. A create with a user-folder action, but on a daily schedule with no highest run level.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\backupsetup.exe
+      & C:\visi-tmp\b\backupsetup.exe schtasks /create /f /sc daily /st 02:00 /tn VisiBackup /tr C:\Users\Public\backup.exe *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: admin lists scheduled tasks
+    description: The real schtasks.exe with /query, which is not a create.
+    command: |
+      & schtasks.exe /query /fo LIST *> $null
+  - name: cmd runs an ordinary batch file
+    description: Near miss for branch 2. cmd.exe runs a build script whose name is not a temp file name.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Set-Content -Path C:\visi-tmp\b\build.bat -Value '@echo off'
+      & cmd.exe /c C:\visi-tmp\b\build.bat *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b

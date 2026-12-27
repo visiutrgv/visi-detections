@@ -1,0 +1,65 @@
+{
+ "rule": "win_asyncrat_style_logon_task_or_temp_batch_relaunch",
+ "platform": "windows",
+ "recorded": "2026-12-27T01:29:48Z",
+ "vm": "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)",
+ "about": "Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31.0.0",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "cmd-style schtasks onlogon highest task to Users Public",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 264
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "dash options, upper case and an action under %TEMP%",
+   "exit": 0,
+   "seconds": 15.5,
+   "sysmon_events": 290
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "cmd runs a temp-named relaunch batch",
+   "exit": 0,
+   "seconds": 19.7,
+   "sysmon_events": 1070
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "vendor logon task with highest run level in Program Files",
+   "exit": 0,
+   "seconds": 17.9,
+   "sysmon_events": 431
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "daily backup task from Users Public",
+   "exit": 0,
+   "seconds": 15.0,
+   "sysmon_events": 283
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "admin lists scheduled tasks",
+   "exit": 0,
+   "seconds": 18.8,
+   "sysmon_events": 403
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "cmd runs an ordinary batch file",
+   "exit": 0,
+   "seconds": 16.4,
+   "sysmon_events": 326
+  }
+ ]
+}
