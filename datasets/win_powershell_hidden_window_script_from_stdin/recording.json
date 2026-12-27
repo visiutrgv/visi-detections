@@ -1,0 +1,57 @@
+{
+ "rule": "win_powershell_hidden_window_script_from_stdin",
+ "platform": "windows",
+ "recorded": "2026-12-27T00:20:26Z",
+ "vm": "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)",
+ "about": "Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31.0.0",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "stand-in powershell.exe with the sample's exact arguments",
+   "exit": 0,
+   "seconds": 17.5,
+   "sysmon_events": 301
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "short switches through cmd /c",
+   "exit": 0,
+   "seconds": 15.7,
+   "sysmon_events": 302
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "pwsh.exe stand-in with prefixed switches",
+   "exit": 0,
+   "seconds": 15.5,
+   "sysmon_events": 273
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "automation-style stdin PowerShell without a hidden window",
+   "exit": 0,
+   "seconds": 17.2,
+   "sysmon_events": 404
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "hidden PowerShell with an inline command or a script file",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 296
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "explicit normal window with stdin and cmd text only",
+   "exit": 0,
+   "seconds": 18.7,
+   "sysmon_events": 726
+  }
+ ]
+}
