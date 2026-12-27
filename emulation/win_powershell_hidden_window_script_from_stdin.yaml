@@ -1,0 +1,61 @@
+rule: win_powershell_hidden_window_script_from_stdin
+platform: windows
+description: |
+  Reproduces the process line of a loader that starts PowerShell hidden and pipes a script into
+  it with -Command -, as the MopsStealer sample did in VISI's sandbox. No PowerShell is started
+  with these arguments: each "powershell.exe" or "pwsh.exe" is a copy of
+  C:\Windows\System32\whoami.exe. The copy rejects the arguments and exits, so only the image
+  name and the command line are real. Each command is a Windows PowerShell script sent on
+  standard input to the recorder's wrapper. The wrapper has no hidden window, so it does not match.
+true_positive:
+  - name: stand-in powershell.exe with the sample's exact arguments
+    description: A whoami copy named powershell.exe, started with -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command -.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\powershell.exe
+      & C:\visi-tmp\x\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command - *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: short switches through cmd /c
+    description: |
+      cmd.exe /c starts the stand-in with -nop -ep bypass -w hidden -c -. The cmd.exe process
+      carries the same text, but its image is not PowerShell, so only the stand-in matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\powershell.exe
+      & cmd.exe /c "C:\visi-tmp\x\powershell.exe -nop -ep bypass -w hidden -c -" *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: pwsh.exe stand-in with prefixed switches
+    description: A whoami copy named pwsh.exe in a TEMP subfolder, started with -win hidden -com -.
+    expect_matches: 1
+    command: |
+      $d = Join-Path $env:TEMP 'visi-pw'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe (Join-Path $d 'pwsh.exe')
+      & (Join-Path $d 'pwsh.exe') -NoLogo -NoProfile -win hidden -com - *> $null
+      Remove-Item -Recurse -Force $d
+benign:
+  - name: automation-style stdin PowerShell without a hidden window
+    description: Near miss. The script is piped in with -Command -, as automation tools and the recorder's wrapper do, but the window is not hidden.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\powershell.exe
+      & C:\visi-tmp\b\powershell.exe -NoProfile -NonInteractive -Command - *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: hidden PowerShell with an inline command or a script file
+    description: Near miss. A logon-task style hidden window, with the command given inline or as a .ps1 file instead of from standard input.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\powershell.exe
+      & C:\visi-tmp\b\powershell.exe -WindowStyle Hidden -Command Get-Date *> $null
+      & C:\visi-tmp\b\powershell.exe -WindowStyle Hidden -File C:\visi-tmp\b\backup.ps1 *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: explicit normal window with stdin and cmd text only
+    description: Near miss. -WindowStyle Normal with -Command -, then cmd.exe running whoami.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\powershell.exe
+      & C:\visi-tmp\b\powershell.exe -WindowStyle Normal -Command - *> $null
+      & cmd.exe /c "whoami /user" *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b

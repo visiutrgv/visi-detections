@@ -1,0 +1,29 @@
+# Test data for sigma/win_powershell_hidden_window_script_from_stdin.yml, recorded with tools/record.py from emulation/win_powershell_hidden_window_script_from_stdin.yaml.
+# Drafted in VISI TIP and recorded on the VISI range by tip-runner (draft.evaluate).
+rule: win_powershell_hidden_window_script_from_stdin
+recorded: '2026-12-27T00:20:26Z'
+recorded_on: Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31 (tools/range/windows/recorder-setup.ps1)
+emulation: emulation/win_powershell_hidden_window_script_from_stdin.yaml
+true_positive:
+- path: tp-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 3
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+benign:
+- path: benign-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+sandbox_check:
+  date: '2026-12-27'
+  family: MopsStealer
+  malwarebazaar_sha256: 246359a93a19e01aa6e340a8de4aa7991a92a38b7218824d8c975a28f2cfd211
+  matches: 5
+  events: 514
+  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.

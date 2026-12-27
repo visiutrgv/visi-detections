@@ -1,0 +1,17 @@
+match:
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -nop -ep bypass -w hidden -c -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -WindowStyle  Hidden -NonInteractive -Command  -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe /WindowStyle Hidden /Command -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -NoLogo -NoProfile -win hidden -com -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -W 'Hidden' -NoProfile -ExecutionPolicy Bypass -NoLogo -COMMAND -"]
+  - ["C:\\visi-tmp\\x\\powershell.exe", "C:\\visi-tmp\\x\\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command -"]
+  - ["C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -ExecutionPolicy Bypass -WindowStyle:Hidden -Command -", {ParentImage: "C:\\ProgramData\\loader.exe"}]
+no_match:
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -NoProfile -NonInteractive -Command -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command Get-Date"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -File C:\\visi-tmp\\b\\backup.ps1"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Normal -Command -"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe /c \"C:\\visi-tmp\\x\\powershell.exe -nop -ep bypass -w hidden -c -\""]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -NoProfile -Command Get-ChildItem -Force -Hidden -Path C:\\Users\\Public"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -EncodedCommand VwByAGkAdABlAC0ATwB1AHQAcAB1AHQAIAAxAA=="]
