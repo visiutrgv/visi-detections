@@ -117,7 +117,30 @@ class Real(unittest.TestCase):
             if f["mode"] == "update":
                 continue
             theirs = yaml.safe_load((self.out / f["src"]).read_text(encoding="utf-8"))
+            for doc in (ours, theirs):  # only how the quotes in a regex are written may differ
+                doc["regexes"] = [ub.plain_quotes(x) for x in ub.regexes(doc["detection"])]
+                doc["detection"] = re.sub(r"\\+x(22|27|60)", lambda m: chr(int(m[1], 16)), json.dumps(doc["detection"])).replace('\\"', '"')
             self.assertEqual(theirs, {k: v for k, v in ours.items() if not k.startswith("x_")})
+
+    def test_sigma_rules_are_laid_out_the_way_sigmahq_tests_them(self):
+        for x in self.m["submissions"]:
+            if x["target"] != "sigma" or x["files"][0]["mode"] == "update":
+                continue
+            text = (self.out / x["files"][0]["src"]).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"\\x(22|27|60)", x["id"])
+            self.assertEqual({len(m) % 4 for m in re.findall(r"(?m)^( +)\S", text)}, {0}, x["id"])
+
+    def test_the_layout_never_changes_a_rule(self):
+        rule = "title: T\ndescription: |\n  One.\n    Deeper.\ndetection:\n  a:\n    CommandLine|re:\n      - '%s'\n    Image: '%s'\n  condition: a\n"
+        same = "description: |\n  One.\n"
+        text = ub.sigmahq_layout(rule.replace("description: |\n  One.\n    Deeper.\n", same) % (r"[\x22\x27\x60]\\x22\s", r"\x22"))
+        a = yaml.safe_load(text)["detection"]["a"]
+        self.assertEqual(a, {"CommandLine|re": ["[\"'`]" + r"\\x22\s"], "Image": r"\x22"})
+        self.assertIn("\n            - '", text)
+        # Text that is indented inside a description would move, so that rule is left for a person.
+        self.assertIsNone(ub.sigmahq_layout(rule % ("a", "b")))
+        # The value stands in double quotes, which the layout does not rewrite.
+        self.assertIsNone(ub.sigmahq_layout('detection:\n    a:\n        CommandLine|re: "\\\\x22"\n'))
 
     def test_the_windows_miner_rule_is_offered_as_an_update(self):
         x = self.by["sigma/win_xmrig_style_miner_execution"]
