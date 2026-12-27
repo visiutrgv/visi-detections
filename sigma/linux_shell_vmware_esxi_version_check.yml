@@ -30,7 +30,7 @@ detection:
       - '/dash'
       - '/bash'
       - '/busybox'
-  # Any shell boundary on either side: \x60 is a backtick, \x22 and \x27 are quotes.
+  # Any shell boundary on either side, a backtick and quotes included.
   selection_shell_cmd:
     CommandLine|re: '(^|[\s/;&|()<>\x60\x22\x27])vmware[\x22\x27]?\s+-vl?([\s;&|()<>\x60\x22\x27]|$)'
   selection_vmware_bin:
