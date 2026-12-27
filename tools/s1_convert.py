@@ -27,6 +27,11 @@ matches:
   `matches`. Windows rules keep `matches`, since Windows paths and most Windows
   command-line tools ignore case. The backend has no way to write the `m` and
   `s` flags, so a rule that uses them fails to convert instead of losing them.
+- The backend leaves a double quote in a regex as it is, which ends the PowerQuery
+  string there and breaks the query. Here it is escaped.
+- The backend negates a single test without parentheses. SentinelOne accepts
+  `not x contains "y"` and returns nothing for it (pq_lint E_NOT_IN), so a rule with a
+  one-line filter could never alert. Here it is `not (x contains "y")`.
 
 Log sources: process_creation (linux, windows), network_connection (linux,
 windows), dns_query, registry_set and file_event (windows only) and dns (no product,
@@ -312,7 +317,10 @@ def visi_pipeline() -> ProcessingPipeline:
 
 class VisiPQ(SentinelOnePQBackend):
     """The SentinelOne PowerQuery backend with anchored `endswith` and `startswith`, list-form
-    `contains`, case-sensitive `re` (matchcase) and Initiated as event.network.direction."""
+    `contains`, case-sensitive `re` (matchcase), quotes escaped in a `re`, every negation in parentheses
+    and Initiated as event.network.direction."""
+
+    re_escape = (*SentinelOnePQBackend.re_escape, '"')
 
     def __init__(self, *args, matchcase: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -361,6 +369,13 @@ class VisiPQ(SentinelOnePQBackend):
             alts = "|".join(self._re(_prefix(a.value)) for a in cond.args)
             return f'{field} matches "^({alts})"'
         return super().convert_condition_as_in_expression(cond, state)
+
+    def convert_condition_not(self, cond, state):
+        query = super().convert_condition_not(cond, state)
+        bare = f"{self.not_token}{self.token_separator}"
+        if cond.args[0].__class__ in self.precedence or not isinstance(query, str) or not query.startswith(bare):
+            return query  # a negated and/or/not has its parentheses
+        return f"{bare}({query[len(bare):]})"
 
     def convert_condition_field_eq_val_re(self, cond, state):
         flags = set(getattr(cond.value, "flags", ()) or ())
