@@ -1,0 +1,70 @@
+rule: win_attrib_system_hidden_on_user_writable_path
+platform: windows
+description: |
+  Reproduces the process events of DarkComet hiding its file and the Temp folder with
+  attrib +s +h. No attributes are changed: attrib is a copy of
+  C:\Windows\System32\whoami.exe named attrib.exe in C:\visi-tmp\x. The copy rejects its
+  arguments and exits, so only the image name and the command line are real. Target paths
+  are text arguments and need not exist. cmd.exe /c stands in for the sample's cmd /k,
+  which would wait for input. Each command is a Windows PowerShell script sent on standard
+  input to powershell -Command -.
+true_positive:
+  - name: attrib hides a dropped file in the user's Temp folder
+    description: The attrib stand-in with a path under AppData\Local\Temp and +s +h. One event matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\attrib.exe
+      & C:\visi-tmp\x\attrib.exe C:\Users\victim\AppData\Local\Temp\winupd.exe +s +h *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: cmd runs attrib on the whole Temp folder
+    description: cmd.exe /c runs the stand-in on the Temp folder. Two events match, cmd.exe and attrib.exe.
+    expect_matches: 2
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\attrib.exe
+      & cmd.exe /c "C:\visi-tmp\x\attrib.exe C:\Users\victim\AppData\Local\Temp\ +s +h" *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: upper-case options before a Users Public path
+    description: The options come first and in upper case, with the target under C:\Users\Public. One event matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\attrib.exe
+      & C:\visi-tmp\x\attrib.exe +H +S C:\Users\Public\Libraries\svcupd.exe *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+  - name: cmd hides a ProgramData folder recursively
+    description: cmd.exe /c runs the stand-in on a ProgramData folder with /s /d. Two events match.
+    expect_matches: 2
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\x | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\attrib.exe
+      & cmd.exe /c "C:\visi-tmp\x\attrib.exe +s +h C:\ProgramData\updsvc\ /s /d" *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\x
+benign:
+  - name: folder customization desktop.ini
+    description: An admin marks a desktop.ini in Documents as system and hidden. The desktop.ini filter excludes it.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\attrib.exe
+      & C:\visi-tmp\b\attrib.exe +s +h C:\Users\victim\Documents\Projects\desktop.ini *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: hide only, and unhide
+    description: A user hides a note with +h alone, then an admin clears -s -h on a Temp file. Neither line has both +s and +h.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\attrib.exe
+      & C:\visi-tmp\b\attrib.exe +h C:\Users\victim\AppData\Local\Temp\notes.txt *> $null
+      & C:\visi-tmp\b\attrib.exe -s -h C:\Users\victim\AppData\Local\Temp\setup.exe *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: system and hidden outside user folders
+    description: +s +h on a marker file in a root-level admin folder, which is not a user-writable location.
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\visi-tmp\b | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\b\attrib.exe
+      & C:\visi-tmp\b\attrib.exe +s +h C:\BootMarker\marker.dat *> $null
+      Remove-Item -Recurse -Force C:\visi-tmp\b
+  - name: cmd lists hidden files
+    description: cmd.exe lists hidden files in Users\Public, with no attrib command.
+    command: |
+      & cmd.exe /c "dir /a:h C:\Users\Public" *> $null

@@ -1,0 +1,73 @@
+{
+ "rule": "win_attrib_system_hidden_on_user_writable_path",
+ "platform": "windows",
+ "recorded": "2026-12-27T00:08:16Z",
+ "vm": "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)",
+ "about": "Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31.0.0",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "attrib hides a dropped file in the user's Temp folder",
+   "exit": 0,
+   "seconds": 20.1,
+   "sysmon_events": 305
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "cmd runs attrib on the whole Temp folder",
+   "exit": 0,
+   "seconds": 25.1,
+   "sysmon_events": 1135
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "upper-case options before a Users Public path",
+   "exit": 0,
+   "seconds": 20.6,
+   "sysmon_events": 339
+  },
+  {
+   "kind": "true_positive",
+   "n": 4,
+   "name": "cmd hides a ProgramData folder recursively",
+   "exit": 0,
+   "seconds": 22.1,
+   "sysmon_events": 739
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "folder customization desktop.ini",
+   "exit": 0,
+   "seconds": 20.5,
+   "sysmon_events": 366
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "hide only, and unhide",
+   "exit": 0,
+   "seconds": 44.3,
+   "sysmon_events": 5366
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "system and hidden outside user folders",
+   "exit": 0,
+   "seconds": 18.6,
+   "sysmon_events": 331
+  },
+  {
+   "kind": "benign",
+   "n": 4,
+   "name": "cmd lists hidden files",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 348
+  }
+ ]
+}
