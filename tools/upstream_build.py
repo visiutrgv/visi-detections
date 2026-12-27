@@ -73,6 +73,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -523,6 +524,45 @@ def sigmahq_update(r: Rule, folder: Path) -> Submission:
     return s
 
 
+def regexes(node, inside: bool = False):
+    """Every value of a |re field in a parsed detection."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from regexes(v, inside or "|re" in str(k))
+    elif isinstance(node, list):
+        for v in node:
+            yield from regexes(v, inside)
+    elif inside and isinstance(node, str):
+        yield node
+
+
+def plain_quotes(regex: str) -> str:
+    """The same regex with \\x22, \\x27 and \\x60 written as the characters: SigmaHQ's tests refuse \\x."""
+    return re.sub(r"\\(x22|x27|x60|.)", lambda m: chr(int(m[1][1:], 16)) if len(m[1]) == 3 else m[0], regex)
+
+
+def sigmahq_layout(text: str) -> str | None:
+    """A rule as SigmaHQ's tests and yamllint want it (plain quotes in a regex, four spaces a level).
+    None when that cannot be done without changing the rule."""
+    before = yaml.safe_load(text)
+    for value in dict.fromkeys(regexes(before.get("detection"))):
+        if plain_quotes(value) != value:
+            ours, theirs = ("'" + x.replace("'", "''") + "'" for x in (value, plain_quotes(value)))
+            text = text.replace(ours, theirs)
+    steps = [len(m) for m in re.findall(r"(?m)^( +)\S", text)]
+    if steps and min(steps) == 2:
+        text = re.sub(r"(?m)^( +)(?=\S)", lambda m: m[1] * 2, text)
+
+    def want(node, inside=False):
+        if isinstance(node, dict):
+            return {k: want(v, inside or "|re" in str(k)) for k, v in node.items()}
+        if isinstance(node, list):
+            return [want(v, inside) for v in node]
+        return plain_quotes(node) if inside and isinstance(node, str) else node
+
+    return text if yaml.safe_load(text) == {**before, "detection": want(before.get("detection"))} else None
+
+
 def sigmahq(r: Rule) -> Submission:
     folder = r.root / "upstream" / "updates" / r.name
     if folder.is_dir():
@@ -545,7 +585,10 @@ def sigmahq(r: Rule) -> Submission:
     text = re.sub(r"(?m)^x_[a-z0-9_]+:.*\n(?:[ \t]+.*\n|\n(?=[ \t]))*", "", text if text.endswith("\n") else text + "\n")
     if yaml.safe_load(text) != doc:
         s.blocked.append("the rule's VISI-only keys could not be removed cleanly")
-    s.add(f"{where}/{prefix}_{stem}.yml", text)
+    laid_out = sigmahq_layout(text)
+    if laid_out is None:
+        s.blocked.append("the rule could not be laid out the way SigmaHQ wants without changing it")
+    s.add(f"{where}/{prefix}_{stem}.yml", laid_out or text)
     s.body = "\n".join([
         "### Summary of the Pull Request",
         "",
@@ -929,6 +972,25 @@ def upstream_blob(cache: Path, path: str) -> str | None:
     return p.stdout.strip() if p.returncode == 0 else None
 
 
+def sigma_tests(out: Path, entry: dict, clone: Path) -> str | None:
+    """SigmaHQ's yamllint settings and its older rule tests on the files, which sigma check does not cover."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for f in entry["files"]:
+            if f["path"].endswith(".yml"):
+                dest = Path(tmp) / f["path"]
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(out / f["src"], dest)
+        env = {**os.environ, "PYTHONUTF8": "1"}
+        for name, command in (("yamllint", ["-m", "yamllint", "--strict", "-f", "parsable", "-c", str(clone / ".yamllint"), "."]),
+                              ("rule tests", [str(clone / "tests" / "test_rules.py")])):
+            p = subprocess.run([sys.executable, *command], cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if p.returncode:
+                said = [x.strip() for x in (p.stdout + p.stderr).splitlines()]
+                why = [x for x in said if re.search(r"\[(error|warning)\]|^Rule |^AssertionError|No module named|Error:", x)] or [x for x in said if x][-1:]
+                return f"SigmaHQ's {name} reject it: {plain('; '.join(dict.fromkeys(why)))[:300] or 'see the workflow log'}"
+    return None
+
+
 def sigma_check(out: Path, entry: dict, clone: Path) -> str | None:
     """SigmaHQ's own validators on the rule file; the first problem, or None."""
     p = subprocess.run(
@@ -1087,9 +1149,7 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
                 entry["blocked"] = [*s.blocked, f"it goes out with others, as {target}/{bundle_of[target, r.name].name}"]
             entry["url"] = urls.get((r.name, TARGETS[target]))
             if target == "sigma" and sigma_clone:
-                problem = sigma_check(out, entry, sigma_clone)
-                if problem:
-                    entry["blocked"].append(problem)
+                entry["blocked"] += [x for x in (sigma_check(out, entry, sigma_clone), sigma_tests(out, entry, sigma_clone)) if x]
             if target == "atomic" and atomic_clone:
                 problem = atomic_check(out, entry, atomic_clone)
                 if problem:
@@ -1117,7 +1177,7 @@ def main() -> int:
     ap.add_argument("--commit", default="")
     ap.add_argument("--dupes", action="store_true", help="block rules upstream already covers (clones the targets)")
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "visi-upstream")
-    ap.add_argument("--sigma-check", type=Path, help="a SigmaHQ/sigma checkout whose tests/sigma_cli_conf.yml to validate with")
+    ap.add_argument("--sigma-check", type=Path, help="a SigmaHQ/sigma checkout whose validator settings, yamllint settings and rule tests to run")
     ap.add_argument("--atomic-check", type=Path, help="a redcanaryco/atomic-red-team checkout whose own checks to run")
     ap.add_argument("--elastic-check", type=Path, help="an elastic/detection-rules checkout (its .venv, or this Python, has its packages) whose own tests to run")
     ap.add_argument("--elastic-results", type=Path, help="what tools/elastic_test.py --results wrote; without it no Elastic submission is ready")

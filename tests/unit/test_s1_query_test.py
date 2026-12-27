@@ -554,6 +554,10 @@ class RealTools(Names):
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"differ from the Sigma rule in case only: a regular expression .*; = and in are")
 
+    def test_a_rule_with_windash_is_read(self):
+        tp, benign = ([event(x).replace("Linux-Sysmon", "Microsoft-Windows-Sysmon")] for x in ("schtasks /create /f", "schtasks /query"))
+        self.assertIn("PASS r: 1 attack and 0 benign", self.verdict("process_creation", {"CommandLine|contains|windash": " /create "}, "windows", tp, benign))
+
     def test_a_wrong_conversion_and_a_lint_error_fail(self):
         tp, benign = [event("curl x", image="/usr/bin/curl")], [event("x", image="/opt/curls")]
         self.rule(tp, benign, query=re.sub(r'matches "/curl\$"', 'contains "/curl"', CURL))
