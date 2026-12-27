@@ -1,0 +1,16 @@
+match:
+  - ["C:\\Windows\\SysWOW64\\cmd.exe", "\"C:\\Windows\\System32\\cmd.exe\" /k attrib \"C:\\Users\\jdoe\\AppData\\Local\\Temp\\invoice.exe\" +s +h"]
+  - ["C:\\Windows\\SysWOW64\\attrib.exe", "attrib  \"C:\\Users\\jdoe\\AppData\\Local\\Temp\" +s +h"]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib +H +S C:\\Users\\Public\\Libraries\\svcupd.exe"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c attrib +s +h C:\\ProgramData\\updsvc /s /d"]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib.exe +h +s \"C:\\Users\\jdoe\\Downloads\\setup helper.exe\""]
+  - ["C:\\Windows\\System32\\attrib.exe", "C:\\Windows\\System32\\attrib.exe +s  +h C:\\Users\\jdoe\\Desktop\\tool.exe"]
+  - ["C:\\visi-tmp\\x\\attrib.exe", "\"C:\\visi-tmp\\x\\attrib.exe\" C:\\Users\\victim\\AppData\\Local\\Temp\\winupd.exe +s +h"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe /c \"C:\\visi-tmp\\x\\attrib.exe C:\\Users\\victim\\AppData\\Local\\Temp\\ +s +h\""]
+no_match:
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h C:\\Users\\victim\\Documents\\Projects\\desktop.ini"]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib +h C:\\Users\\victim\\AppData\\Local\\Temp\\notes.txt"]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib -s -h C:\\Users\\victim\\AppData\\Local\\Temp\\setup.exe"]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h C:\\BootMarker\\marker.dat"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe /c \"dir /a:h C:\\Users\\Public\""]
+  - ["C:\\Windows\\System32\\findstr.exe", "findstr /i \"attrib +s +h\" C:\\Users\\jdoe\\Documents\\notes.txt"]
