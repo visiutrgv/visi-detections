@@ -52,7 +52,7 @@ except ImportError:  # Python before 3.11
 from sigma.conditions import ConditionAND, ConditionFieldEqualsValueExpression, ConditionNOT, ConditionOR
 from sigma.exceptions import SigmaError
 from sigma.rule import SigmaRule
-from sigma.types import SigmaCasedString, SigmaNull, SigmaNumber, SigmaRegularExpression, SigmaRegularExpressionFlag, SigmaString, SpecialChars
+from sigma.types import SigmaCasedString, SigmaExpansion, SigmaNull, SigmaNumber, SigmaRegularExpression, SigmaRegularExpressionFlag, SigmaString, SpecialChars
 
 ROOT = Path(__file__).resolve().parent.parent
 ATTACK = json.loads((ROOT / "tools" / "attack_v18.json").read_text(encoding="utf-8"))
@@ -360,7 +360,18 @@ class Query:
         conditions = rule.detection.parsed_condition
         if len(conditions) != 1:
             raise ConvertError("more than one condition")
-        self.tree = conditions[0].parsed
+        self.tree = self.expanded(conditions[0].parsed)
+
+    @classmethod
+    def expanded(cls, c):
+        """The condition with each value that stands for several, as |windash makes, as an OR of them."""
+        if isinstance(c, ConditionFieldEqualsValueExpression):
+            if not isinstance(c.value, SigmaExpansion):
+                return c
+            return ConditionOR([cls.expanded(ConditionFieldEqualsValueExpression(c.field, v)) for v in c.value.values])
+        if hasattr(c, "args"):
+            c.args = [cls.expanded(a) for a in c.args]
+        return c
 
     def field(self, name: str | None) -> str:
         if name not in FIELDS:

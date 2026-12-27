@@ -22,6 +22,21 @@ class CommandLines(unittest.TestCase):
                 with self.subTest(rule=name, line=event["CommandLine"]):
                     self.assertEqual(et.sigma_matches(tree, event), want)
 
+    def test_windash(self):
+        def tree(condition: str):
+            return et.ec.Query(et.ec.SigmaRule.from_yaml(
+                "title: t\nlogsource: {product: windows, category: process_creation}\ndetection:\n"
+                "  a: {CommandLine|contains|windash: ' /create '}\n  b: {CommandLine|contains|all|windash: [' /sc ', ' /tn ']}\n"
+                f"  condition: {condition}\n")).tree
+
+        for condition, line, want in (
+            ("a", "schtasks /create /f", True), ("a", "schtasks -CREATE /f", True), ("a", "schtasks \u2013create /f", True), ("a", "schtasks /query /f", False),
+            ("not a", "schtasks -create /f", False), ("not a", "schtasks /query", True),
+            ("a and b", "schtasks -create /sc onlogon -tn x", True), ("a and b", "schtasks -create /sc onlogon", False),
+        ):
+            with self.subTest(condition=condition, line=line):
+                self.assertEqual(et.sigma_matches(tree(condition), {"CommandLine": line}), want)
+
     def test_the_shared_file_is_gone(self):
         self.assertFalse((ROOT / "tests" / "command_lines.yml").exists(), "nothing reads it: a rule's lines go in tests/command_lines/<rule>.yml")
 
