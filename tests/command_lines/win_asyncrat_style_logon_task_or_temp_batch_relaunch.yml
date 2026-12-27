@@ -1,0 +1,16 @@
+match:
+  - ["C:\\Windows\\SysWOW64\\schtasks.exe", "schtasks  /create /f /sc onlogon /rl highest /tn \"Updater\" /tr '\"C:\\Users\\user1\\AppData\\Roaming\\upd.exe\"' "]
+  - ["C:\\Windows\\SysWOW64\\cmd.exe", "\"C:\\Windows\\System32\\cmd.exe\" /c schtasks /create /f /sc onlogon /rl highest /tn \"Updater\" /tr '\"C:\\Users\\user1\\AppData\\Roaming\\upd.exe\"' & exit"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "schtasks.exe -create -f -sc ONLOGON -rl HIGHEST -tn EdgeUpd -tr %TEMP%\\edgeupd.exe"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "C:\\Windows\\System32\\schtasks.exe /create /tn \"Updater\" /tr \"C:\\Users\\Public\\upd.exe\" /RL HIGHEST /SC ONLOGON /F"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc  onlogon /rl  highest /tn svc /tr \"%LOCALAPPDATA%\\svc\\svc.exe\""]
+  - ["C:\\Windows\\SysWOW64\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"\"C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat\"\""]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\visi-tmp\\Temp\\TMPB7F0.TMP.BAT"]
+  - ["C:\\visi-tmp\\x\\loader.exe", "C:\\visi-tmp\\x\\loader.exe /c schtasks /create /f /sc onlogon /rl highest /tn Updater /tr C:\\Users\\Public\\upd.exe"]
+no_match:
+  - ["C:\\visi-tmp\\b\\vendorsetup.exe", "C:\\visi-tmp\\b\\vendorsetup.exe schtasks /create /f /sc onlogon /rl highest /tn ContosoAgent /tr \"C:\\Program Files\\Contoso\\agent.exe\""]
+  - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc daily /st 02:00 /tn VisiBackup /tr C:\\Users\\Public\\backup.exe"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "\"C:\\Windows\\system32\\schtasks.exe\" /query /fo LIST"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /delete /tn Updater /f"]
+  - ["C:\\Windows\\System32\\cmd.exe", "\"C:\\Windows\\system32\\cmd.exe\" /c C:\\visi-tmp\\b\\build.bat"]
+  - ["C:\\Windows\\System32\\notepad.exe", "notepad.exe C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat"]
