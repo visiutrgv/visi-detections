@@ -418,12 +418,13 @@ class Lines(Case):
 
     def test_one_long_line(self):
         slow = r"(^|[;&|(){}\x60]|[^\S ])[\s\x22\x27]*(\S*/)?vmware\s+-v"  # like our ESXi rule before its review
-        for regex in (slow, r"[;&]\s*\x22?\s*kill\s", r"\s+-v"):
-            self.one("note", "seconds on a line of", self.said("regex-backtracking", {"selection": {"CommandLine|re": regex}}))
-        self.one("note", "seconds on a line of", self.said("regex-backtracking", {"selection": {"CommandLine|re": r"\srun\s+\s*-v"}}, match=[("/usr/bin/sh", "sh -c run -v")]))
-        with mock.patch.object(rc, "SECONDS", 0.3):
-            rc.CLOCK.stop()
-            self.one("note", "more than 0.3 seconds on a line of 5000 characters that repeats '\\n'", self.said("regex-backtracking", {"selection": {"CommandLine|re": slow}}))
+        with mock.patch.object(rc, "SLOW", 1e-6):  # a fast computer must not take these for sound ones
+            for regex in (slow, r"[;&]\s*\x22?\s*kill\s", r"\s+-v"):
+                self.one("note", "seconds on a line of", self.said("regex-backtracking", {"selection": {"CommandLine|re": regex}}))
+            self.one("note", "seconds on a line of", self.said("regex-backtracking", {"selection": {"CommandLine|re": r"\srun\s+\s*-v"}}, match=[("/usr/bin/sh", "sh -c run -v")]))
+        endless = r"\s*\s*\s*vmware"  # quick on 40 spaces, hours on 5000: no computer finishes it in time
+        with mock.patch.object(rc, "SECONDS", 1):
+            self.one("note", "more than 1 seconds on a line of 5000 characters that repeats '\\n'", self.said("regex-backtracking", {"selection": {"CommandLine|re": endless}}))
         self.assertEqual(self.said("regex-backtracking", {"selection": {"CommandLine|re": r"(^|[\s/;&|(])vmware\s+-v"}}, match=[("/usr/bin/sh", "sh -c vmware -v")]), [])
 
 
