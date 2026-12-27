@@ -22,17 +22,17 @@ except ImportError:
     HAVE_S1 = False
 
 
-def rule(product: str, detection: str) -> str:
+def rule(product: str, detection: str, condition: str = "s") -> str:
     return (f"title: t\nlogsource:\n    product: {product}\n    category: process_creation\n"
-            f"detection:\n{detection}    condition: s\n")
+            f"detection:\n{detection}    condition: {condition}\n")
 
 
 @unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
 class Convert(unittest.TestCase):
-    def convert(self, product, detection):
+    def convert(self, product, detection, condition="s"):
         from sigma.collection import SigmaCollection
         from s1_convert import VisiPQ
-        return VisiPQ(matchcase=product == "linux").convert(SigmaCollection.from_yaml(rule(product, detection)))[0]
+        return VisiPQ(matchcase=product == "linux").convert(SigmaCollection.from_yaml(rule(product, detection, condition)))[0]
 
     def test_linux_endswith_is_anchored(self):
         q = self.convert("linux", "    s:\n        Image|endswith:\n            - '/sh'\n            - '/bash'\n")
@@ -84,6 +84,21 @@ class Convert(unittest.TestCase):
     def test_windows_regex_keeps_plain_matches(self):
         q = self.convert("windows", "    s:\n        CommandLine|re: 'foo'\n")
         self.assertIn('tgt.process.cmdline matches "foo"', q)
+
+    def test_a_quote_in_a_regex_is_escaped(self):
+        for product, op in (("linux", "matches:matchcase"), ("windows", "matches")):
+            for regex, want in (("a[\"'']?b", r"""a[\"']?b"""), (r'a\"b', r'a\\\"b')):  # '' is one ' in YAML
+                with self.subTest(product=product, regex=regex):
+                    q = self.convert(product, f"    s:\n        CommandLine|re: '{regex}'\n")
+                    self.assertIn(f'tgt.process.cmdline {op} "{want}"', q)
+
+    def test_a_negated_test_is_in_parentheses(self):
+        for test, want in (("CommandLine|contains: 'x'", 'tgt.process.cmdline contains "x"'), ("CommandLine|endswith: 'x'", 'tgt.process.cmdline matches "x$"'),
+                           ("CommandLine|re: 'x'", 'tgt.process.cmdline matches "x"'), ("CommandLine: 'x'", 'tgt.process.cmdline="x"'),
+                           ("CommandLine|contains: ['x', 'y']", 'tgt.process.cmdline contains ("x", "y")')):
+            with self.subTest(test=test):
+                q = self.convert("windows", f"    a:\n        User: u\n    f:\n        {test}\n", "a and not f")
+                self.assertIn(f"not ({want})", q)
 
     def test_regex_flags_powerquery_cannot_write_are_refused(self):
         for flag in ("m", "s"):
