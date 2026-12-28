@@ -26,4 +26,8 @@ sandbox_check:
   malwarebazaar_sha256: c48104caf420b760048570b9d525b5ab2fb07c00c7c7bd83c6fca527004f94af
   matches: 3
   events: 511
-  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.
+  path: sandbox-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). The matched events are in sandbox-sysmon_windows.log, with the sandbox's own names and IDs replaced. The rest of that telemetry is not published.

@@ -222,8 +222,15 @@ class Rule:
             sample = f" (MalwareBazaar sha256 `{sb['sha256']}`)" if sb.get("sha256") else ""
             out += ["", f"The rule was also checked against real malware: it matched {sb['matches']} of the {sb['events']} Sysmon events of a sample{family}{sample} "
                         "and its child processes, recorded when it ran in VISI's isolated malware sandbox (no internet access), and none of that run's "
-                        "other events. That telemetry is not published."]
+                        f"other events. {self.sandbox_log(sb)}"]
         return "\n".join(out)
+
+    def sandbox_log(self, sb: dict) -> str:
+        """Where the events the rule matched in the sandbox are, or that they are not published."""
+        if not sb.get("path"):
+            return "That telemetry is not published."
+        return (f"The matched events are in {REPO_URL}/blob/main/datasets/{self.name}/{sb['path']}, with the sandbox's own names replaced; "
+                "the rest of that log is not published.")
 
     def sandbox_check(self) -> dict | None:
         """datasets/<rule>/dataset.yml sandbox_check: the TIP range test also replayed the rule over the Sysmon telemetry of the real
@@ -239,9 +246,11 @@ class Rule:
             return None
         family = str(sb.get("family") or "")
         sha = str(sb.get("malwarebazaar_sha256") or "")
+        path = str(sb.get("path") or "")
         return {"matches": matches, "events": events,
                 "family": family if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}", family) else None,
-                "sha256": sha if re.fullmatch(r"[0-9a-f]{64}", sha) else None}
+                "sha256": sha if re.fullmatch(r"[0-9a-f]{64}", sha) else None,
+                "path": path if re.fullmatch(r"sandbox-[a-z0-9_-]+\.log", path) else None}
 
     def credit(self) -> str:
         ai = " The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person." if self.ai else ""
@@ -852,7 +861,7 @@ def security_content_bundle(b: Bundle, parts: list[Submission], twin: Bundle | N
         if sb:
             sandbox.append(f"- {plain(doc.get('name'))} was also checked against a real{' ' + sb['family'] if sb['family'] else ''} sample"
                            f"{' (MalwareBazaar sha256 `' + sb['sha256'] + '`)' if sb['sha256'] else ''} run in our isolated sandbox: "
-                           f"its Sigma rule matched {sb['matches']} of {count(sb['events'], 'Sysmon event')}. That log is not published.")
+                           f"its Sigma rule matched {sb['matches']} of {count(sb['events'], 'Sysmon event')}. {r.sandbox_log(sb)}")
     data_pr = short_pr(twin.url) if twin else None
     unchecked = any("Verified references" in n for p in parts for n in p.notes)
     return "\n".join([

@@ -599,6 +599,14 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
                 problems.append(f"{n} matches in {entry['path']}, fewer than {least}")
             if word == "benign" and n > most:
                 problems.append(f"{n} matches in the benign {entry['path']}, more than {most}")
+    real = st.sandbox_entry(meta)
+    if real:  # what the rule matched when a real sample ran: the query has to find all of it
+        cases = [Event(k, s, d, k == category and sigma_matches(tree, d)) for k, s, d in read_events(st.fetch(real, folder))]
+        n = hits(cases, real["path"])
+        counts["events"] += len(cases)
+        counts["attack"] += n
+        if n != len(cases) or not cases:
+            problems.append(f"{n} matches in {real['path']}, which holds {len(cases)} events a real sample made and the rule matched")
 
     try:
         cases = et.rule_lines(root, name)
