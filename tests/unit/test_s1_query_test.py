@@ -96,6 +96,16 @@ class Repo(unittest.TestCase):
         return code, out.getvalue()
 
 
+class Numbered(unittest.TestCase):
+    def test_only_what_the_converter_writes_becomes_the_character(self):
+        def read(q: str) -> str:
+            return qt.REGEX_VALUE.sub(lambda v: qt.NUMBERED.sub(qt.as_character, v[0]), q)
+
+        self.assertEqual(read(r'f matches "\\s(-|\\x{2013})\"w" and g matches:matchcase "a\\\\\\x{2014}"'), 'f matches "\\\\s(-|\u2013)\\"w" and g matches:matchcase "a\\\\\\\\\u2014"')
+        for same in (r'f contains "\\x{2013}"', r'f matches "C:\\\\x{2013}"', r'f matches "a\\x{41}"', r'f matches "a\\x{ffffff}"', r'f contains " matches \\x{2013}"'):
+            self.assertEqual(read(same), same)
+
+
 class Verdicts(Repo):
     TP, BENIGN = [event("curl x", image="/usr/bin/curl"), net_event("/usr/bin/curl")], [event("ls", image="/usr/bin/ls")]
 

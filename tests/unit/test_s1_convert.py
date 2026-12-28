@@ -92,6 +92,14 @@ class Convert(unittest.TestCase):
                     q = self.convert(product, f"    s:\n        CommandLine|re: '{regex}'\n")
                     self.assertIn(f'tgt.process.cmdline {op} "{want}"', q)
 
+    def test_a_character_outside_ascii_in_a_regex_is_written_by_its_number(self):
+        q = self.convert("windows", "    s:\n        CommandLine|re: '\\s(-|\u2013|\u2015)w'\n")
+        self.assertIn(r'tgt.process.cmdline matches "\\s(-|\\x{2013}|\\x{2015})w"', q)
+        for modifier, value, want in (("re", "x\\\u2013w", r"x\\x{2013}w"), ("re", "x\\\\\u2013w", r"x\\\\\\x{2013}w"), ("re", "x[\\\u2013\\-]w", r"x[\\x{2013}\\-]w"),
+                                      ("endswith", " \u2013", r" \\x{2013}$")):
+            with self.subTest(value=value):
+                self.assertIn(f'tgt.process.cmdline matches "{want}"', self.convert("windows", f"    s:\n        CommandLine|{modifier}: '{value}'\n"))
+
     def test_a_negated_test_is_in_parentheses(self):
         for test, want in (("CommandLine|contains: 'x'", 'tgt.process.cmdline contains "x"'), ("CommandLine|endswith: 'x'", 'tgt.process.cmdline matches "x$"'),
                            ("CommandLine|re: 'x'", 'tgt.process.cmdline matches "x"'), ("CommandLine: 'x'", 'tgt.process.cmdline="x"'),

@@ -31,3 +31,17 @@ sandbox_check:
   zircolite_args:
   - --xml-input
   note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). The matched events are in sandbox-sysmon_windows.log, with the sandbox's own names and IDs replaced. The rest of that telemetry is not published.
+s1_tenant_test:
+  date: '2026-12-28'
+  result: pass
+  by: a SentinelOne maintainer, in the review of Sentinel-One/ai-siem#197
+  notes: >-
+    Custom Detection rule on a SentinelOne lab tenant, with harmless stand-ins on a Windows
+    Server 2022 endpoint. All 4 positive commands matched and a live alert was raised (the
+    sample's own arguments, short switches, slash switches and a quoted value). Standard input
+    without a hidden window, a hidden window with an inline command or with -File and a script,
+    -WindowStyle Normal, and a cmd line that only names the switches did not match. pwsh.exe was
+    checked on a sample command line only. Over the 30 days before the test the query matched
+    nothing, with about 1,800 PowerShell starts. The query changed after the test and has not run
+    on a tenant since: a lone dash without -Command, a quoted dash, -File - with
+    arguments, Unicode dashes, shortened values and the value 1 now match too.

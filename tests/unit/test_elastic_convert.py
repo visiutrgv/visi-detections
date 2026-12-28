@@ -148,6 +148,9 @@ class Expressions(unittest.TestCase):
         self.assertEqual(ec.Regex("^[a-c]$", True).text, "[a-cA-C]")
         self.assertEqual(ec.Regex("^[X-c]$", True).text, "[X-cx-zA-C]")
         self.assertEqual(ec.Regex("^[a-c0-9]$").text, "[a-c0-9]")
+        self.assertEqual(ec.Regex("^(-|\u2013|\u2014|\u2015)w$").text, "([\\-\u2013\u2014\u2015])w")
+        with self.assertRaisesRegex(ec.ConvertError, r"U\+00E9"):
+            ec.Regex("caf\u00e9")
         self.assertEqual(ec.Regex("^[^a_]$", True).text, "[^aA_]")
 
     def test_a_bracket_in_a_class_is_no_named_class(self):
