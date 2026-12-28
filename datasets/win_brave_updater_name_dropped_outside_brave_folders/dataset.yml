@@ -1,0 +1,29 @@
+# Test data for sigma/win_brave_updater_name_dropped_outside_brave_folders.yml, recorded with tools/record.py from emulation/win_brave_updater_name_dropped_outside_brave_folders.yaml.
+# Drafted in VISI TIP and recorded on the VISI range by tip-runner (draft.evaluate).
+rule: win_brave_updater_name_dropped_outside_brave_folders
+recorded: '2026-12-28T18:02:07Z'
+recorded_on: Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31 (tools/range/windows/recorder-setup.ps1)
+emulation: emulation/win_brave_updater_name_dropped_outside_brave_folders.yaml
+true_positive:
+- path: tp-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  min_matches: 3
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+benign:
+- path: benign-sysmon_windows.log
+  format: Sysmon for Windows, one XML event per line
+  zircolite_args:
+  - --xml-input
+  max_matches: 0
+  source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational
+  sourcetype: XmlWinEventLog
+sandbox_check:
+  date: '2026-12-28'
+  family: QuasarRAT
+  malwarebazaar_sha256: b6d48c125cbc7e307594d69991faeb8b8be83bf3c1ad47fe882fa6a55bee2850
+  matches: 2
+  events: 199
+  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.

@@ -1,0 +1,56 @@
+rule: win_brave_updater_name_dropped_outside_brave_folders
+platform: windows
+description: |
+  Reproduces the file drops of the QuasarRAT loader: a program named BraveUpdate.exe written outside
+  Brave's Update folder, and a program written into the root of AppData\Local\BraveSoftware. Every
+  "program" is a copy of C:\Windows\System32\whoami.exe made by Copy-Item. Nothing is run and no task is
+  created. Each test removes what it created. Folder creation may also be logged as event 11, but folder
+  names do not end in .exe and do not match.
+true_positive:
+  - name: BraveUpdate.exe dropped in a folder under AppData\Roaming
+    description: As in the sandbox run, the payload is written as BraveUpdate.exe in a folder of its own under Roaming. One event 11 matches branch 1.
+    expect_matches: 1
+    command: |
+      $d = 'C:\Users\victim\AppData\Roaming\upd'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe 'C:\Users\victim\AppData\Roaming\upd\BraveUpdate.exe'
+      Remove-Item -Recurse -Force $d
+  - name: setup program dropped in the root of AppData\Local\BraveSoftware
+    description: The loader's first stage, BraveSetup.exe written directly into the BraveSoftware folder. One event 11 matches branch 2.
+    expect_matches: 1
+    command: |
+      $d = 'C:\Users\victim\AppData\Local\BraveSoftware'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe 'C:\Users\victim\AppData\Local\BraveSoftware\BraveSetup.exe'
+      Remove-Item -Recurse -Force $d
+  - name: BraveUpdate.exe dropped in a new ProgramData folder
+    description: A variant that stages the payload under ProgramData instead of Roaming. One event 11 matches branch 1.
+    expect_matches: 1
+    command: |
+      $d = 'C:\ProgramData\BraveCache'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe 'C:\ProgramData\BraveCache\BraveUpdate.exe'
+      Remove-Item -Recurse -Force $d
+benign:
+  - name: Brave's real per-user updater folder
+    description: Near miss for branch 1, BraveUpdate.exe in AppData\Local\BraveSoftware\Update, where Brave installs it.
+    command: |
+      $d = 'C:\Users\victim\AppData\Local\BraveSoftware\Update'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe 'C:\Users\victim\AppData\Local\BraveSoftware\Update\BraveUpdate.exe'
+      Remove-Item -Recurse -Force 'C:\Users\victim\AppData\Local\BraveSoftware'
+  - name: browser program and a settings file under BraveSoftware
+    description: Near miss for branch 2, brave.exe in the Brave-Browser\Application subfolder and a text file in the BraveSoftware root.
+    command: |
+      $d = 'C:\Users\victim\AppData\Local\BraveSoftware\Brave-Browser\Application'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe 'C:\Users\victim\AppData\Local\BraveSoftware\Brave-Browser\Application\brave.exe'
+      Set-Content -Path 'C:\Users\victim\AppData\Local\BraveSoftware\install.log' -Value 'visi test file'
+      Remove-Item -Recurse -Force 'C:\Users\victim\AppData\Local\BraveSoftware'
+  - name: Omaha-style installer extraction in TEMP
+    description: Near miss for branch 1, BraveUpdate.exe extracted into a GUM*.tmp folder under the user's TEMP, as Omaha-based installers do.
+    command: |
+      $d = Join-Path $env:TEMP 'GUM1A2B.tmp'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      Copy-Item C:\Windows\System32\whoami.exe (Join-Path $d 'BraveUpdate.exe')
+      Remove-Item -Recurse -Force $d

@@ -1,0 +1,57 @@
+{
+ "rule": "win_brave_updater_name_dropped_outside_brave_folders",
+ "platform": "windows",
+ "recorded": "2026-12-28T18:02:07Z",
+ "vm": "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)",
+ "about": "Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31.0.0",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "BraveUpdate.exe dropped in a folder under AppData\\Roaming",
+   "exit": 0,
+   "seconds": 14.6,
+   "sysmon_events": 267
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "setup program dropped in the root of AppData\\Local\\BraveSoftware",
+   "exit": 0,
+   "seconds": 14.9,
+   "sysmon_events": 289
+  },
+  {
+   "kind": "true_positive",
+   "n": 3,
+   "name": "BraveUpdate.exe dropped in a new ProgramData folder",
+   "exit": 0,
+   "seconds": 19.9,
+   "sysmon_events": 1064
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "Brave's real per-user updater folder",
+   "exit": 0,
+   "seconds": 17.5,
+   "sysmon_events": 458
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "browser program and a settings file under BraveSoftware",
+   "exit": 0,
+   "seconds": 14.6,
+   "sysmon_events": 315
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "Omaha-style installer extraction in TEMP",
+   "exit": 0,
+   "seconds": 17.2,
+   "sysmon_events": 706
+  }
+ ]
+}
