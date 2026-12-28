@@ -1,0 +1,53 @@
+rule: win_cmd_ver_spawned_by_user_writable_folder_program
+platform: windows
+description: |
+  Reproduces the process chain of the VenusStealer sample: a program in a user-writable folder
+  starts cmd.exe only to run ver. The "stealer" is a copy of C:\Windows\System32\cmd.exe under
+  another name in %TEMP% or C:\Users\Public, which starts the real cmd.exe with /c ver. Nothing
+  but the version banner is printed. The quoted /c "ver" form the sample used is not recorded,
+  because Windows PowerShell 5.1 cannot pass an inner double quote safely; it is in the example
+  command lines and in the replay over the real sample. Each test removes its folder again.
+true_positive:
+  - name: program in TEMP runs cmd.exe /C ver
+    description: |
+      A cmd.exe copy named stub.exe in %TEMP%\visi-venus starts C:\Windows\System32\cmd.exe
+      /C ver. Only the inner cmd.exe matches; the copy's image is not cmd.exe.
+    expect_matches: 1
+    command: |
+      $d = Join-Path $env:TEMP 'visi-venus'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      $exe = Join-Path $d 'stub.exe'
+      Copy-Item C:\Windows\System32\cmd.exe $exe
+      & $exe /c C:\Windows\System32\cmd.exe /C ver *> $null
+      Remove-Item -Recurse -Force $d
+  - name: program in C:\Users\Public runs cmd /c ver
+    description: The same chain from C:\Users\Public. One event matches.
+    expect_matches: 1
+    command: |
+      New-Item -ItemType Directory -Force -Path C:\Users\Public\visi-venus | Out-Null
+      Copy-Item C:\Windows\System32\cmd.exe C:\Users\Public\visi-venus\winupd.exe
+      & C:\Users\Public\visi-venus\winupd.exe /c C:\Windows\System32\cmd.exe /c ver *> $null
+      Remove-Item -Recurse -Force C:\Users\Public\visi-venus
+benign:
+  - name: administrator checks the version from PowerShell
+    description: Near miss, cmd /c ver whose parent is powershell.exe in System32.
+    command: |
+      & cmd.exe /c ver *> $null
+  - name: temp-folder program runs cmd /c vol
+    description: Near miss, the same parent shape but another command.
+    command: |
+      $d = Join-Path $env:TEMP 'visi-venusb'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      $exe = Join-Path $d 'stub.exe'
+      Copy-Item C:\Windows\System32\cmd.exe $exe
+      & $exe /c C:\Windows\System32\cmd.exe /c vol *> $null
+      Remove-Item -Recurse -Force $d
+  - name: temp-folder program echoes the word ver
+    description: Near miss, ver only as text after echo.
+    command: |
+      $d = Join-Path $env:TEMP 'visi-venusc'
+      New-Item -ItemType Directory -Force -Path $d | Out-Null
+      $exe = Join-Path $d 'stub.exe'
+      Copy-Item C:\Windows\System32\cmd.exe $exe
+      & $exe /c C:\Windows\System32\cmd.exe /c echo ver *> $null
+      Remove-Item -Recurse -Force $d
