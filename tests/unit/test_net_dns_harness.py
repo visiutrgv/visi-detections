@@ -473,13 +473,15 @@ class RepoRulesTests(unittest.TestCase):
 
     def test_command_lines_live_only_in_event_1(self):
         """Each process rule tests CommandLine in every branch, and only event 1 has one, so keeping
-        only event 1 cannot lose a match; the category still has enough events for min_matches."""
+        only event 1 cannot lose a match. Each recording has enough events of its rule's type for min_matches."""
         cmd = re.compile(r"<Data Name=[\"']CommandLine[\"']>")
         for sigma, datasets in self.rule_dirs():
             for rule in sigma.glob("*.yml"):
                 ds_file = datasets / rule.stem / "dataset.yml"
                 ds = yaml.safe_load(ds_file.read_text(encoding="utf-8")) or {}
-                self.assertEqual(sigma_test.rule_event_id(rule), 1, rule.name)
+                want = sigma_test.rule_event_id(rule)
+                if want == sigma_test.DNS_LOG:  # a query log, not Sysmon events
+                    continue
                 for entry in (ds.get("true_positive") or []) + (ds.get("benign") or []):
                     path = ds_file.parent / entry["path"]
                     if not path.exists():  # fetched by URL in CI
@@ -490,7 +492,7 @@ class RepoRulesTests(unittest.TestCase):
                             m = sigma_test.EVENT_ID.search(line.encode())
                             if cmd.search(line):
                                 self.assertEqual(m and m.group(1), b"1", line[:200])
-                            kept += bool(m and m.group(1) == b"1")
+                            kept += bool(m and int(m.group(1)) == want)
                         self.assertGreaterEqual(kept, int(entry.get("min_matches", 0)))
 
 
