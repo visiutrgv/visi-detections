@@ -530,3 +530,12 @@
   source: ["https://github.com/Sentinel-One/ai-siem/pull/198#pullrequestreview-6525079095"]
   learned: 2026-12-28
   from: other
+- id: "rule-matches-powershell-switch-accept"
+  lesson: "When a rule matches a PowerShell switch, accept every prefix PowerShell takes: -, / and the Unicode dashes en dash (U+2013), em dash (U+2014) and horizontal bar (U+2015). Add a match test that writes the switch with an en dash."
+  why: "The rule's switch patterns allowed only - and /. A tenant test showed that PowerShell also runs the same hidden-window switches written with an en dash, and the rule missed that form. Attackers can use this to slip past a rule that checks for an ASCII hyphen only."
+  stage: write
+  targets: [all]
+  platforms: [windows]
+  source: ["https://github.com/Sentinel-One/ai-siem/pull/197#pullrequestreview-6525075164"]
+  learned: 2026-12-28
+  from: other
