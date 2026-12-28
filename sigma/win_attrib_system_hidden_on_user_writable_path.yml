@@ -9,7 +9,7 @@ description: |
   The DarkComet sample in VISI's sandbox ran cmd.exe /k attrib with +s +h on its own dropped
   executable in the user's Temp folder, then the same command on the Temp folder itself.
   Not covered:
-  - the attrib.exe event of a relative target after a change of folder, because it names no user path. A cmd.exe line that has both, as in cd /d C:\Users\Public && attrib, still matches;
+  - the attrib.exe event of a relative target after a change of folder, because it names no user path. A cmd.exe line that also has the folder in full, as in cd /d C:\Users\Public && attrib, still matches, but not one with a variable such as %TEMP%;
   - paths written with forward slashes, which attrib accepts;
   - attrib.exe copied under another name;
   - attributes set through PowerShell or by the SetFileAttributes API;
@@ -57,6 +57,7 @@ detection:
     CommandLine|contains: '\desktop.ini'
   condition: (selection_attrib or selection_cmd) and selection_flags and (selection_path or selection_folder) and not filter_desktop_ini
 falsepositives:
+  - A folder elsewhere whose name starts with one of these words and an &, such as D:\Shares\Downloads & Drivers
   - Installers or updaters that hide their own state folder under ProgramData or AppData with attrib +s +h; exclude the exact command line or parent image
   - Admin scripts that hide a marker file in a user profile
   - A cmd.exe line that only mentions attrib +s +h with a user path as text (for example cmd /c echo)

@@ -9,6 +9,7 @@ description: |
   Not covered:
   - a renamed copy of PowerShell, because only the image name is matched;
   - -EncodedCommand scripts, or -File with the name of a script;
+  - -File - with arguments when it is shortened to -f, because kubectl, psql, tar and docker build use -f - too;
   - a script piped to PowerShell with no '-' on the command line (powershell -WindowStyle Hidden alone): it runs too, but nothing on the command line shows it;
   - quotes inside a switch or a value, as in -Win"dow"Style;
   - a window hidden through process creation flags;
@@ -34,7 +35,7 @@ detection:
       - '\powershell.exe'
       - '\pwsh.exe'
   selection_stdin:
-    CommandLine|re: '\s(-|"-")\s*$|\s"?(-|/|–|—|―)[fF]([iI]([lL][eE]?)?)?"?\s+(-|"-")\s'
+    CommandLine|re: '\s(-|"-")\s*$|\s"?(-|/|–|—|―)[fF][iI]([lL][eE]?)?"?\s+(-|"-")\s'
   selection_hidden:
     CommandLine|re: '\s"?(-|/|–|—|―)[wW][a-zA-Z]{0,10}"?(:|\s+)([''"]\s*)?([hH]([iI]([dD]([dD]([eE][nN]?)?)?)?)?|[+0]*1)([''",\s]|$)'
   condition: selection_img and selection_stdin and selection_hidden

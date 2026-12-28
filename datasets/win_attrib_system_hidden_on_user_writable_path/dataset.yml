@@ -38,5 +38,6 @@ s1_tenant_test:
     listed folders and dir /a:hs did not match, and cmd /c echo with the same words did, as the
     false positives say. Over the 30 days before the test the query matched nothing, but that
     tenant had no attrib.exe starts, so this says little about noise. The query changed after the
-    test and has not run on a tenant since: a listed folder itself now matches, quoted or not. The
-    tested query had that for a quoted Temp only.
+    test and has not run on a tenant since: every listed folder now matches as a target itself,
+    quoted or not. The tested query did that only for Users\Public, a quoted Temp and a Temp
+    under AppData.
