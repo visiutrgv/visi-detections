@@ -297,8 +297,9 @@ def check(root: Path, name: str, path: Path) -> tuple[list[str], str]:
     problems = [f"the {'match' if want else 'no_match'} line {e['CommandLine']!r}: {why}" for e, want in lines if (why := search.problem(e, want))]
     said = [f"{len(lines)} command lines"]
     about = yaml.safe_load((root / "datasets" / name / "dataset.yml").read_text(encoding="utf-8"))
-    for kind in ("true_positive", "benign"):
-        for entry in about.get(kind) or []:
+    real = about.get("sandbox_check") or {}
+    for entries in (about.get("true_positive"), about.get("benign"), [real] if real.get("path") else []):
+        for entry in entries or []:
             events = et.read_log(root / "datasets" / name / entry["path"])
             if not events:
                 problems.append(f"{entry['path']} has no process event")

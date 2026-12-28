@@ -416,6 +416,49 @@ class RunTests(unittest.TestCase):
         # Downloads are cached under the manifest's folder.
         self.assertTrue((self.t.baseline_dir / "cache" / "web.log.gz").exists())
 
+    def sandbox(self, lines: list[str], **sb) -> tuple[int, dict, list[dict]]:
+        """rule_a with these events of a real sample: (failed checks, evidence, result items)."""
+        if not (self.t.datasets / "rule_a").exists():
+            self.t.rule("rule_a")
+        d = self.t.datasets / "rule_a"
+        (d / "sandbox-sysmon_linux.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        ds = yaml.safe_load((d / "dataset.yml").read_text(encoding="utf-8"))
+        ds["sandbox_check"] = {"family": "Fam", "malwarebazaar_sha256": "ab" * 32, "matches": 2, "events": 9,
+                               "path": "sandbox-sysmon_linux.log", "zircolite_args": ["--xml-input"], **sb}
+        (d / "dataset.yml").write_text(yaml.safe_dump(ds), encoding="utf-8")
+        failed, out = self.t.run(evidence=self.evidence)
+        return failed, json.loads((self.evidence / "rule_a.json").read_text(encoding="utf-8")), out.items
+
+    def test_real_sample_events(self):
+        two = [event("xmrig --donate-level 1"), event("x -o stratum+tcp://p:1")]
+        failed, ev, items = self.sandbox(two)
+        self.assertEqual(failed, 0)
+        self.assertEqual(len(ev["files"]), 2, "they are not lab recordings")
+        sb = ev["sandbox"]
+        self.assertEqual((sb["passed"], sb["matches"], sb["events_total"], sb["family"]), (True, 2, 2, "Fam"))
+        self.assertEqual([e["CommandLine"] for e in sb["sample"]], ["xmrig --donate-level 1", "x -o stratum+tcp://p:1"])
+        self.assertEqual(items[-1], {"rule": "rule_a", "case": "real sample", "file": "sandbox-sysmon_linux.log",
+                                     "result": "pass", "observed": 2, "threshold": ">= 2"})
+        summary = json.loads((self.evidence / "summary.json").read_text(encoding="utf-8"))["rules"]["rule_a"]
+        self.assertEqual((summary["tp_matches"], summary["sandbox_matches"]), (1, 2))
+
+    def test_a_real_sample_file_holds_the_matched_events_only(self):
+        two = [event("xmrig --donate-level 1"), event("x -o stratum+tcp://p:1")]
+        for why, lines, sb in (("an event the rule does not match", two + [event("ls")], {}),
+                               ("an event of another kind", two + [net_event("/usr/bin/curl")], {}),
+                               ("a line that is no event", two + ["secret"], {}),
+                               ("fewer than counted", two[:1], {}), ("more than counted", two, {"matches": 1}),
+                               ("no count", two, {"matches": None}), ("no such file", two, {"path": "sandbox-gone.log"})):
+            with self.subTest(why):
+                failed, ev, items = self.sandbox(lines, **sb)
+                self.assertEqual((failed, ev["sandbox"]["passed"]), (1, False))
+                self.assertEqual((items[-1]["case"], items[-1]["result"]), ("real sample", "fail"))
+
+    def test_a_sandbox_check_without_a_file_is_not_tested(self):
+        failed, ev, _ = self.sandbox([event("ls")], path=None)
+        self.assertEqual(failed, 0)
+        self.assertNotIn("sandbox", ev)
+
     def test_sample_keeps_every_match_up_to_the_cap(self):
         self.t.rule("rule_a", tp=[event(f"m --donate-level {i}") for i in range(40)])
         self.t.run(evidence=self.evidence)
@@ -605,7 +648,7 @@ class ReplayCliTests(unittest.TestCase):
                                 str(self.t.tmp / "ev"), "--results", str(self.t.tmp / "res"))
         self.assertEqual(code, 0, out)
         row = [x for x in out.splitlines() if x.startswith("rule_a ")][0]
-        self.assertEqual(row.split(), ["rule_a", "1", "ok", "0", "ok", "0", "ok", "PASS"])
+        self.assertEqual(row.split(), ["rule_a", "1", "ok", "0", "ok", "-", "0", "ok", "PASS"])
         self.assertIn("Baseline: 1 events over 6 hours from 1 hosts", out)
         self.assertTrue((self.t.tmp / "ev" / "rule_a.json").exists())
         self.assertTrue((self.t.tmp / "res" / "results-sigma.json").exists())
@@ -678,7 +721,7 @@ class ReplayCliTests(unittest.TestCase):
         items = [{"rule": "r", "case": "true positive", "result": "pass", "observed": 3},
                  {"rule": "r", "case": "baseline", "result": "skip"}]
         self.assertEqual(visi_replay.summarize(items, ["r", "gone"]),
-                         [["r", "3 ok", "-", "skipped", "PASS"], ["gone", "-", "-", "-", "FAIL"]])
+                         [["r", "3 ok", "-", "-", "skipped", "PASS"], ["gone", "-", "-", "-", "-", "FAIL"]])
 
 
 if __name__ == "__main__":

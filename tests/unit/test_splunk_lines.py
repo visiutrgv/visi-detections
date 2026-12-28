@@ -75,6 +75,14 @@ class Faults(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn("PASS linux_a: 4 command lines, 1 of 2 events in tp.log, 0 of 1 events in benign.log", out)
 
+    def test_the_events_of_a_real_sample(self):
+        self.write("datasets/linux_a/sandbox.log", event("bash -c curl real") + "\n")
+        self.write("datasets/linux_a/dataset.yml", yaml.safe_dump({"true_positive": [{"path": "tp.log"}], "benign": [{"path": "benign.log"}], "sandbox_check": {"path": "sandbox.log", "matches": 1}}))
+        code, out = self.run_it(search())
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 of 1 events in sandbox.log", out)
+        self.says("sandbox.log: 'bash -c curl real', which the Sigma rule matches", search(wide=WIDE + ' AND NOT Processes.process="*real*"'))
+
     def test_each_part_is_named(self):
         self.says("the match line 'bash -c curl x': the tstats filter drops it", search(wide=WIDE.replace("*curl*", "*;curl*")))
         self.says("the match line 'bash -c curl x': tstats finds it and the part after it drops it", search(exact=EXACT.replace("curl(", "wget(")))

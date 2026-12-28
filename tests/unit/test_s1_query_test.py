@@ -159,6 +159,21 @@ class Verdicts(Repo):
         self.rule(self.TP, self.BENIGN, min_matches=2)
         self.assertIn("1 matches in tp.log, fewer than 2", self.run_all()[1])
 
+    def test_the_events_of_a_real_sample(self):
+        real = {"sandbox_check": {"path": "sandbox.log", "matches": 1}}
+        self.rule(self.TP, self.BENIGN)
+        meta = yaml.safe_load((self.root / "datasets/r/dataset.yml").read_text(encoding="utf-8"))
+        self.write("datasets/r/dataset.yml", yaml.safe_dump({**meta, **real}))
+        self.write("datasets/r/sandbox.log", event("curl real", image="/usr/bin/curl") + "\n")
+        code, out = self.run_all()
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"PASS r: 2 attack and 0 benign matches in 3 events")
+        code, out = self.run_all(Fake(lambda e: right(e) and "curl real" not in e.values()))
+        self.assertEqual(code, 1)
+        self.assertIn("sandbox.log: 1 different from the Sigma rule: the query misses CommandLine 'curl real'", out)
+        self.write("datasets/r/sandbox.log", event("ls", image="/usr/bin/ls") + "\n")
+        self.assertIn("0 matches in sandbox.log, which holds 1 events", self.run_all()[1])
+
     def test_nothing_tested_fails(self):
         self.rule(self.TP, [net_event("/usr/bin/curl")])
         code, out = self.run_all()
