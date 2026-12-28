@@ -1,0 +1,15 @@
+metadata_details:
+  purpose: 'Detects a file created or overwritten (Sysmon Event ID 11) that hides a program behind the Brave browser''s names, as a QuasarRAT loader did in VISI''s sandbox. That loader dropped BraveSetup.exe into AppData\Local\BraveSoftware, and that program wrote its payload as BraveUpdate.exe in a folder under AppData\Roaming before registering it as an ONLOGON scheduled task. The task itself is covered by win_asyncrat_style_logon_task_or_temp_batch_relaunch. Branches: (1) a file named BraveUpdate.exe created anywhere except a \BraveSoftware\Update\ folder or an Omaha-style %TEMP%\GUM*.tmp extraction folder; (2) an .exe created directly in the root of \AppData\Local\BraveSoftware\, where Brave keeps only subfolders (Brave-Browser*, Update). Not covered: other updater names (GoogleUpdate.exe, MicrosoftEdgeUpdate.exe), which this sample did not use; a payload with any other name; a payload placed inside a fake \BraveSoftware\Update\ folder; a file moved or renamed into place. Tuning: the GUM*.tmp filter assumes Brave''s Omaha-based updater extracts itself the way Google''s does; check it against a real Brave install. Add exclusions by exact path, never by a user-writable folder.'
+  mitre_tactic_technique: |
+    TA0005 - Stealth
+    T1036.005 - Masquerading: Match Legitimate Resource Name or Location
+  datasource: SentinelOne EDR
+  search_type: star_rule
+  usecase_plus: 'Converted from the Sigma rule, whose logic is tested against recorded attack and benign data (see the VISI repo). Not yet tested on a SentinelOne tenant. Known false positives: A Brave enterprise or offline deployment that stages BraveUpdate.exe in a packaging folder (for example under ProgramData) before installing it; exclude that exact path; A Brave installer build that extracts BraveUpdate.exe to a temporary folder named other than GUM*.tmp; A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known). Source and test data: https://github.com/visiutrgv/visi-detections (sigma/win_brave_updater_name_dropped_outside_brave_folders.yml, Sigma id 53c6e965-df44-41d8-af6b-0e4826f8060d).'
+  severity: Medium
+  expected_alert_scenario: A program with Brave's updater or setup name was written outside Brave's own folders, as a loader does to hide its payload before scheduling it.
+  performance_impact: Low - matching on file creation events with one bounded regex.
+  tags:
+  - windows
+  - visi
+  version: latest
