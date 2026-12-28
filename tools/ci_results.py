@@ -16,7 +16,7 @@ import os
 import re
 from pathlib import Path
 
-LINE = re.compile(r"^(PASS|FAIL|SKIP) (\S+?)(?::| (true positive|benign|baseline) (\S+):)\s*(.*)$")
+LINE = re.compile(r"^(PASS|FAIL|SKIP) (\S+?)(?::| (true positive|benign|real sample|baseline) (\S+):)\s*(.*)$")
 COUNT = re.compile(r"(\d+) (?:matches|results) \(want ([<>]=) (\d+)\)")
 CHUNK = 3000  # characters per annotation; GitHub allows 10 notices per step
 

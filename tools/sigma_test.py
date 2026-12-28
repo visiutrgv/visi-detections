@@ -3,7 +3,10 @@
 
 Each rule sigma/<name>.yml has datasets/<name>/dataset.yml listing its
 true-positive files (each must match at least `min_matches`, default 1) and
-its benign files (each must match at most `max_matches`, default 0).
+its benign files (each must match at most `max_matches`, default 0). A rule checked
+against real malware may also have `sandbox_check` with a `path`: the events it
+matched when that sample ran in VISI's sandbox, and only those, so the rule must
+match every event of the file, `matches` of them.
 
 After its own files, every rule is replayed against the shared benign baseline
 in baseline/manifest.yml: a Linux rule over every `format: sysmon_linux` chunk,
@@ -550,6 +553,12 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
                 if scen is not None:
                     item["by_scenario"] = scen
                 ev["files"].append(item)
+        real = sandbox_entry(ds)
+        if real:
+            bad, ev["sandbox"] = check_sandbox(name, rule, real, ds_file.parent, event_id, zircolite, out)
+            failed += bad
+            rs["failures"] += bad
+            rs["sandbox_matches"] = ev["sandbox"].get("matches")
         if baseline is not None:
             bad, ev["baseline"] = check_baseline(name, rule, ds, baseline, zircolite, out)
             failed += bad
@@ -562,6 +571,38 @@ def run(zircolite: Path, sigma: Path, datasets: Path, names: list[str] | None = 
                "zircolite": zircolite_version or "unknown", "source": source, "rules": summary}
         (evidence / "summary.json").write_text(json.dumps(doc, indent=1, default=str) + "\n", encoding="utf-8")
     return failed, out
+
+
+def sandbox_entry(ds: dict) -> dict | None:
+    """The published events of a real sample that a rule matched (dataset.yml sandbox_check with a path), or None."""
+    sb = ds.get("sandbox_check")
+    return sb if isinstance(sb, dict) and sb.get("path") else None
+
+
+def check_sandbox(name: str, rule: Path, entry: dict, folder: Path, event_id, zircolite: Path, out: Results) -> tuple[int, dict]:
+    """Run one rule over the real sample's events; returns (failed checks, evidence block). The file holds the
+    matched events and nothing else, so an event the rule does not match fails it too."""
+    want = entry.get("matches")
+    block = {"path": rel(folder / entry["path"]), "want": want, "family": entry.get("family"),
+             "malwarebazaar_sha256": entry.get("malwarebazaar_sha256")}
+    label = f"{name} real sample {entry['path']}"
+    if type(want) is not int or want < 1:
+        why = "dataset.yml sandbox_check needs matches, a whole number of at least 1"
+        out.line(f"FAIL {label}: {why}")
+        return 1, {**block, "passed": False, "error": why}
+    try:
+        file = fetch(entry, folder)
+        lines = sum(1 for line in file.read_text(encoding="utf-8").splitlines() if line.strip())
+        det, total = category_run(zircolite, rule, file, event_id, entry.get("pipelines", []), entry.get("zircolite_args", []))
+    except (RuntimeError, OSError, EOFError, ValueError) as e:
+        out.line(f"FAIL {label}: {e}")
+        return 1, {**block, "passed": False, "error": str(e)[:500]}
+    n = match_count(det)
+    ok = n == total == lines == want
+    out.line(f"{'PASS' if ok else 'FAIL'} {label}: {n} matches (want >= {want})"
+             + ("" if ok else f"; the file has {lines} lines, {total} of them events of the rule's kind, and must have only the {want} matched ones"))
+    return (0 if ok else 1), {**block, "passed": ok, "matches": n, "events_total": total,
+                              "sample": matched_events(det, TP_SAMPLE)}
 
 
 def check_baseline(name: str, rule: Path, ds: dict, baseline: Baseline, zircolite: Path,

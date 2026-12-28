@@ -49,7 +49,7 @@ KEY_FIELDS = {
     "registry_set": ["UtcTime", "Computer", "User", "Image", "TargetObject", "Details"],
     "file_event": ["UtcTime", "Computer", "User", "Image", "TargetFilename"],
 }
-CASES = [("true positive", "True positive"), ("benign", "Benign"), ("baseline", "Baseline")]
+CASES = [("true positive", "True positive"), ("benign", "Benign"), ("real sample", "Real sample"), ("baseline", "Baseline")]
 # Sysmon for Linux logs to syslog by default: "<date> <host> sysmon[123]: <Event>...". Same pattern as
 # tools/range/baseline/collect.py uses to strip that prefix (also before a Windows "<Event xmlns=...>").
 SYSLOG_HEAD = re.compile(r"^.*? sysmon(?:\[\d+\])?: (?=<Event[ >])")

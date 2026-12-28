@@ -338,6 +338,18 @@ class Changed(unittest.TestCase):
             body = b[target]["body"]
             self.assertIn("matched 3 of the 40 Sysmon events of a sample of the CoinMiner family (MalwareBazaar sha256 `" + "ab" * 32 + "`)", body, target)
             self.assertIn("No malware was run on the recorder", body, target)
+        self.assertIn("That telemetry is not published.", b["sigma"]["body"])
+        doc["sandbox_check"]["path"] = "sandbox-sysmon_linux.log"
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        b = self.build()
+        self.assertNotIn("sandbox-sysmon", b["attack_data"]["body"] + json.dumps([f["path"] for f in b["attack_data"]["files"]]), "attack_data carries only the range recording")
+        for target in ("sigma", "security_content", "ai-siem"):
+            body = b[target]["body"]
+            self.assertIn(f"The matched events are in https://github.com/visiutrgv/visi-detections/blob/main/datasets/{XMRIG}/sandbox-sysmon_linux.log, with", body, target)
+            self.assertNotIn("That telemetry is not published", body, target)
+        doc["sandbox_check"]["path"] = "../x.log"
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        self.assertIn("That telemetry is not published.", self.build("sigma")["sigma"]["body"])
         doc["sandbox_check"] = {"family": "Bad `name` @x", "malwarebazaar_sha256": "nothex", "matches": 3, "events": 40}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
         body = self.build("sigma")["sigma"]["body"]

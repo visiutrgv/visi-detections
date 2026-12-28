@@ -6,7 +6,7 @@ and recorded benign activity before it is published.
 | Folder | What is in it |
 |---|---|
 | `sigma/` | The rules, in [Sigma](https://sigmahq.io). The source of truth. |
-| `datasets/<rule>/` | The rule's test data: logs recorded on an isolated lab range while the attack was emulated (true positives) and while ordinary admin and developer work was done (benign). `dataset.yml` says which is which. |
+| `datasets/<rule>/` | The rule's test data: logs recorded on an isolated lab range while the attack was emulated (true positives) and while ordinary admin and developer work was done (benign). `dataset.yml` says which is which. Some rules also have a `sandbox-` file: the events they matched when real malware ran in our sandbox. |
 | `emulation/<rule>.yaml` | How the true-positive and benign data were made, as Atomic Red Team-style tests, so anyone can record them again. |
 | `content/` | The same rules for Splunk, in [splunk/security_content](https://github.com/splunk/security_content) format, tested with Splunk's own `contentctl-ng`. |
 | `sentinelone/` | The same rules for SentinelOne (PowerQuery, usable as STAR rules), generated from `sigma/` in [Sentinel-One/ai-siem](https://github.com/Sentinel-One/ai-siem) layout. |
@@ -229,6 +229,16 @@ names, command lines, file paths, process trees) with harmless stand-ins, such a
 
 Recorded logs are scrubbed before they are committed: lab host names, user
 names and addresses are replaced with placeholders.
+
+A `sandbox-sysmon_*.log` file is different: it comes from real malware, a public
+MalwareBazaar sample that ran in VISI's isolated sandbox (no internet). It holds only
+the events the rule matched, which `sandbox_check` in `dataset.yml` counts and names the
+sample of. The sandbox's host, user and file names, its logon IDs, the machine and
+sequence parts of its GUIDs, the Sysmon service's own process and thread IDs and the
+record numbers are replaced with stand-ins. So is one random-looking argument that the
+MopsStealer sample passed to itself (`ARGUMENT`). The process IDs, times and hashes are
+the real ones. The rest of that run's log is not published. The tests require the rule to match every event in
+the file.
 
 ## SentinelOne
 

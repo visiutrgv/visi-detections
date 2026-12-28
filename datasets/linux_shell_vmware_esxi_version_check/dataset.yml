@@ -29,7 +29,11 @@ sandbox_check:
   malwarebazaar_sha256: adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42
   matches: 1
   events: 10
-  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.
+  path: sandbox-sysmon_linux.log
+  format: Sysmon for Linux, one XML event per line
+  zircolite_args:
+  - --xml-input
+  note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). The matched event is in sandbox-sysmon_linux.log, with the sandbox's own names and IDs replaced. The rest of that telemetry is not published.
 s1_tenant_test:
   date: '2026-12-24'
   result: pass
