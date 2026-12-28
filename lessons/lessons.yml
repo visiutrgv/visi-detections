@@ -539,3 +539,11 @@
   source: ["https://github.com/Sentinel-One/ai-siem/pull/197#pullrequestreview-6525075164"]
   learned: 2026-12-28
   from: other
+- id: "regex-matches-option-value-also"
+  lesson: "When a regex matches an option's value, also accept the value wrapped in quotes, as in /sc \"onlogon\". Windows command lines keep the quotes as typed, and so does a command line inside sh -c. Add a quoted form to the match tests."
+  why: "The schtasks branch required /sc onlogon and /rl highest without quotes, so /sc \"onlogon\" /rl \"highest\" slipped past. schtasks accepts quoted values. The reviewer showed that an optional quote in the regex catches this form and changes nothing else on the recorded events."
+  stage: write
+  targets: [all]
+  source: ["https://github.com/Sentinel-One/ai-siem/pull/196#pullrequestreview-6525073344"]
+  learned: 2026-12-28
+  from: other
