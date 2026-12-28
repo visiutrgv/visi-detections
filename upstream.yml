@@ -135,3 +135,15 @@
   target: elastic/detection-rules
   url: https://github.com/elastic/detection-rules/pull/7421
   note: new rule; opened 2026-12-24; wider shell boundaries and process.args pushed 2026-12-25 after Copilot's comments
+- rule: win_asyncrat_style_logon_task_or_temp_batch_relaunch
+  target: Sentinel-One/ai-siem
+  url: https://github.com/Sentinel-One/ai-siem/pull/196
+  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested accepting quoted option values, which is only here so far; merged 2026-12-28
+- rule: win_powershell_hidden_window_script_from_stdin
+  target: Sentinel-One/ai-siem
+  url: https://github.com/Sentinel-One/ai-siem/pull/197
+  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and suggested a lone or quoted dash and Unicode dashes, which are only here so far; merged 2026-12-28
+- rule: win_attrib_system_hidden_on_user_writable_path
+  target: Sentinel-One/ai-siem
+  url: https://github.com/Sentinel-One/ai-siem/pull/198
+  note: community STAR rule; a maintainer fired it on a SentinelOne lab tenant and named two gaps in its text; the folder itself as an unquoted target is only here so far; merged 2026-12-28

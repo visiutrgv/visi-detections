@@ -8,7 +8,7 @@ description: |
   - an ONLOGON schedule;
   - HIGHEST run level;
   - a task action in a user-writable folder: AppData\Roaming, AppData\Local (including Temp), Users\Public, %APPDATA%, %LOCALAPPDATA%, %TEMP%, %TMP% or %PUBLIC%.
-  Slash and dash options, any case, extra spaces and any option order match. Task and payload names are not used, since builders change them.
+  Slash and dash options, quoted options and values, a colon before the value, any case, extra spaces and any option order match. Task and payload names are not used, since builders change them.
   Branch 2 (relaunch batch) is cmd.exe running a batch file named like Path.GetTempFileName() plus .bat (tmpXXXX.tmp.bat). AsyncRAT writes this file to wait, start the installed copy and delete the original.
   Not covered:
   - AsyncRAT's non-admin install, which writes a Run key (registry events);
@@ -20,6 +20,7 @@ references:
   - https://visiutrgv.org/research/sandbox/
 author: Damian Villarreal (VISI)
 date: 2026-12-26
+modified: 2026-12-28
 tags:
   - attack.execution
   - attack.persistence
@@ -37,9 +38,9 @@ detection:
   selection_create:
     CommandLine|contains|windash: '/create'
   selection_onlogon:
-    CommandLine|re: '(/|-)[sS][cC]\s+[oO][nN][lL][oO][gG][oO][nN]'
+    CommandLine|re: '(/|-)[sS][cC]"?(:|\s+)"?[oO][nN][lL][oO][gG][oO][nN]'
   selection_highest:
-    CommandLine|re: '(/|-)[rR][lL]\s+[hH][iI][gG][hH][eE][sS][tT]'
+    CommandLine|re: '(/|-)[rR][lL]"?(:|\s+)"?[hH][iI][gG][hH][eE][sS][tT]'
   selection_user_target:
     CommandLine|contains:
       - '\AppData\Roaming\'

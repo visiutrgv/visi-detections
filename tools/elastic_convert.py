@@ -149,6 +149,7 @@ class ConvertError(Exception):
 class Regex:
     """A Python (Sigma) regular expression, found anywhere, as a Lucene one that matches the whole value."""
 
+    DASHES = {0x2013, 0x2014, 0x2015}  # PowerShell takes them for -; tests/command_lines/ tries them on Elasticsearch
     SPECIAL = set('.?+*|{}[]()"\\#@&<>~^$')
     CATEGORY = {sc.CATEGORY_SPACE: "\\s", sc.CATEGORY_NOT_SPACE: "\\S", sc.CATEGORY_DIGIT: "\\d", sc.CATEGORY_NOT_DIGIT: "\\D",
                 sc.CATEGORY_WORD: "\\w", sc.CATEGORY_NOT_WORD: "\\W"}
@@ -282,7 +283,7 @@ class Regex:
 
     def char(self, code: int, inside: bool = False) -> str:
         c = chr(code)
-        if code < 32 or code > 126:
+        if (code < 32 or code > 126) and code not in self.DASHES:
             raise ConvertError(f"a regular expression with the character U+{code:04X}")
         return "\\" + c if c in self.SPECIAL or (inside and c == "-") else c
 

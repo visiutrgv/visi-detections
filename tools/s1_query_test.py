@@ -184,6 +184,8 @@ class Tools:
 
     def matches(self, query: str, events: list[dict]) -> set[int]:
         """The positions of the events the query matches, each run on its own."""
+        # Their evaluator reads a regex with Python's re, which has no \x{2013}; the character itself means the same.
+        query = re.sub(r"\\\\x\{([0-9a-f]+)\}", lambda m: chr(int(m[1], 16)), query)
         with tempfile.TemporaryDirectory(prefix="visi-s1-") as tmp:
             spec, cases = Path(tmp) / "spec.json", Path(tmp) / "cases.json"
             spec.write_text(json.dumps({"type": "events", "query": query}), encoding="utf-8")

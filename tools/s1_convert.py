@@ -382,7 +382,8 @@ class VisiPQ(SentinelOnePQBackend):
         if flags - {SigmaRegularExpressionFlag.IGNORECASE}:
             raise SystemExit(f"{cond.field}: the regex flags m and s cannot be written in PowerQuery")
         field = self.escape_and_quote_field(cond.field)
-        regex = self.convert_value_re(cond.value, state)
+        # \x{2013} for an en dash: a maintainer ran this form on a tenant (review of ai-siem#197)
+        regex = re.sub(r"[^\x00-\x7f]", lambda m: f"\\\\x{{{ord(m[0]):x}}}", self.convert_value_re(cond.value, state))
         # Sigma `re` is case-sensitive, plain PowerQuery `matches` is not (review of #183)
         op = "matches:matchcase" if self.matchcase and not flags else "matches"
         return f'{field} {op} "{regex}"'
