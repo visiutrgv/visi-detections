@@ -233,11 +233,11 @@ names and addresses are replaced with placeholders.
 A `sandbox-sysmon_*.log` file is different: it comes from real malware, a public
 MalwareBazaar sample that ran in VISI's isolated sandbox (no internet). It holds only
 the events the rule matched, which `sandbox_check` in `dataset.yml` counts and names the
-sample of. The sandbox's host, user and file names, its logon IDs, the machine and
+sample of. The sandbox's host, user and file names, its private addresses and SIDs, its logon IDs, the machine and
 sequence parts of its GUIDs, the Sysmon service's own process and thread IDs and the
 record numbers are replaced with stand-ins. So is one random-looking argument that the
 MopsStealer sample passed to itself (`ARGUMENT`). The process IDs, times and hashes are
-the real ones. The rest of that run's log is not published. The tests require the rule to match every event in
+the real ones. An officer reads every event before it is published. The rest of that run's log is not published. The tests require the rule to match every event in
 the file.
 
 ## SentinelOne
