@@ -29,6 +29,8 @@ matches:
   `s` flags, so a rule that uses them fails to convert instead of losing them.
 - The backend leaves a double quote in a regex as it is, which ends the PowerQuery
   string there and breaks the query. Here it is escaped.
+- A character outside ASCII in a regex, such as the en dash PowerShell takes for a hyphen,
+  is written by its number (\\x{2013} in the query), the form that was run on a tenant.
 - The backend negates a single test without parentheses. SentinelOne accepts
   `not x contains "y"` and returns nothing for it (pq_lint E_NOT_IN), so a rule with a
   one-line filter could never alert. Here it is `not (x contains "y")`.
@@ -175,6 +177,15 @@ def tenant_status(name: str) -> str:
 
 
 RE_SPECIAL = set("()[]{}.*+?|^$\\")
+
+
+def _by_number(regex: str) -> str:
+    """A regex as it is written in a query (each backslash doubled), with \\x{2013} for an en dash and so on:
+    a maintainer ran that form on a tenant (review of ai-siem#197)."""
+    def one(m) -> str:
+        slashes = m[1][:-2] if len(m[1]) // 2 % 2 else m[1]  # one that only escapes the character goes
+        return f"{slashes}\\\\x{{{ord(m[2]):x}}}"
+    return re.sub(r"(\\*)([^\x00-\x7f])", one, regex)
 
 
 def _plain(v) -> bool:
@@ -351,7 +362,7 @@ class VisiPQ(SentinelOnePQBackend):
     def _re(self, text: str) -> str:
         esc = "".join("\\" + c if c in RE_SPECIAL else c for c in text)
         # then as a PowerQuery string, as the backend writes a regex (a Windows path's \ is \\\\)
-        return esc.replace("\\", "\\\\").replace('"', '\\"')
+        return _by_number(esc.replace("\\", "\\\\").replace('"', '\\"'))
 
     def decide_convert_condition_as_in_expression(self, cond, state) -> bool:
         return self._kind(cond) is not None or super().decide_convert_condition_as_in_expression(cond, state)
@@ -382,8 +393,7 @@ class VisiPQ(SentinelOnePQBackend):
         if flags - {SigmaRegularExpressionFlag.IGNORECASE}:
             raise SystemExit(f"{cond.field}: the regex flags m and s cannot be written in PowerQuery")
         field = self.escape_and_quote_field(cond.field)
-        # \x{2013} for an en dash: a maintainer ran this form on a tenant (review of ai-siem#197)
-        regex = re.sub(r"[^\x00-\x7f]", lambda m: f"\\\\x{{{ord(m[0]):x}}}", self.convert_value_re(cond.value, state))
+        regex = _by_number(self.convert_value_re(cond.value, state))
         # Sigma `re` is case-sensitive, plain PowerQuery `matches` is not (review of #183)
         op = "matches:matchcase" if self.matchcase and not flags else "matches"
         return f'{field} {op} "{regex}"'

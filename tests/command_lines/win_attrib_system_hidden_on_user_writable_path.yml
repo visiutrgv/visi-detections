@@ -13,6 +13,9 @@ match:
   - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h \"C:\\Users\\jdoe\\Desktop\""]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /c attrib +s +h C:\\Windows\\TEMP&exit"]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /c cd /d C:\\Users\\Public\\Libraries && attrib +s +h f.txt"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c attrib +s +h C:\\Windows\\Temp >nul 2>&1"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c attrib +s +h C:\\Windows\\Temp>nul"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c cd /d C:\\ProgramData 2>nul & attrib +s +h f.txt"]
 no_match:
   - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h C:\\Users\\victim\\Documents\\Projects\\desktop.ini"]
   - ["C:\\Windows\\System32\\attrib.exe", "attrib +h C:\\Users\\victim\\AppData\\Local\\Temp\\notes.txt"]
@@ -25,3 +28,5 @@ no_match:
   - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h \"C:\\Data\\Temp Files\\marker.dat\""]
   - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h C:\\Data\\Temp.bak"]
   - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h f.txt"]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h \"D:\\Backup\\Documents - Copy\\marker.dat\""]
+  - ["C:\\Windows\\System32\\attrib.exe", "attrib +s +h \"D:\\Backup\\Temp - old\""]

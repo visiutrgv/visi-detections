@@ -160,6 +160,17 @@ def fetch(dest: Path) -> None:
         raise SystemExit(f"{dest} has changed or extra files; give an empty or a new folder")
 
 
+# s1_convert.py writes an en dash in a regex as \\x{2013}. Their evaluator reads a regex with Python's re, which
+# has no such form, so it gets the character itself. Anything else that looks like it is left as it is.
+REGEX_VALUE = re.compile(r'\bmatches(?::\w+)? (?:\((?:"(?:\\.|[^"\\])*"(?:, )?)*\)|"(?:\\.|[^"\\])*")')
+NUMBERED = re.compile(r"(?<!\\)((?:\\\\\\\\)*)\\\\x\{([0-9a-f]{2,6})\}")
+
+
+def as_character(m) -> str:
+    code = int(m[2], 16)
+    return m[1] + chr(code) if 0x80 <= code <= 0x10FFFF else m[0]
+
+
 class Tools:
     """pq_lint.py and dl_replay.py of a clone, as programs."""
 
@@ -184,8 +195,7 @@ class Tools:
 
     def matches(self, query: str, events: list[dict]) -> set[int]:
         """The positions of the events the query matches, each run on its own."""
-        # Their evaluator reads a regex with Python's re, which has no \x{2013}; the character itself means the same.
-        query = re.sub(r"\\\\x\{([0-9a-f]+)\}", lambda m: chr(int(m[1], 16)), query)
+        query = REGEX_VALUE.sub(lambda v: NUMBERED.sub(as_character, v[0]), query)
         with tempfile.TemporaryDirectory(prefix="visi-s1-") as tmp:
             spec, cases = Path(tmp) / "spec.json", Path(tmp) / "cases.json"
             spec.write_text(json.dumps({"type": "events", "query": query}), encoding="utf-8")

@@ -11,6 +11,7 @@ match:
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc:onlogon /rl:highest /tn Updater /tr C:\\Users\\Public\\upd.exe"]
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks \"/create\" \"/sc\" \"ONLOGON\" \"/rl\" \"HIGHEST\" \"/tn\" \"Updater\" \"/tr\" \"C:\\Users\\Public\\upd.exe\""]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /c schtasks /create /f /sc \"onlogon\" /rl \"highest\" /tn \"Updater\" /tr \"%APPDATA%\\upd.exe\" & exit"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc \" onlogon\" /rl \"\"highest\"\" /tn U /tr C:\\Users\\Public\\u.exe"]
 no_match:
   - ["C:\\visi-tmp\\b\\vendorsetup.exe", "C:\\visi-tmp\\b\\vendorsetup.exe schtasks /create /f /sc onlogon /rl highest /tn ContosoAgent /tr \"C:\\Program Files\\Contoso\\agent.exe\""]
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc daily /st 02:00 /tn VisiBackup /tr C:\\Users\\Public\\backup.exe"]

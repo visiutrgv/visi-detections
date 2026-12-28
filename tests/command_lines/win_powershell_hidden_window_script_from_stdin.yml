@@ -17,6 +17,10 @@ match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w h -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w 1 -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe \"-w\" hidden \"-c\" -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden -File - 10.0.0.1 443"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden \u2013f \"-\" -Id 7"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w \" hidden\" -c -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w 01 -c -"]
 no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -NoProfile -NonInteractive -Command -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command Get-Date"]
@@ -31,3 +35,5 @@ no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w high -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -File C:\\visi-tmp\\b\\sync-files.ps1 -Mode a-b"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command 5 - 3"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -File C:\\visi-tmp\\b\\a.ps1 -Range 1 - 5"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -w 10 -c -"]

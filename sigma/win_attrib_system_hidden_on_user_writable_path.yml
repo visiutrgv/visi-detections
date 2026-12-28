@@ -52,7 +52,7 @@ detection:
       - '\Downloads\'
       - '\Desktop\'
   selection_folder:
-    CommandLine|re|i: '\\(AppData|Temp|ProgramData|Documents|Downloads|Desktop)(["&|)]|\s+[-+/&|)]|\s*$)'
+    CommandLine|re|i: '\\(AppData|Temp|ProgramData|Documents|Downloads|Desktop)(["&|)<>]|\s+([-+][a-z]([^a-z]|$)|/[a-z]|[0-9]?[<>]|[&|)])|\s*$)'
   filter_desktop_ini:
     CommandLine|contains: '\desktop.ini'
   condition: (selection_attrib or selection_cmd) and selection_flags and (selection_path or selection_folder) and not filter_desktop_ini
@@ -62,7 +62,7 @@ falsepositives:
   - A cmd.exe line that only mentions attrib +s +h with a user path as text (for example cmd /c echo)
 level: medium
 x_expected_alert_scenario: A process marked a file or folder in a user-writable location as both system and hidden with attrib, as DarkComet does to hide its dropped copy and the Temp folder.
-x_performance_impact: Low - substring matching on the process command line.
+x_performance_impact: Low - substring matching and one short regex on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian

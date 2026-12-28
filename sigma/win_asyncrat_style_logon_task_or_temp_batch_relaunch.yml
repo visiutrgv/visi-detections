@@ -38,9 +38,9 @@ detection:
   selection_create:
     CommandLine|contains|windash: '/create'
   selection_onlogon:
-    CommandLine|re: '(/|-)[sS][cC]"?(:|\s+)"?[oO][nN][lL][oO][gG][oO][nN]'
+    CommandLine|re: '(/|-)[sS][cC]"?(:|\s+)("+\s*)?[oO][nN][lL][oO][gG][oO][nN]'
   selection_highest:
-    CommandLine|re: '(/|-)[rR][lL]"?(:|\s+)"?[hH][iI][gG][hH][eE][sS][tT]'
+    CommandLine|re: '(/|-)[rR][lL]"?(:|\s+)("+\s*)?[hH][iI][gG][hH][eE][sS][tT]'
   selection_user_target:
     CommandLine|contains:
       - '\AppData\Roaming\'

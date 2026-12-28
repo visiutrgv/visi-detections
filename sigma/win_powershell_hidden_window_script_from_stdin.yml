@@ -4,7 +4,7 @@ status: experimental
 description: |
   Detects powershell.exe or pwsh.exe started with two things on its command line:
   - a hidden window: -WindowStyle Hidden, with the switch and the value shortened or not (-w h, -win hidden) or the value as a number (1), and the switch written with -, / or one of the Unicode dashes PowerShell accepts (en dash, em dash, horizontal bar);
-  - a lone '-' or "-" at the end, which makes PowerShell read its script from standard input. It may follow -Command, -File or no switch at all. PowerShell refuses -Command - with anything after it.
+  - a lone '-' or "-" at the end, which makes PowerShell read its script from standard input. It may follow -Command, -File or no switch at all. Only -File - may have more arguments after it: PowerShell refuses -Command - with anything behind it.
   The MopsStealer sample run in VISI's sandbox started powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command - and wrote the script into its standard input.
   Not covered:
   - a renamed copy of PowerShell, because only the image name is matched;
@@ -34,13 +34,13 @@ detection:
       - '\powershell.exe'
       - '\pwsh.exe'
   selection_stdin:
-    CommandLine|re: '\s(-|"-")\s*$'
+    CommandLine|re: '\s(-|"-")\s*$|\s"?(-|/|–|—|―)[fF]([iI]([lL][eE]?)?)?"?\s+(-|"-")\s'
   selection_hidden:
-    CommandLine|re: '\s"?(-|/|–|—|―)[wW][a-zA-Z]{0,10}"?(:|\s+)[''"]?([hH]([iI]([dD]([dD]([eE][nN]?)?)?)?)?|1)([''"\s]|$)'
+    CommandLine|re: '\s"?(-|/|–|—|―)[wW][a-zA-Z]{0,10}"?(:|\s+)([''"]\s*)?([hH]([iI]([dD]([dD]([eE][nN]?)?)?)?)?|[+0]*1)([''",\s]|$)'
   condition: selection_img and selection_stdin and selection_hidden
 falsepositives:
   - Deployment or RMM agents that start a hidden PowerShell and pipe a script into it; exclude the agent by its exact ParentImage
-  - A hidden PowerShell whose own unquoted command ends in a lone '-', as in -Command kubectl apply -f -
+  - A hidden PowerShell whose own unquoted command, or the arguments of its script, end in a lone '-', as in -Command kubectl apply -f - or -File import.ps1 -Path -
   - Custom in-house launchers or installers that feed PowerShell through standard input with a hidden window
 level: medium
 x_expected_alert_scenario: A program started PowerShell with a hidden window and fed it a script through standard input, so the script is not visible on the command line, as a stealer loader does.

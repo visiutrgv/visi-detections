@@ -39,5 +39,5 @@ s1_tenant_test:
     -WindowStyle Normal, and a cmd line that only names the switches did not match. pwsh.exe was
     checked on a sample command line only. Over the 30 days before the test the query matched
     nothing, with about 1,800 PowerShell starts. The query changed after the test and has not run
-    on a tenant since: a lone dash without -Command, a quoted dash, Unicode dashes, shortened
-    values and the value 1 now match too.
+    on a tenant since: a lone dash without -Command, a quoted dash, -File - with
+    arguments, Unicode dashes, shortened values and the value 1 now match too.
