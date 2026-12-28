@@ -1,0 +1,51 @@
+title: Windows Command Shell Version Check Started by a Program in a User-Writable Folder
+id: 575eefed-deec-4810-92c5-7731ba2c0b10
+status: experimental
+description: |
+  Detects cmd.exe started only to run the ver command (cmd.exe /c "ver" or cmd /c ver)
+  when its parent program runs from a folder an ordinary user can write to:
+  AppData\Local\Temp, AppData\Roaming, Downloads, C:\Users\Public or C:\Windows\Temp.
+  A PyInstaller-packed VenusStealer sample unpacked itself into %TEMP% in VISI's sandbox.
+  Its child process then ran C:\WINDOWS\system32\cmd.exe /c "ver", the command Python's
+  platform module issues through subprocess to read the Windows version (system
+  information discovery before data theft).
+  Not covered: version checks done through the API or WMI, which start no process; ver
+  with a redirect or chained commands; parents in other folders (ProgramData, Desktop,
+  root-level folders such as C:\tmp).
+  Tuning: exclude a known in-house tool by its exact ParentImage path rather than by
+  folder. The rule fires per event, so counting repeated hits needs a scheduled or
+  correlation rule.
+references:
+  - https://visiutrgv.org/research/sandbox/
+author: Damian Villarreal (VISI)
+date: 2026-12-28
+tags:
+  - attack.discovery
+  - attack.t1082
+  - attack.execution
+  - attack.t1059.003
+logsource:
+  product: windows
+  category: process_creation
+detection:
+  selection_image:
+    Image|endswith: '\cmd.exe'
+  selection_ver:
+    CommandLine|re: '\s/[cC]\s+"?[vV][eE][rR]"?\s*$'
+  selection_parent:
+    ParentImage|contains:
+      - '\AppData\Local\Temp\'
+      - '\AppData\Roaming\'
+      - '\Downloads\'
+      - '\Users\Public\'
+      - '\Windows\Temp\'
+  condition: selection_image and selection_ver and selection_parent
+falsepositives:
+  - Legitimate PyInstaller- or Nuitka-packed Python tools run from Downloads or Temp that call platform.platform() or platform.uname()
+  - Installers unpacked into Temp that run cmd /c ver to check the Windows version
+level: medium
+x_expected_alert_scenario: A program running from a temp, download or other user-writable folder started cmd.exe only to read the Windows version, as Python-packed stealers such as VenusStealer do right after unpacking.
+x_performance_impact: Low - one bounded regex on the command line of cmd.exe processes and substring matching on the parent image.
+x_visi_ai_drafted: true
+x_visi_drafted_by: claude-opus-5-5
+x_visi_approved_by: damian

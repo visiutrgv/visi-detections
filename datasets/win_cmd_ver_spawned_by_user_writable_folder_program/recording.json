@@ -1,0 +1,49 @@
+{
+ "rule": "win_cmd_ver_spawned_by_user_writable_folder_program",
+ "platform": "windows",
+ "recorded": "2026-12-28T15:37:28Z",
+ "vm": "Windows Server 2025 Standard Evaluation (Server Core), Sysmon (tools/range/windows/recorder-setup.ps1)",
+ "about": "Microsoft Windows Server 2025 Standard Evaluation 10.0.26100 Sysmon 15.31.0.0",
+ "tests": [
+  {
+   "kind": "true_positive",
+   "n": 1,
+   "name": "program in TEMP runs cmd.exe /C ver",
+   "exit": 0,
+   "seconds": 15.9,
+   "sysmon_events": 344
+  },
+  {
+   "kind": "true_positive",
+   "n": 2,
+   "name": "program in C:\\Users\\Public runs cmd /c ver",
+   "exit": 0,
+   "seconds": 15.4,
+   "sysmon_events": 336
+  },
+  {
+   "kind": "benign",
+   "n": 1,
+   "name": "administrator checks the version from PowerShell",
+   "exit": 0,
+   "seconds": 14.3,
+   "sysmon_events": 282
+  },
+  {
+   "kind": "benign",
+   "n": 2,
+   "name": "temp-folder program runs cmd /c vol",
+   "exit": 0,
+   "seconds": 21.7,
+   "sysmon_events": 1163
+  },
+  {
+   "kind": "benign",
+   "n": 3,
+   "name": "temp-folder program echoes the word ver",
+   "exit": 0,
+   "seconds": 15.1,
+   "sysmon_events": 296
+  }
+ ]
+}

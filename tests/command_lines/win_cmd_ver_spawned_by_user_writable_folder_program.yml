@@ -1,0 +1,14 @@
+match:
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe /c ver", {ParentImage: "C:\\Users\\Public\\svc\\svc.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\System32\\cmd.exe /C \"ver\" ", {ParentImage: "C:\\Users\\bob\\Downloads\\setup.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c  ver", {ParentImage: "C:\\Users\\bob\\AppData\\Roaming\\upd\\upd.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\system32\\cmd.exe /d /c \"VER\"", {ParentImage: "C:\\Windows\\Temp\\x\\loader.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\System32\\cmd.exe /C ver", {ParentImage: "C:\\Users\\Administrator\\AppData\\Local\\Temp\\visi-venus\\stub.exe"}]
+no_match:
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\System32\\cmd.exe /c vol", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\visi-venusb\\stub.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\System32\\cmd.exe /c echo ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\visi-venusc\\stub.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe /c verify", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\tool.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Program Files\\Vendor\\app.exe"}]
+  - ["C:\\Users\\Public\\visi-venus\\winupd.exe", "C:\\Users\\Public\\visi-venus\\winupd.exe /c C:\\Windows\\System32\\cmd.exe /c ver", {ParentImage: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}]
