@@ -522,3 +522,11 @@
   source: ["https://github.com/Sentinel-One/ai-siem/pull/182#pullrequestreview-6472661696"]
   learned: 2026-12-25
   from: other
+- id: "rule-matches-folder-command-line"
+  lesson: "When a rule matches a folder in a command line by a pattern with a trailing separator (\\Temp\\), the folder itself as target is missed unless quoted. Also accept the name before a space, a quote or the end of the line, and test quoted and unquoted forms."
+  why: "The rule listed \\Temp\\ and \\Temp\" only, so attrib +s +h C:\\Windows\\Temp without quotes was missed, while the quoted form matched. The tenant test showed it; the gap was not under what is not covered."
+  stage: write
+  targets: [all]
+  source: ["https://github.com/Sentinel-One/ai-siem/pull/198#pullrequestreview-6525079095"]
+  learned: 2026-12-28
+  from: other
