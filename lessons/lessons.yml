@@ -364,12 +364,12 @@
 - id: shell-boundaries
   lesson: >-
     A regex for a command inside a shell line must accept every shell boundary on both sides: space,
-    ; & | ( ) { }, backtick, quotes, start and end of the line. $(cmd), cmd|grep and cmd&&next are
-    ordinary ways to run it.
+    new line (#012 in rsyslog's logs), ; & | ( ) { }, backtick, quotes, start and end of the line.
+    $(cmd), cmd|grep and cmd&&next are ordinary ways to run it.
   why: >-
     The ESXi check rule missed v=$(vmware -v) and vmware -v|grep -q ESXi. A maintainer and a bot
     reported it separately. On a host with no vmware program, the shell's command line is the only
-    event to match.
+    event to match. The purge rule missed a kill on a script's second line.
   stage: write
   targets: [all]
   platforms: [linux]
@@ -377,6 +377,7 @@
   source:
     - https://github.com/Sentinel-One/ai-siem/pull/191#pullrequestreview-6501482087
     - https://github.com/elastic/detection-rules/pull/7421#discussion_r5049195247
+    - https://github.com/visiutrgv/visi-detections/pull/69
   learned: 2026-12-24
   from: maintainer
 - id: same-name-products
@@ -547,3 +548,17 @@
   source: ["https://github.com/Sentinel-One/ai-siem/pull/196#pullrequestreview-6525073344"]
   learned: 2026-12-28
   from: other
+- id: regex-size-on-elasticsearch
+  lesson: >-
+    Keep a regex small enough for Elasticsearch: a few more alternatives can get a query refused by a
+    newer version while an older one takes it. Put single characters into an existing class, share one
+    group for the options of all words, and wait for the tests on every version.
+  why: >-
+    One more alternative at the end of the purge rule's regex and Elasticsearch 9.5.8 refused it
+    (too_complex_to_determinize_exception), while 8.19 still ran it.
+  stage: write
+  targets: [all]
+  source:
+    - https://github.com/visiutrgv/visi-detections/pull/69
+  learned: 2026-12-28
+  from: own-test
