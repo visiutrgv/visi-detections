@@ -26,7 +26,7 @@ true_positive:
       Copy-Item C:\Windows\System32\whoami.exe C:\visi-tmp\x\powershell.exe
       & cmd.exe /c "C:\visi-tmp\x\powershell.exe -nop -ep bypass -w hidden -c -" *> $null
       Remove-Item -Recurse -Force C:\visi-tmp\x
-  - name: pwsh.exe stand-in with prefixed switches
+  - name: pwsh.exe stand-in with shortened switches
     description: A whoami copy named pwsh.exe in a TEMP subfolder, started with -win hidden -com -.
     expect_matches: 1
     command: |

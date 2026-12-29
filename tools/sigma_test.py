@@ -41,12 +41,14 @@ import argparse
 import datetime as dt
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 from pathlib import Path
 
@@ -324,8 +326,16 @@ def download(url: str, sha256: str, dest: Path) -> Path:
     """Download `url` into `dest` once; a cached copy is reused while its hash matches."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists() or hashlib.sha256(dest.read_bytes()).hexdigest() != sha256:
-        with urllib.request.urlopen(url, timeout=300) as r:
-            dest.write_bytes(r.read())
+        for wait in (5, 20, None):  # a dropped connection is tried again; a wrong hash is not
+            try:
+                with urllib.request.urlopen(url, timeout=300) as r:
+                    data = r.read()
+                break
+            except (OSError, http.client.HTTPException):
+                if wait is None:
+                    raise
+                time.sleep(wait)
+        dest.write_bytes(data)
     digest = hashlib.sha256(dest.read_bytes()).hexdigest()
     if digest != sha256:
         raise RuntimeError(f"{url}: sha256 {digest}, want {sha256}")
