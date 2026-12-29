@@ -91,8 +91,8 @@ class Build(unittest.TestCase):
                 self.assertIn(f"STAR rule for SentinelOne EDR {words} (", (self.out / changelog["src"]).read_text(encoding="utf-8"))
 
     def test_endpoint_wording_names_example_and_test_only_when_used(self):
-        old = "network endpoints are RFC 5737 addresses or `.invalid` names"
-        new = "network endpoints are RFC 5737 addresses or reserved names under `.invalid`, `.example` or `.test`"
+        old = "Network endpoints are RFC 5737 addresses or `.invalid` names"
+        new = "Network endpoints are RFC 5737 addresses or reserved names under `.invalid`, `.example` or `.test`"
         x = self.build("linux", "process_creation")
         for target in ("sigma", "ai-siem", "attack_data"):
             self.assertIn(old, x[target]["body"], target)

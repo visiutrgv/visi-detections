@@ -51,13 +51,16 @@ list, blocked with the bundle's name, so that nobody opens them as well.
 A rule a target does not want (for example one that SigmaHQ already covers) is
 listed as blocked with the reason, so nothing is left out without saying so.
 
-A person can set two fields for this in datasets/<rule>/dataset.yml:
+A person can set these fields for it in datasets/<rule>/dataset.yml:
   upstream_hold:            # {target key: why}: blocked for that target until the entry is removed
     security_content: No public report shows this behavior; the owner decides.
   references_checked:       # someone opened each of these and saw this behavior there, with these programs and paths
     by: Jane Doe
     date: 2026-12-24
     references: [https://example.org/report]
+  upstream_text:            # {sigma or elastic: text}: what only this rule's pull request says, such as how it differs from a rule they have
+    sigma: The existing rule "..." needs a <. This one does not.
+  stand_ins: Each x.exe was a renamed copy of whoami.exe.    # when "harmless stand-ins named like the real ones" is not exact
 Splunk's checklist item "Verified references match analytic" is ticked only when references_checked
 names every reference of the Splunk file, so a reference added later unticks it.
 """
@@ -75,6 +78,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
@@ -204,6 +208,19 @@ class Rule:
     def tests(self, kind: str) -> list[str]:
         return [plain(t.get("name")) for t in self.emulation.get(kind) or [] if t.get("name")]
 
+    def own_text(self, target: str) -> str:
+        """datasets/<rule>/dataset.yml upstream_text: what only this rule's pull request to this target says, such as how it differs from a rule they have."""
+        text = self.dataset.get("upstream_text")
+        return plain(text[target]) if isinstance(text, dict) and isinstance(text.get(target), str) else ""
+
+    def harmless(self) -> str:
+        """That no malware ran, and what ran in its place (stand_ins in dataset.yml when the usual sentence is not exact)."""
+        out = f"No malware ran on that VM. {plain(self.dataset.get('stand_ins') or 'Programs are harmless stand-ins named like the real ones.')}"
+        commands = " ".join(str(t.get("command") or "") for kind in ("true_positive", "benign") for t in self.emulation.get(kind) or [] if isinstance(t, dict))
+        if re.search(r"://|(?:\d{1,3}\.){3}\d{1,3}|[\w-]\.(?:invalid|example|test)(?![\w.-])", commands, re.I):
+            out += f" Network endpoints are {self.endpoints()}."
+        return out
+
     def endpoints(self) -> str:
         """What the emulation's network endpoints are. The names under .example and .test are
         named only when a command uses one, so the older bodies stay byte for byte the same."""
@@ -276,15 +293,21 @@ class Rule:
             "Benign look-alikes recorded:",
             *[f"- {t}" for t in self.tests("benign")],
             "",
-            f"No malware ran on that VM. Programs are harmless stand-ins named like the real ones, and network endpoints are {self.endpoints()}.",
+            self.harmless(),
         ]
-        sb = self.sandbox_check()
-        if sb:
-            family = f" {sb['family']}" if sb.get("family") else ""
-            sample = f" (MalwareBazaar sha256 `{sb['sha256']}`)" if sb.get("sha256") else ""
-            out += ["", f"I also ran the rule over the Sysmon log of a real{family} sample{sample} in VISI's isolated malware sandbox: "
-                        f"it matched {sb['matches']} of {sb['events']:,} events. {self.sandbox_log(sb)}"]
+        if self.real_sample():
+            out += ["", self.real_sample()]
         return "\n".join(out)
+
+    def real_sample(self, what: str = "the rule") -> str:
+        """The rule over the log of the real sample it was drafted from, or nothing."""
+        sb = self.sandbox_check()
+        if not sb:
+            return ""
+        family = f" {sb['family']}" if sb.get("family") else ""
+        sample = f" (MalwareBazaar sha256 `{sb['sha256']}`)" if sb.get("sha256") else ""
+        return (f"I also ran {what} over the Sysmon log of a real{family} sample{sample} in VISI's isolated malware sandbox: "
+                f"it matched {sb['matches']} of {sb['events']:,} events. {self.sandbox_log(sb)}")
 
     def limits(self) -> list[str]:
         """What the rule does not find, as lines for a pull request."""
@@ -423,7 +446,7 @@ def attack_data(r: Rule) -> Submission:
         "Attacks recorded:",
         *[f"- {t}" for t in r.tests("true_positive")],
         "",
-        f"No malware ran on the VM. Programs are harmless stand-ins named like the real ones, network endpoints are {r.endpoints()}, and the VM had no internet access. "
+        f"{r.harmless()} The VM had no internet access. "
         "The logs cover the whole recording window, so the VM's own background events are in them too.",
         "",
         f"`environments/{env}.md` describes the VM. The `.log` files are stored with Git LFS.",
@@ -687,6 +710,7 @@ def sigmahq(r: Rule) -> Submission:
     summary = "\n".join([
         plain_blocks(about["about"]),
         "",
+        *([r.own_text("sigma"), ""] if r.own_text("sigma") else []),
         *r.limits(),
         *([f"Tuning: {plain(about['tuning'])}", ""] if about["tuning"] else []),
         r.tested(),
@@ -849,7 +873,7 @@ def elastic(r: Rule) -> Submission:
         s.blocked.append("its query fails the test on Elasticsearch (tools/elastic_test.py)")
     if not r.elastic_tested:
         s.blocked.append("Elastic's own tests were not run on it for this build")
-    sources = ec.PLATFORMS[r.platform]["sources"]
+    sources = [t.removeprefix("Data Source: ") for t in tomllib.loads(text)["rule"]["tags"] if t.startswith("Data Source: ")]
     system = {"linux": "Linux", "windows": "Windows"}[r.platform]
     c, matched, benign = r.counts or {}, run.get("true_positive", 0), run.get("benign") or "none"
     first = plain(ec.said(re.sub(r"^Detects\b", "It identifies", ec.sentence(r.sigma.get("description")))))
@@ -866,6 +890,7 @@ def elastic(r: Rule) -> Submission:
         f"- It is an EQL rule on process start events from {', '.join(sources[:-1])} and {sources[-1]}.",
         f"- I converted it from my Sigma rule, [`sigma/{r.name}.yml`]({REPO_URL}/blob/main/sigma/{r.name}.yml).",
         f"- The false positives I know of{' and what the rule misses' if gaps else ''} are in the rule.",
+        *([f"- {r.own_text('elastic')}"] if r.own_text("elastic") else []),
         "",
         "## How To Test",
         "",
@@ -882,6 +907,8 @@ def elastic(r: Rule) -> Submission:
         "",
         "I ran `validate-rule` and your unit tests that read the rules on a copy of this repository with the file added, and they pass.",
         "",
+        r.harmless(),
+        "",
         "Attacks in the recording:",
         "",
         *[f"- {t}" for t in r.tests("true_positive")],
@@ -890,6 +917,7 @@ def elastic(r: Rule) -> Submission:
         "",
         *[f"- {t}" for t in r.tests("benign")],
         "",
+        *([r.real_sample("the Sigma rule"), ""] if r.real_sample() else []),
         "## Checklist",
         "",
         # every item of their template stays, ticked or with the reason it is not

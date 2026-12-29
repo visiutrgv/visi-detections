@@ -28,6 +28,8 @@ match:
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /c start /b cmd /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "x /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /t:0a /e:on /f:off /v:on /u /q /d /s /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  # pip or platform.system() in a Python 3.11 that uv installed: a known false positive
+  - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Users\\alice\\AppData\\Roaming\\uv\\python\\cpython-3.11.11-windows-x86_64-none\\python.exe"}]
 no_match:
   - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "C:\\Windows\\System32\\cmd.exe /c vol", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\visi-venusb\\stub.exe"}]

@@ -49,3 +49,14 @@ s1_tenant_test:
     and -wd and -wo, which set the working directory, no longer count as the window style.
     What the tested query matched and this one does not: -Command - with other arguments after
     it, such as -Command - foo, because PowerShell refuses that.
+stand_ins: >-
+  Each powershell.exe and pwsh.exe was a renamed copy of whoami.exe, which refuses the arguments, so no
+  PowerShell read a script. Only the program names and the command lines are real.
+upstream_text:
+  sigma: >-
+    The existing rule "Run PowerShell Script from Redirected Input Stream"
+    (c83bf4b5-cdf0-437c-90fa-43d734f7c476) needs a < after the dash. This one needs a hidden window, and
+    also finds a script sent by the parent process, where the command line has no <.
+  elastic: >-
+    The existing rule "Suspicious Windows Powershell Arguments" looks for suspicious text on the command
+    line of powershell.exe. Here the script is not on the command line, so that rule does not match.

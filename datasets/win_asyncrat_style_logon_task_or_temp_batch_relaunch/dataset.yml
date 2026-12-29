@@ -46,3 +46,11 @@ s1_tenant_test:
     tenant since: quoted options and values, and a colon before the value, now match too.
     On 2026-12-29 the en dash, em dash and horizontal bar before create were removed, because
     schtasks.exe refuses them.
+upstream_hold:
+  sigma: >-
+    SigmaHQ already finds the task half with three rules (81325ce1, 7a02e22e and 92626ddd). Only the
+    tmpXXXX.tmp.bat half is new, and it should go in as a rule of its own.
+  elastic: >-
+    Local Scheduled Task Creation already finds the task the way AsyncRAT makes it, with schtasks
+    started from cmd.exe. Only the tmpXXXX.tmp.bat half is clearly new, and it should go in as a rule
+    of its own.

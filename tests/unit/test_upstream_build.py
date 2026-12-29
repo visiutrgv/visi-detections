@@ -86,7 +86,7 @@ class Real(unittest.TestCase):
         for x in self.m["submissions"]:
             if x["target"] != "elastic" or not x["files"]:
                 continue
-            self.assertEqual(len(x["blocked"]), 2)  # nothing says it was tested
+            self.assertEqual(len([b for b in x["blocked"] if not b.startswith("held back")]), 2, x["id"])  # nothing says it was tested
             (f,) = x["files"]
             self.assertRegex(f["path"], r"^rules/(linux|windows)/[a-z]+(_[a-z0-9]+)+\.toml$")
             self.assertEqual(x["needs"], ["elastic_cla", "elastic_data"])
@@ -133,7 +133,8 @@ class Real(unittest.TestCase):
                 continue
             text = (self.out / x["files"][0]["src"]).read_text(encoding="utf-8")
             self.assertNotRegex(text, r"\\x(22|27|60)", x["id"])
-            self.assertEqual({len(m) % 4 for m in re.findall(r"(?m)^( +)\S", text)}, {0}, x["id"])
+            # their own files have a list under a list item 14 spaces in; everything else is a multiple of four
+            self.assertEqual({len(m) % 4 for m in re.findall(r"(?m)^(?! {14}- )( +)\S", text)}, {0}, x["id"])
 
     def test_the_layout_never_changes_a_rule(self):
         rule = "title: T\ndescription: |\n  One.\n    Deeper.\ndetection:\n  a:\n    CommandLine|re:\n      - '%s'\n    Image: '%s'\n  condition: a\n"
@@ -332,6 +333,26 @@ class Changed(unittest.TestCase):
     def test_a_failed_tenant_test_blocks_sentinelone(self):
         self.drop_tenant_test("fail")
         self.assertIn("the query failed its test on a SentinelOne tenant", self.build("ai-siem")["ai-siem"]["blocked"])
+
+    def test_a_rule_can_say_what_ran_and_how_it_differs(self):
+        before = self.build()
+        self.assertIn("harmless stand-ins named like the real ones. Network endpoints are RFC 5737", before["sigma"]["body"])
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        doc |= {"stand_ins": "xmrig was a copy of true.", "upstream_text": {"sigma": "Their rule A needs a pool.", "elastic": "Their rule B needs a port."}}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        b = self.build()
+        for target, own, other in (("sigma", "Their rule A needs a pool.", "Their rule B"), ("elastic", "- Their rule B needs a port.", "Their rule A")):
+            self.assertIn("No malware ran on that VM. xmrig was a copy of true.", b[target]["body"])
+            self.assertIn(own, b[target]["body"])
+            self.assertNotIn(other, b[target]["body"])
+            self.assertNotIn("named like the real ones", b[target]["body"])
+        p = self.root / "emulation" / f"{XMRIG}.yaml"
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        for t in doc["true_positive"] + doc["benign"]:
+            t["command"] = "/tmp/x/xmrig --version"
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        self.assertNotIn("Network endpoints", self.build()["sigma"]["body"])
 
     def test_a_sandbox_check_is_described_and_odd_values_are_ignored(self):
         p = self.root / "datasets" / XMRIG / "dataset.yml"

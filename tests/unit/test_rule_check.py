@@ -372,6 +372,13 @@ class Lines(Case):
         self.one("note", "1 reference;", self.said("single-reference", d, references=["https://a.example/"]))
         self.assertEqual(self.said("single-reference", d), [])
 
+    def test_a_github_link_names_the_full_commit(self):
+        d = {"selection": {"Image|endswith": "/x"}}
+        file, full = "https://github.com/a/b/blob/{}/c.cs", "0123456789abcdef0123456789abcdef01234567"
+        for ref in ("master", "v7.5.0", "3516021", full + "0"):
+            self.one("error", "full 40-character commit", self.said("github-links", d, references=[file.format(ref)]))
+        self.assertEqual(self.said("github-links", d, references=[file.format(full), "https://github.com/a/b", "https://github.com/a/b/pull/1", "https://a.example/blob/main/x"]), [])
+
     def test_command_lines(self):
         d = {"selection": {"CommandLine|contains": "x"}}
         self.one("error", "no match and no no_match line", self.said("command-lines", d))

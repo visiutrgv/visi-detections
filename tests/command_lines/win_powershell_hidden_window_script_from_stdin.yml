@@ -33,6 +33,9 @@ match:
   - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe \u2013\u2013w hidden -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "POWERSHELL.EXE -NOP -WINDOWSTYLE HIDDEN -FILE - -Id 7"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe /w \"h\" /fi -"]
+  # renamed copies, found by the original file name
+  - ["C:\\Users\\Public\\svc.exe", "svc.exe -nop -w hidden -c -", {OriginalFileName: PowerShell.EXE}]
+  - ["C:\\Users\\Public\\svc.exe", "svc.exe -nop -w hidden -c -", {OriginalFileName: pwsh.dll}]
 no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -NoProfile -NonInteractive -Command -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command Get-Date"]

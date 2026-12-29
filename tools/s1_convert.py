@@ -483,9 +483,10 @@ def check_logsource(name: str, raw: dict) -> str:
 
 def render(rule_path: Path) -> dict[str, str]:
     raw = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+    renamed = rule_text.without_original_name(raw)
     category = check_logsource(rule_path.name, raw)
     linux = raw["logsource"].get("product") == "linux"
-    query = VisiPQ(matchcase=linux).convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
+    query = VisiPQ(matchcase=linux).convert(SigmaCollection.from_dicts([raw]))
     if len(query) != 1:
         raise SystemExit(f"{rule_path.name}: expected one query, got {len(query)}")
     name = name_of(rule_path)
@@ -498,7 +499,8 @@ def render(rule_path: Path) -> dict[str, str]:
     words += [str(raw["logsource"].get("product", "")), "visi"]
     meta = {
         "metadata_details": {
-            "purpose": said(f'{rule_text.prose(raw.get("description", raw["title"]))} {READS.get(category, "")}'),
+            "purpose": said(f'{rule_text.prose(raw.get("description", raw["title"]))} {READS.get(category, "")}'
+                            + (" The query reads the image name only, so it also misses a renamed copy of the program." if renamed else "")),
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",

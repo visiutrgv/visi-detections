@@ -7,18 +7,18 @@ description: |
   The '-' must be the last argument, or follow -File. What stands before a last '-' is not checked, so one that belongs to the script or to another program matches too.
   A MopsStealer sample started powershell.exe this way in VISI's malware sandbox, with -WindowStyle Hidden and -Command -.
   Not covered:
-  - a renamed copy of PowerShell, because only the image name is matched;
+  - a renamed copy of PowerShell, in logs without the original file name;
   - -File - with more arguments when it is shortened to -f, because kubectl, psql, tar and docker build use -f - too;
   - a '-' with no switch before it and more switches after it, which only pwsh.exe accepts;
   - a script piped to PowerShell with no '-' argument, as in powershell -WindowStyle Hidden alone or with -Command "$input | iex";
-  - quotes inside a switch or a value, as in -Win"dow"Style;
-  - a window hidden by the program that starts PowerShell, through process creation flags.
+  - unusual spellings that still work, such as quotes inside a switch (-Win"dow"Style) or a list of values (-w "normal,hidden");
+  - a window hidden in another way, by the program that starts PowerShell (process creation flags) or by conhost.exe --headless.
   Tuning: exclude a known automation agent by its exact ParentImage, not by a folder.
 references:
-  - https://github.com/visiutrgv/visi-detections/blob/3516021/datasets/win_powershell_hidden_window_script_from_stdin/sandbox-sysmon_windows.log
+  - https://github.com/visiutrgv/visi-detections/blob/3516021340f4198e1008437241acd0286d802dca/datasets/win_powershell_hidden_window_script_from_stdin/sandbox-sysmon_windows.log
   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_powershell_exe
   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pwsh
-  - https://github.com/PowerShell/PowerShell/blob/v7.5.0/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
+  - https://github.com/PowerShell/PowerShell/blob/713e77f15f63bae9f23fb02045c7843ad6a8769b/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
 author: Damian Villarreal (VISI)
 date: 2026-12-26
 modified: 2026-12-29
@@ -32,20 +32,25 @@ logsource:
   category: process_creation
 detection:
   selection_img:
-    Image|endswith:
-      - '\powershell.exe'
-      - '\pwsh.exe'
+    - Image|endswith:
+       - '\powershell.exe'
+       - '\pwsh.exe'
+    - OriginalFileName:
+       - 'PowerShell.EXE'
+       - 'pwsh.dll'
   selection_stdin:
     CommandLine|re|i: '\s(-|"-")\s*$|\s"?(/|[-–—―]{1,2})fi(le?)?"?\s+(-|"-")\s'
   selection_hidden:
     CommandLine|re|i: '\s"?(/|[-–—―]{1,2})w(i[a-z]{0,9})?"?(:|\s+)([''"]\s*)?(h(i(d(d(en?)?)?)?)?|[+0]*1)([''",\s]|$)'
-  condition: selection_img and selection_stdin and selection_hidden
+  condition: all of selection_*
 falsepositives:
   - Deployment or RMM agents that start a hidden PowerShell and pipe a script into it; exclude the agent by its exact ParentImage
   - A hidden PowerShell whose own unquoted command, or the arguments of its script, end in a lone '-', as in -Command kubectl apply -f - or -File import.ps1 -Path -
   - Custom in-house launchers or installers that feed PowerShell through standard input with a hidden window
 level: medium
 x_expected_alert_scenario: PowerShell was started with a hidden window and given a lone '-' argument, which normally makes it read its script from standard input, so the script does not appear on the command line.
+x_investigation:
+  - Read PowerShell's script block log (event ID 4104 in Microsoft-Windows-PowerShell/Operational) for the same process ID, if it is on. It holds the script that the command line does not show.
 x_performance_impact: Low - two bounded regexes on the command line of PowerShell processes only.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
