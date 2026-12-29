@@ -2,7 +2,7 @@
 
 A test for [Atomic Red Team](https://github.com/redcanaryco/atomic-red-team) that
 imitates what one of our rules detects. `tools/upstream_build.py` turns each folder
-into a submission that an officer approves in VISI TIP, like the others.
+into a submission that an officer approves in VISI Ocelot, like the others.
 
 `<rule>/`, named after the rule in `sigma/`:
 

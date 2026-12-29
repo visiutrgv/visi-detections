@@ -1,4 +1,4 @@
-"""The SentinelOne output must not depend on a rule's author or its x_visi_* keys: VISI TIP sets
+"""The SentinelOne output must not depend on a rule's author or its x_visi_* keys: VISI Ocelot sets
 the author and approver of an AI-drafted rule when it publishes it, after the runner generated
 sentinelone/<rule>-latest/, and s1_convert --check must still pass. Needs tools/requirements-s1.txt
 (skipped without it; CI installs it for the s1_convert --check step, not for the unit tests).

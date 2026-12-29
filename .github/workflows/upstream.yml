@@ -1,7 +1,7 @@
 name: upstream submissions
 # Builds the pull requests that would offer our rules to SigmaHQ, Splunk, SentinelOne, Elastic and Atomic Red Team
 # (tools/upstream_build.py) and puts them on the branch upstream-ready. This opens nothing:
-# VISI TIP reads that branch, and an officer approves each submission there before it is sent.
+# VISI Ocelot reads that branch, and an officer approves each submission there before it is sent.
 # Weekly as well as on changes, because the overlap check depends on what upstream has by then.
 on:
   push:

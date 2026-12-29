@@ -75,7 +75,7 @@ named like a miner and started with a miner's arguments, which exits at once but
 leaves the same process-creation event.
 
 Every emulation file must pass [tools/emulation_lint.py](../emulation_lint.py)
-before it is recorded (CI lints every `emulation/*.yaml`, and VISI TIP's
+before it is recorded (CI lints every `emulation/*.yaml`, and VISI Ocelot's
 runner lints a drafted one before it reaches the range):
 
 ```sh

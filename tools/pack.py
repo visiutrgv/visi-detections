@@ -147,7 +147,7 @@ def render_pack_md(root: Path, date: str, evidence: Path | None, commit: str | N
                  f"- True positives: {tp}", f"- Benign: {ben}", f"- Baseline: {base}"]
         if ai == "yes":
             lines.append(f"- Drafted with AI ({raw.get('x_visi_drafted_by', 'unknown model')}), tested on the VISI "
-                         f"range and approved by {raw.get('x_visi_approved_by', 'unknown')} in VISI TIP")
+                         f"range and approved by {raw.get('x_visi_approved_by', 'unknown')} in VISI Ocelot")
         lines += [f"- Files: `sigma/{name}.yml`, `sentinelone/{name}-latest/`, `emulation/{name}.yaml`, "
                   f"`datasets/{name}/dataset.yml`", ""]
         details.append("\n".join(lines))

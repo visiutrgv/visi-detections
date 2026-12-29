@@ -5,7 +5,7 @@
     python tools/lessons.py show                                       # one line per lesson
     python tools/lessons.py show --stage write --target sigma --platform linux
 
-The lessons go into the prompt of the model that drafts rules in VISI TIP, so validate is
+The lessons go into the prompt of the model that drafts rules in VISI Ocelot, so validate is
 strict: nothing in them may be a link, a mention or a character that a reader cannot see.
 """
 

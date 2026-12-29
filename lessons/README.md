@@ -2,7 +2,7 @@
 
 `lessons.yml` holds what reviews of our rules taught us, so that the next rule does not
 repeat a mistake. People read it when they write or submit a rule, and the model that
-drafts rules in VISI TIP gets the entries with `stage: write`.
+drafts rules in VISI Ocelot gets the entries with `stage: write`.
 
 ```sh
 python tools/lessons.py show --stage write --target sigma --platform linux
