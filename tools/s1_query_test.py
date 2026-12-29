@@ -77,7 +77,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import elastic_test as et  # noqa: E402
-import s1_convert  # noqa: E402
+import rule_text  # noqa: E402
 import sigma_test as st  # noqa: E402
 from sigma.conditions import ConditionAND, ConditionNOT, ConditionOR  # noqa: E402
 from sigma.rule import SigmaRule  # noqa: E402
@@ -563,7 +563,7 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
         raise CannotTest(f"the query reads {', '.join(sorted(unknown))}, which this test has no recorded value for (NAMES)")
     category = st.rule_event_id(sigma)
     raw = yaml.safe_load(sigma.read_text(encoding="utf-8"))
-    renamed = s1_convert.without_original_name(raw)  # the query leaves that field out on purpose, and its metadata says so
+    renamed = rule_text.without_original_name(raw)  # the query leaves that field out on purpose, and its metadata says so
     conditions = SigmaRule.from_dict(raw).detection.parsed_condition
     if len(conditions) != 1:
         raise CannotTest("the Sigma rule has more than one condition")

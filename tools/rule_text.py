@@ -94,3 +94,15 @@ def without(text: str, headings: tuple[str, ...] = ("Not covered", "Tuning")) ->
     if not cut or not m.group(1)[:cut.start()].strip():
         return text
     return text[:m.start(1)] + m.group(1)[:cut.start()].rstrip() + "\n" + text[m.end(1):]
+
+
+def without_original_name(raw: dict) -> bool:
+    """Take "or OriginalFileName is ..." out of a list of alternatives, because ai-siem's guide says not to
+    match on that field. True if there was one."""
+    found = False
+    for key, det in (raw.get("detection") or {}).items():
+        if isinstance(det, list) and all(isinstance(x, dict) for x in det):
+            kept = [x for x in det if {str(k).split("|")[0] for k in x} != {"OriginalFileName"}]
+            if kept and len(kept) < len(det):
+                raw["detection"][key], found = kept, True
+    return found

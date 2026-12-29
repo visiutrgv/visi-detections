@@ -481,21 +481,9 @@ def check_logsource(name: str, raw: dict) -> str:
     return category
 
 
-def without_original_name(raw: dict) -> bool:
-    """Take "or OriginalFileName is ..." out of a list of alternatives, because ai-siem's guide says not to
-    match on that field. True if there was one."""
-    found = False
-    for key, det in (raw.get("detection") or {}).items():
-        if isinstance(det, list) and all(isinstance(x, dict) for x in det):
-            kept = [x for x in det if {str(k).split("|")[0] for k in x} != {"OriginalFileName"}]
-            if kept and len(kept) < len(det):
-                raw["detection"][key], found = kept, True
-    return found
-
-
 def render(rule_path: Path) -> dict[str, str]:
     raw = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
-    renamed = without_original_name(raw)
+    renamed = rule_text.without_original_name(raw)
     category = check_logsource(rule_path.name, raw)
     linux = raw["logsource"].get("product") == "linux"
     query = VisiPQ(matchcase=linux).convert(SigmaCollection.from_dicts([raw]))
