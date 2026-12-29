@@ -83,7 +83,7 @@ class Build(unittest.TestCase):
 
     def test_ai_siem_words_the_events_by_category(self):
         for category, words in [("process_creation", "process events"), ("network_connection", "network connection events"),
-                                ("dns_query", "DNS query events"), ("registry_set", "registry value events"), ("file_event", "file creation events")]:
+                                ("dns_query", "DNS query events"), ("registry_set", "registry value events"), ("file_event", "file creation, modification and rename events")]:
             with self.subTest(category=category):
                 x = self.build("windows", category)["ai-siem"]
                 self.assertIn(f"a STAR rule in PowerQuery for SentinelOne EDR {words}.", x["body"])

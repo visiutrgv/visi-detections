@@ -250,9 +250,9 @@ class RegistryAndFile(Rendered):
 
     def test_file_rule(self):
         q, meta = self.render("windows", "file_event", "    s:\n        TargetFilename|contains: '\\Programs\\Startup\\'\n        TargetFilename|endswith: ['.vbs', '.bat']\n        User|contains: 'svc'\n")
-        self.assertEqual(q, r'event.type="File Creation" and (endpoint.os="windows" and (tgt.file.path contains "\\Programs\\Startup\\" '
+        self.assertEqual(q, r'(event.type in ("File Creation","File Modification","File Rename")) and (endpoint.os="windows" and (tgt.file.path contains "\\Programs\\Startup\\" '
                             r'and (tgt.file.path matches "(\\.vbs|\\.bat)$") and src.process.user contains "svc"))')
-        self.assertEqual(meta["performance_impact"], "Low - string matching on file creation events.")
+        self.assertEqual(meta["performance_impact"], "Low - string matching on file events.")
         self.assertEqual(self.render("windows", "registry_set", "    s:\n        Details: x\n")[1]["performance_impact"], "Low - string matching on registry value events.")
 
     def test_hives_get_sentinelones_names(self):

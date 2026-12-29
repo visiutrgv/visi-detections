@@ -443,7 +443,7 @@ SIGMA_PLACES = {
 NOT_PLACED = {"dns_query": "Sysmon for Linux has no DNS event", "registry_set": "Linux has no registry",
               "file_event": "our file rules are for Windows only"}  # why a Linux rule has no place
 EVENTS = {"process_creation": "process events", "network_connection": "network connection events", "dns_query": "DNS query events",
-          "dns": "DNS query events", "registry_set": "registry value events", "file_event": "file creation events"}
+          "dns": "DNS query events", "registry_set": "registry value events", "file_event": "file creation, modification and rename events"}
 
 
 def with_author(text: str, author: str) -> str:

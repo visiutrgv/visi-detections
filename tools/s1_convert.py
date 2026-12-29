@@ -52,7 +52,9 @@ plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md in
 Sentinel-One/ai-siem):
 
 - registry_set matches event.type "Registry Value Create" and "Registry Value
-  Modified", and file_event "File Creation". The backend writes only event.category,
+  Modified", and file_event "File Creation", "File Modification" and "File Rename", as
+  sigma-conversion.md in the same folder says: an overwritten file is a modification there,
+  and tgt.file.path of a renamed file is its new path. The backend writes only event.category,
   which would also match a deleted value, a new key or a deleted file.
 - TargetObject is registry.keyPath, whose roots are MACHINE and USER where Sysmon
   writes HKLM and HKU, so a value that starts with HKLM\\ or HKU\\ gets the other
@@ -128,12 +130,12 @@ PERFORMANCE = {
     "network_connection": "Low - matching on network connection events.",
     "dns_query": "Low - matching on DNS query events.",
     "registry_set": "Low - string matching on registry value events.",
-    "file_event": "Low - string matching on file creation events.",
+    "file_event": "Low - string matching on file events.",
     "dns": "Low - matching on DNS query events.",
 }
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
 # What Sysmon events 13 and 11 are in SentinelOne
-EVENT_TYPES = {"registry_set": ["Registry Value Create", "Registry Value Modified"], "file_event": "File Creation"}
+EVENT_TYPES = {"registry_set": ["Registry Value Create", "Registry Value Modified"], "file_event": ["File Creation", "File Modification", "File Rename"]}
 HIVES = {"HKLM": "MACHINE", "HKU": "USER"}  # Sysmon's root of a registry path: SentinelOne's
 OTHER_HIVES = re.compile(r"(?<![A-Za-z0-9])(HKCU|HKCR|HKCC|HKEY_[A-Z_]+)(?![A-Za-z0-9])", re.I)
 # A hive in a regular expression, also one written in pieces: HK(LM|U), HK[LU]M?, HK.*, HK\w+

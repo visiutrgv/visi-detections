@@ -48,8 +48,8 @@ What this cannot prove, and only a SentinelOne tenant can:
 - how the agent quotes and joins a command line
 - what registry.value holds for a DWORD, a QWORD, binary data or an empty value: SentinelOne
   does not document it, so to_s1() leaves the field out there
-- which event an agent reports for a file that is overwritten: Sysmon's event 11 is taken as
-  File Creation, and an agent may say File Modification, which the query does not match
+- which event an agent reports for a file that is overwritten or renamed. The query matches
+  File Creation, File Modification and File Rename, and Sysmon's event 11 is read as each of them
 - what the query does with command lines unlike these: the parts of a regular expression
   (a list of ports, say) are not probed one by one
 - that the tenant's engine reads the query as the evaluator does: its regular
@@ -110,14 +110,15 @@ NAMES = {
 KIND = {PROCESS: {"event.category": "process", "event.type": "Process Creation"}, NETWORK: {"event.category": "ip"},
         DNS: {"event.category": "dns"}, st.DNS_LOG: {"event.category": "dns"},
         REGISTRY: {"event.category": "registry", "event.type": "Registry Value Modified"}, FILE: {"event.category": "file", "event.type": "File Creation"}}
-# Sysmon's event 13 is two types there, and a rule must match both
-SAME_KINDS = {REGISTRY: [{"event.type": "Registry Value Create"}]}
+# Sysmon's event 13 is two types there and its event 11 is two; a file renamed into place, which Sysmon does not
+# log, is a third. A rule must match all of them
+SAME_KINDS = {REGISTRY: [{"event.type": "Registry Value Create"}], FILE: [{"event.type": "File Modification"}, {"event.type": "File Rename"}]}
 # What no rule of the category may match; the backend's own network filter also takes dns and url events, and its
 # registry and file filters every event of the category
 OTHER_KINDS = {PROCESS: [{"event.type": "Process Termination"}], NETWORK: [{"event.category": "dns"}, {"event.category": "url"}],
                DNS: [{"event.category": "url"}], st.DNS_LOG: [{"event.category": "url"}],
                REGISTRY: [{"event.type": f"Registry {x}"} for x in ("Value Delete", "Key Create", "Key Delete")],
-               FILE: [{"event.type": f"File {x}"} for x in ("Modification", "Rename", "Deletion")]}
+               FILE: [{"event.type": "File Deletion"}]}
 NUMBERS = {"ProcessId", "ParentProcessId", "TerminalSessionId", "SourcePort", "DestinationPort"}
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
 SYSMON_ROOT = re.compile(r"(?:(HKLM)|HKU)\\", re.I)  # where every registry path starts, but for \REGISTRY\A\ (an app's own hive)

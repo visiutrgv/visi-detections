@@ -31,7 +31,10 @@ A few well-tested submissions beat many. Before offering a rule, all of these ar
 - `rule_check.py` has no errors, and each lesson that applies has been followed. We once
   repeated a mistake in two pull requests eight minutes after fixing it in a third.
 - Nothing upstream already does it. If something nearly does, offer an improvement to that.
-- The converted query was tested, not only the Sigma rule.
+- The converted query was tested, not only the Sigma rule, and follows the target's own conversion guide
+  (ai-siem: `plugins/s1-secops-skills/skills/powerquery/references/sigma-conversion.md`).
+- A filter for a real product covers every folder its installer uses. Read the product's source or an install, not
+  a guess: Brave's also unpacks to `Windows\SystemTemp`, which our first filter missed.
 - Each reference was opened and shows this behavior. If none does, hold the rule back: `upstream_hold`
   in `dataset.yml`, `{target: reason}`, until the owner decides.
 - Known gaps are written down. Reviewers trust "not tested on X" more than silence.

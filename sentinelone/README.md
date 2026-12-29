@@ -36,8 +36,9 @@ the backend's output:
   rule on `Image` or `User` would also match the program's lookups.
 - `User` in a DNS or registry rule is `src.process.user`; the backend leaves it unmapped.
 - Registry rules match `event.type` "Registry Value Create" and "Registry Value
-  Modified", and file rules "File Creation". The backend writes only `event.category`,
-  which also takes deleted values, new keys and deleted files.
+  Modified", and file rules "File Creation", "File Modification" and "File Rename". The
+  backend writes only `event.category`, which also takes deleted values, new keys and
+  deleted files.
 - `TargetObject` is `registry.keyPath`. Its roots are `MACHINE\` and `USER\<SID>\` where
   Sysmon writes `HKLM\` and `HKU\<SID>\`, so a value that starts with a hive gets the
   other name and is anchored to the start of the path. `HKCU` and `HKEY_...` fail,
@@ -49,8 +50,9 @@ the backend's output:
   value's data and not how it writes a number, binary data or an empty value, so a rule
   that tests `DWORD (...)`, `QWORD (...)`, `Binary Data` or `(Empty)` fails. Look at such
   an event on a tenant first.
-- Sysmon logs event 11 for a file that is overwritten too. SentinelOne may report that as
-  "File Modification", which a query on "File Creation" does not find.
+- File rules find more than the Sigma rule does. Sysmon logs event 11 for a file that is
+  created or overwritten, and nothing for one that is renamed. SentinelOne has "File Rename"
+  for that, with the new path in `tgt.file.path`, and its conversion guide includes it.
 
 ## Testing on a tenant
 

@@ -8,17 +8,21 @@ description: |
   AppData\Roaming before registering it as an ONLOGON scheduled task. The task itself is covered by
   win_asyncrat_style_logon_task_or_temp_batch_relaunch.
   Branches:
-  (1) a file named BraveUpdate.exe created anywhere except a \BraveSoftware\Update\ folder or an
-  Omaha-style %TEMP%\GUM*.tmp extraction folder;
-  (2) an .exe created directly in the root of \AppData\Local\BraveSoftware\, where Brave keeps only
+  (1) a file named BraveUpdate.exe anywhere except a \BraveSoftware\Update\ folder or a \Temp\GUM*.tmp
+  or \SystemTemp\GUM*.tmp folder, where Brave's installer extracts it;
+  (2) an .exe directly in the root of \AppData\Local\BraveSoftware\, where Brave keeps only
   subfolders (Brave-Browser*, Update).
   Not covered: other updater names (GoogleUpdate.exe, MicrosoftEdgeUpdate.exe), which this sample did
-  not use; a payload with any other name; a payload placed inside a fake \BraveSoftware\Update\ folder;
-  a file moved or renamed into place.
-  Tuning: the GUM*.tmp filter assumes Brave's Omaha-based updater extracts itself the way Google's does;
-  check it against a real Brave install. Add exclusions by exact path, never by a user-writable folder.
+  not use; a payload with any other name; a payload placed inside a fake \BraveSoftware\Update\ or
+  \Temp\GUM*.tmp folder; with Sysmon, a file moved or renamed into place, which it does not log as Event ID 11.
+  Tuning: the GUM*.tmp filter follows the source of Brave's updater (brave/omaha, mi_exe_stub/mi.cc), whose
+  installer unpacks itself into a GUM*.tmp folder: under Windows\SystemTemp or BraveSoftware\Temp in Program
+  Files with admin rights, otherwise under the user's Temp. Add exclusions by exact path, never by a
+  user-writable folder.
 references:
   - https://visiutrgv.org/research/sandbox/
+  - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/mi_exe_stub/mi.cc#L352
+  - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/utils.h#L1046
 author: Damian Villarreal (VISI)
 date: 2026-12-28
 tags:
@@ -33,7 +37,7 @@ detection:
   filter_update_folder:
     TargetFilename|contains: '\BraveSoftware\Update\'
   filter_omaha_temp:
-    TargetFilename|re: '\\Temp\\GUM[0-9A-Fa-f]{1,8}\.tmp\\BraveUpdate\.exe$'
+    TargetFilename|re: '\\(System)?Temp\\GUM[0-9A-Fa-f]{1,8}\.tmp\\BraveUpdate\.exe$'
   selection_brave_root_exe:
     TargetFilename|re: '\\AppData\\Local\\BraveSoftware\\[^\\]+\.exe$'
   condition: (selection_update_name and not filter_update_folder and not filter_omaha_temp) or selection_brave_root_exe
@@ -43,7 +47,7 @@ falsepositives:
   - A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known)
 level: medium
 x_expected_alert_scenario: A program with Brave's updater or setup name was written outside Brave's own folders, as a loader does to hide its payload before scheduling it.
-x_performance_impact: Low - matching on file creation events with one bounded regex.
+x_performance_impact: Low - three short regexes and one substring test on the path of file events.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian
