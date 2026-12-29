@@ -9,7 +9,7 @@ The VM has no internet and is rolled back after each recording, so the lint is n
 the only wall; it stops a test (most of all a drafted one) from doing what an
 emulation never needs to do: reach the network, touch the recorder's own plumbing,
 or damage the VM in ways a rollback would hide. This file is the source of truth;
-VISI TIP keeps a JavaScript mirror for its pre-check and must follow it.
+VISI Ocelot keeps a JavaScript mirror for its pre-check and must follow it.
 
 Policy
 ------
@@ -133,7 +133,7 @@ should remove it again.
 Platforms
 ---------
 An emulation may say "platform: linux" (the default: everything above) or "platform:
-windows" at the top level; any other value is a schema error. VISI TIP's mirror still
+windows" at the top level; any other value is a schema error. VISI Ocelot's mirror still
 rejects "platform" (its drafts are Linux only), so Windows emulations are written by hand.
 
 Windows (platform: windows)

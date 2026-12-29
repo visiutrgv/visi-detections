@@ -1,13 +1,13 @@
 ---
 name: submit-upstream
-description: Get a VISI rule or dataset ready for another project - Splunk security_content and attack_data, Sentinel-One ai-siem, SigmaHQ, Elastic detection-rules, Atomic Red Team or the MISP galaxy - or decide what to offer them next. Use for "can we send this to Splunk", "why is this submission blocked", "sync our merged rules", or "what should we contribute next". It prepares; a person approves and TIP opens the pull request.
+description: Get a VISI rule or dataset ready for another project - Splunk security_content and attack_data, Sentinel-One ai-siem, SigmaHQ, Elastic detection-rules, Atomic Red Team or the MISP galaxy - or decide what to offer them next. Use for "can we send this to Splunk", "why is this submission blocked", "sync our merged rules", or "what should we contribute next". It prepares; a person approves and Ocelot opens the pull request.
 ---
 
 # Offer a rule to another project
 
 Never open, push to, comment on or close anything in another project from here. Officers
-approve each submission in TIP, which opens it. If something public must change
-outside TIP, show the exact change and ask first.
+approve each submission in Ocelot, which opens it. If something public must change
+outside Ocelot, show the exact change and ask first.
 
 ## 1. Read the target
 

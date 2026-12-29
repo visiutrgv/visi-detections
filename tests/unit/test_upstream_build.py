@@ -48,7 +48,7 @@ class Real(unittest.TestCase):
                          | {f"{t}/{BUNDLE}" for t in ub.BUNDLERS})
 
     def test_the_splunk_bundle_has_the_files_of_its_single_submissions(self):
-        """Five rules in one pull request for each repository, and TIP's rules for an entry hold (tip/app/src/upstream.mjs)."""
+        """Five rules in one pull request for each repository, and Ocelot's rules for an entry hold (tip/app/src/upstream.mjs)."""
         for target, number in (("security_content", 5), ("attack_data", 16)):
             x = self.by[f"{target}/{BUNDLE}"]
             singles = [self.by[f"{target}/{r}"] for r in x["rules"]]

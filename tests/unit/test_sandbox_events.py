@@ -1,6 +1,6 @@
 """The published events of real malware (datasets/*/sandbox-*.log) name nothing of the sandbox they came from.
 
-TIP's runner also runs this file on a draft's cleaned events before it offers them for publishing."""
+Ocelot's runner also runs this file on a draft's cleaned events before it offers them for publishing."""
 from __future__ import annotations
 
 import html

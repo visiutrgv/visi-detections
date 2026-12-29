@@ -60,8 +60,8 @@ one. Otherwise add an entry to `lessons/lessons.yml`, as `lessons/README.md` des
 If code can check it reliably, add the check to `tools/rule_check.py` with a unit test and name
 it in the entry. A check that blocks good rules is worse than a note.
 
-A lesson counts when a person has approved it: in TIP (Upstream, Lessons), or by
-merging the pull request that adds it. TIP's rule drafter reads the approved list.
+A lesson counts when a person has approved it: in Ocelot (Upstream, Lessons), or by
+merging the pull request that adds it. Ocelot's rule drafter reads the approved list.
 
 ## 5. Report
 

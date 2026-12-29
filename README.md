@@ -275,12 +275,12 @@ Elastic Defend.
 ## Drafted with AI
 
 Some rules start as drafts written by Claude, an AI model from Anthropic, inside
-VISI TIP (VISI's internal threat-intelligence portal). Nothing a model writes
+VISI Ocelot (VISI's internal threat-intelligence portal). Nothing a model writes
 reaches this repository without passing the same tests as a hand-written rule
 and a person's approval:
 
 1. **Topic.** Once a day, and when CISA adds a Known Exploited Vulnerability,
-   TIP picks public topics: VISI Daily stories and advisories, new KEV entries
+   Ocelot picks public topics: VISI Daily stories and advisories, new KEV entries
    and the weekly threat report. The topic text is treated as untrusted data,
    and the model has no tools.
 2. **Draft.** For a topic with endpoint behavior, Claude writes a Sigma
@@ -299,7 +299,7 @@ and a person's approval:
    must match every true-positive test, stay at 0 on its benign tests and on the
    shared baseline, and convert to SentinelOne.
 5. **Approve.** A VISI officer or lead reviews the rule, the emulation and the
-   evidence in TIP and approves or rejects it. Only then does TIP open a pull
+   evidence in Ocelot and approves or rejects it. Only then does Ocelot open a pull
    request here, which goes through the normal CI before it is merged, and the
    approver becomes the rule's owner.
 
@@ -309,7 +309,7 @@ A drafted rule says so in its Sigma file:
 author: Jane Doe (VISI)                # the approver
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5     # the model that wrote the draft
-x_visi_approved_by: jdoe               # the approver's TIP username
+x_visi_approved_by: jdoe               # the approver's Ocelot username
 ```
 
 These keys are ignored by Sigma tools and by `tools/s1_convert.py`, so the
@@ -324,7 +324,7 @@ ready for that project, such as an upstream rule that already covers it, or an o
 back (`upstream_hold` in its `dataset.yml`). The result is
 on the branch `upstream-ready`. For Splunk, several rules can share one pull request (an entry with
 `bundle` in [upstream.yml](upstream.yml)). Nothing is sent by itself: a VISI officer reads and
-approves each submission in TIP, and only then is the pull request opened.
+approves each submission in Ocelot, and only then is the pull request opened.
 
 Merged is not the end: [tools/upstream_sync.py](tools/upstream_sync.py) compares our
 rules in ai-siem with what we would submit today and warns when one side has changed,

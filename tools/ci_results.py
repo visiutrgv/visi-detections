@@ -6,7 +6,7 @@ matches (want >= <m>)", "FAIL ...", "SKIP ...", and the baseline line
 also goes through here. At the end, inside GitHub Actions, the results are
 published as notice annotations titled "visi-results <engine>": anyone can
 read a public repository's annotations through the GitHub API without a
-token, so VISI TIP shows per-rule results without needing access to the job
+token, so VISI Ocelot shows per-rule results without needing access to the job
 logs. Each run also writes results-<engine>.json next to the logs.
 """
 from __future__ import annotations

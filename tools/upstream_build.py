@@ -6,8 +6,8 @@ pull requests that offer it to SigmaHQ/sigma, splunk/attack_data,
 splunk/security_content, Sentinel-One/ai-siem and elastic/detection-rules, and
 the Atomic Red Team test for it when someone wrote one, plus one manifest.json
 that lists them. Nothing is sent anywhere: .github/workflows/upstream.yml
-pushes the result to the branch upstream-ready, VISI TIP shows each submission,
-and only after an officer approves one does TIP open that pull request.
+pushes the result to the branch upstream-ready, VISI Ocelot shows each submission,
+and only after an officer approves one does Ocelot open that pull request.
 
     python tools/upstream_build.py --out /tmp/upstream-ready
     python tools/upstream_build.py --out /tmp/x --dupes --cache /tmp/upstream   # with the overlap check
@@ -21,16 +21,16 @@ manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
   repo      the upstream repository
   title, body, branch
   files     [{path, mode, src, sha256, bytes}], src relative to the manifest
-            mode add           a new file; TIP stops if upstream already has it
+            mode add           a new file; Ocelot stops if upstream already has it
                  lfs           the same, stored with Git LFS
                  add_if_missing  skipped when upstream has it
-                 update         replaces a file; TIP stops if upstream's is no longer
+                 update         replaces a file; Ocelot stops if upstream's is no longer
                                 the one with git blob id `base`; `diff` shows the change
                  changelog     inserted under "## [Unreleased]" of path
-  sha256    of everything above: an approval in TIP is for this hash only
+  sha256    of everything above: an approval in Ocelot is for this hash only
   blocked   reasons it cannot be offered yet, in plain words (empty: ready)
   notes     what the approver should know that blocks nothing, in plain words
-  needs     keys of the conditions TIP checks or asks the approver about:
+  needs     keys of the conditions Ocelot checks or asks the approver about:
             splunk_test, attack_data_merged, splunk_agreement, s1_tenant, agpl,
             elastic_cla, elastic_data
   url       the pull request when upstream.yml already has one
@@ -322,7 +322,7 @@ class Rule:
                 "The rest of that log is not published.")
 
     def sandbox_check(self) -> dict | None:
-        """datasets/<rule>/dataset.yml sandbox_check: the TIP range test also replayed the rule over the Sysmon telemetry of the real
+        """datasets/<rule>/dataset.yml sandbox_check: the Ocelot range test also replayed the rule over the Sysmon telemetry of the real
         sample it was drafted from. Only well-formed values are used."""
         sb = self.dataset.get("sandbox_check")
         if not isinstance(sb, dict):
@@ -1338,7 +1338,7 @@ def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None,
             s.blocked[:0] = held(r, target) + common_blocks(r)
             if s.original:
                 # The overlap is the point of an update; what matters is that their file is still the one it changes.
-                # Only SigmaHQ is cloned here; for Atomic Red Team, TIP makes this check right before it opens the pull request.
+                # Only SigmaHQ is cloned here; for Atomic Red Team, Ocelot makes this check right before it opens the pull request.
                 if target == "sigma" and dupes and upstream_blob(dupes, s.original[0]) != git_blob(s.original[1]):
                     s.blocked.append(f"SigmaHQ changed {s.original[0]} since this update was written; it has to be redone")
             elif s.id in overlaps:
