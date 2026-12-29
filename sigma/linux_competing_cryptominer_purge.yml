@@ -20,7 +20,7 @@ references:
     - https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules-threat-hunting/linux/process_creation/proc_creation_lnx_susp_process_termination_via_kill.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-15
-modified: 2026-12-24
+modified: 2026-12-28
 tags:
     - attack.impact
     - attack.t1496.001
@@ -49,10 +49,11 @@ detection:
             - '/bash'
             - '/dash'
             - '/busybox'  # its sh runs kill itself, so no other process would show it
-    # The command has to stand where a shell runs one (after -c, ; & | ( { or a backtick, or
-    # after sudo, xargs, then, do...), so "echo pkill xmrig" does not match.
+    # The command has to stand where a shell runs one (after -c, ; & | ( ) { or a backtick, on
+    # a new line, or after sudo, xargs, if, then, do, X=1...), so "echo pkill xmrig" does not
+    # match. [^\S ] is a new line or a tab, which rsyslog writes as #012 and #011.
     selection_killer_shell_cmd:
-        CommandLine|re: '(^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c|[;&|(\x60{]|[\s;&|(\x60{\x22\x27](sudo|then|do|else|nohup|exec|command|!|xargs(\s+-[IEdLnPs]\s+[^\s-]\S*|\s+-\S+)*))(\s+-\S+)*\s*[\x22\x27]?\s*(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27]|$)'
+        CommandLine|re: '((^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c[a-z]*|([\s;&|()\x60{\x22\x27]|#01[12])(\w+=\S*|if|elif|while|until|then|do|else|time|eval|builtin|env|nice|nohup|setsid|exec|command|!|sudo|xargs))(\s+-[Idug]\s+[^\s-]\S*|\s+-[LnPs]\s+[\d$]\S*|\s+-\S+)*\s+([\x22\x27]\s*)?|([;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?)(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
     selection_rival:
         CommandLine|contains:
             - 'kdevtmpfsi'
@@ -92,6 +93,8 @@ falsepositives:
     - An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or cpuminer/minerd)
     - Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing; allow-list them by parent process or path
     - A shell line that signals another process and also names a listed miner or pool, for example one that reloads a service with kill -HUP and then greps a log for xmrig
+    - A miner's own start or health check script that uses kill -0 to test whether the miner still runs
+    - A kill command that is only text in a shell line, such as a commit message, a note written with a here-document, or grep -E 'stop|kill xmrig'
 level: high
 x_expected_alert_scenario: A dropper on a compromised Linux server runs pkill or killall against kinsing, kdevtmpfsi, xmrig or similar rival miners, or stops c3pool_miner.service, before installing its own miner.
 x_tuning: >-

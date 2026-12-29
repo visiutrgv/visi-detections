@@ -739,7 +739,8 @@ def boundary_variants(script: str) -> list[str]:
     how = ending(script)
     if how == "open":
         return []
-    out = [f"true;{script}", f"true && {script}", f"true&&{script}", f"false||{script}"]
+    out = [f"true;{script}", f"true && {script}", f"true&&{script}", f"false||{script}",
+           f"true\n{script}"]
     if how == "&":  # nothing but the next command may follow
         out += [f"{script} true"]
     elif not how:
@@ -764,11 +765,11 @@ def text_variants(script: str) -> list[str]:
 
 @check("shell-variants")
 def shell_variants(rule: Rule):
-    """error: a command found in an sh -c line is missed with quotes, | & ; $( ) or backticks beside it, or sudo or nohup before it, or a rule on a shell has no match line for one; note: it is missed with two spaces, or found as text for echo or grep"""
+    """error: a command found in an sh -c line is missed with quotes, | & ; $( ), backticks or a new line beside it, or sudo or nohup before it, or a rule on a shell has no match line for one; note: it is missed with two spaces or after #012 (a new line as rsyslog writes it), or found as text for echo or grep"""
     if rule.windows or rule.category != "process_creation":
         return
     lines = {(e["Image"], *found): e for e, want in rule.lines if want and rule.matches(e) and (found := script_of(e))}
-    spaced, text = [], []
+    spaced, text, logged = [], [], []
     for (image, prefix, script), event in lines.items():
         if ending(script) == "open":
             yield "note", f"no other forms of {event['CommandLine']!r} were tried: a shell does not accept its script as it is written"
@@ -781,9 +782,12 @@ def shell_variants(rule: Rule):
         if missed:
             yield "error", f"{event['CommandLine']!r} matches but {len(missed)} other ways to write it do not, such as {', '.join(map(repr, missed[:3]))}"
         spaced += wrong([doubled(script)], True)
+        logged += wrong([f"true#012{script}"], True) if not missed else []
         text += wrong(text_variants(script), False)
     if spaced:
         yield "note", f"{spaced[0]!r} does not match, where a shell runs the same command with two spaces"
+    if logged:
+        yield "note", f"{logged[0]!r} does not match, which is how rsyslog writes a script of two lines"
     if text:
         yield "note", f"{text[0]!r} matches too, where the command is only text"
     if lines or not looks_for_a_shell(rule):
