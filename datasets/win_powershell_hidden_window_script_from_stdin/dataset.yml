@@ -46,4 +46,6 @@ s1_tenant_test:
     on a tenant since: a lone dash without -Command, a quoted dash, -File - with
     arguments, Unicode dashes, shortened values and the value 1 now match too.
     Edited again on 2026-12-29, also not run on a tenant: switches written with two dashes match,
-    and -wd and -wo, the working directory of pwsh.exe, no longer count as the window style.
+    and -wd and -wo, which set the working directory, no longer count as the window style.
+    What the tested query matched and this one does not: -Command - with other arguments after
+    it, such as -Command - foo, because PowerShell refuses that.
