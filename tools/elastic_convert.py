@@ -610,7 +610,7 @@ def guide(name: str, raw_rule: dict, os_name: str) -> str:
         said(raw_rule.get("x_expected_alert_scenario") or sentence(raw_rule.get("description"))), "",
         "### Possible investigation steps", "",
         *[f"- {x}" for x in steps],
-        "- Read `process.command_line` and `process.executable` to see which part of the rule matched, and whether the program is where it is normally installed.",
+        "- Read `process.command_line` in full, and check that `process.executable` is where that program is normally installed.",
         f"- Follow `process.parent.executable` and the rest of the process tree to find what started it, such as {parent}.",
         "- Identify the account in `user.name` and decide whether it is expected to run this on this host.",
         "- Look for other alerts and for new files, network connections and persistence on the host around the time of the alert.",
@@ -638,6 +638,12 @@ def render(text: str, stem: str, authors: tuple[str, ...] = ()) -> tuple[str, st
         raise ConvertError(f"the converter does not know this rule's form ({type(e).__name__}: {one_line(e)[:160]})") from e
 
 
+def without_crowdstrike(p: dict) -> dict:
+    """CrowdStrike's data has only the name of the parent process (elastic/detection-rules#6795), so a rule that needs more cannot fire on it."""
+    return {**p, "index": [x for x in p["index"] if "crowdstrike" not in x], "integration": [x for x in p["integration"] if x != "crowdstrike"],
+            "sources": [x for x in p["sources"] if x != "Crowdstrike"], "setup": re.sub(r"(?m)^- \[CrowdStrike\].*\n", "", p["setup"])}
+
+
 def written(text: str, stem: str, authors: tuple[str, ...]) -> tuple[str, str]:
     doc = yaml.safe_load(text)
     for key in ("id", "title", "description"):
@@ -655,6 +661,8 @@ def written(text: str, stem: str, authors: tuple[str, ...]) -> tuple[str, str]:
         query = Query(SigmaRule.from_yaml(text)).text()
     except SigmaError as e:
         raise ConvertError(f"pySigma cannot read the rule: {one_line(e)}") from e
+    if re.search(r"(?<!\?)\bprocess\.parent\.(executable|command_line|args)\b", query):
+        p = without_crowdstrike(p)
     tags = [str(t).lower() for t in doc.get("tags") or []]
     threat = threats(tags)
     names = [ATTACK["tactics"][t["tactic"]][1] for t in threat]
@@ -663,8 +671,6 @@ def written(text: str, stem: str, authors: tuple[str, ...]) -> tuple[str, str]:
     title = one_line(doc["title"])
     created = str(doc.get("modified") or doc.get("date")).replace("-", "/")
     description = said(re.sub(r"^Detects\b", "Identifies", sentence(doc.get("description"))))
-    if doc.get("x_expected_alert_scenario"):
-        description += " " + said(doc["x_expected_alert_scenario"])
     note = guide(title, doc, p["os"])
     if '"""' in note or '"""' in p["setup"]:
         raise ConvertError("text with three quotes in a row")

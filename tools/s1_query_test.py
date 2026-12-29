@@ -77,6 +77,7 @@ import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import elastic_test as et  # noqa: E402
+import s1_convert  # noqa: E402
 import sigma_test as st  # noqa: E402
 from sigma.conditions import ConditionAND, ConditionNOT, ConditionOR  # noqa: E402
 from sigma.rule import SigmaRule  # noqa: E402
@@ -561,7 +562,9 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
     if unknown:
         raise CannotTest(f"the query reads {', '.join(sorted(unknown))}, which this test has no recorded value for (NAMES)")
     category = st.rule_event_id(sigma)
-    conditions = SigmaRule.from_yaml(sigma.read_text(encoding="utf-8")).detection.parsed_condition
+    raw = yaml.safe_load(sigma.read_text(encoding="utf-8"))
+    renamed = s1_convert.without_original_name(raw)  # the query leaves that field out on purpose, and its metadata says so
+    conditions = SigmaRule.from_dict(raw).detection.parsed_condition
     if len(conditions) != 1:
         raise CannotTest("the Sigma rule has more than one condition")
     tree = et.ec.Query.expanded(conditions[0].parsed)
@@ -628,6 +631,11 @@ def check(root: Path, name: str, tools, known: list[dict]) -> tuple[list[str], l
     if cases and category != PROCESS:
         problems.append(f"tests/command_lines/{name}.yml has process command lines for a rule on other events")
     elif cases:
+        if renamed:
+            left = [(d, want) for d, want in cases if not want or sigma_matches(tree, d)]
+            if len(left) < len(cases):
+                notes.append(f"{len(cases) - len(left)} command lines of a renamed copy, which only the original file name shows, are left out")
+            cases = left
         hits([Event(PROCESS, system, d, want) for d, want in cases], "command lines")
         found += [d for d, want in cases if want]
         counts["lines"] = len(cases)

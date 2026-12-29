@@ -131,6 +131,18 @@ class Values(unittest.TestCase):
             with self.assertRaisesRegex(ec.ConvertError, why):
                 ec.render(text, "linux_a_test")
 
+    def test_the_expected_alert_is_in_the_guide_only(self):
+        r = tomllib.loads(ec.render(rule("s:\n    CommandLine: 'x'") + "x_expected_alert_scenario: Somebody ran x.\n", "linux_a_test")[1])["rule"]
+        self.assertNotIn("Somebody ran x.", r["description"])
+        self.assertIn("Somebody ran x.", r["note"])
+
+    def test_crowdstrike_is_left_out_when_the_query_needs_more_than_the_parents_name(self):
+        for product in ("linux", "windows"):
+            full = ec.render(rule("s:\n    ParentImage: '/a/b'", product=product), f"{product[:3]}_a_test".replace("lin_", "linux_"))[1]
+            name = ec.render(rule("s:\n    Image: '/a/b'", product=product), f"{product[:3]}_a_test".replace("lin_", "linux_"))[1]
+            self.assertNotIn("crowdstrike", full.lower(), product)
+            self.assertIn("crowdstrike", name.lower(), product)
+
     def test_the_description_keeps_abbreviations_and_quotes(self):
         text = rule("s:\n    CommandLine: 'x'").replace("description: Detects a \"thing\" in C:\\Temp. More text.", "description: 'Detects \"x\" in C:\\Temp, e.g. PowerShell. More.'")
         self.assertEqual(tomllib.loads(ec.render(text, "linux_a_test")[1])["rule"]["description"].strip(), 'Identifies "x" in C:\\Temp, e.g. PowerShell.')

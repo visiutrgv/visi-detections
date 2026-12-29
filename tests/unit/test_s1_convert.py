@@ -137,6 +137,20 @@ class Rendered(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
+class OriginalName(Rendered):
+    def test_the_original_file_name_is_left_out_and_the_text_says_so(self):
+        plain, meta = self.render("windows", "process_creation", "    s:\n        Image|endswith: '\\x.exe'\n")
+        q, told = self.render("windows", "process_creation", "    s:\n        - Image|endswith: '\\x.exe'\n        - OriginalFileName: 'X.EXE'\n")
+        self.assertEqual(q, plain)
+        self.assertNotIn("renamed copy", meta["purpose"])
+        self.assertIn("misses a renamed copy", told["purpose"])
+
+    def test_a_rule_that_needs_the_original_file_name_is_refused(self):
+        with self.assertRaisesRegex(Exception, "OriginalFileName"):
+            self.render("windows", "process_creation", "    s:\n        OriginalFileName: 'X.EXE'\n")
+
+
+@unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
 class NetworkAndDns(Rendered):
     """network_connection (linux, windows) and dns_query (windows) rules."""
 

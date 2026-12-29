@@ -481,11 +481,24 @@ def check_logsource(name: str, raw: dict) -> str:
     return category
 
 
+def without_original_name(raw: dict) -> bool:
+    """Take "or OriginalFileName is ..." out of a list of alternatives, because ai-siem's guide says not to
+    match on that field. True if there was one."""
+    found = False
+    for key, det in (raw.get("detection") or {}).items():
+        if isinstance(det, list) and all(isinstance(x, dict) for x in det):
+            kept = [x for x in det if {str(k).split("|")[0] for k in x} != {"OriginalFileName"}]
+            if kept and len(kept) < len(det):
+                raw["detection"][key], found = kept, True
+    return found
+
+
 def render(rule_path: Path) -> dict[str, str]:
     raw = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+    renamed = without_original_name(raw)
     category = check_logsource(rule_path.name, raw)
     linux = raw["logsource"].get("product") == "linux"
-    query = VisiPQ(matchcase=linux).convert(SigmaCollection.from_yaml(rule_path.read_text(encoding="utf-8")))
+    query = VisiPQ(matchcase=linux).convert(SigmaCollection.from_dicts([raw]))
     if len(query) != 1:
         raise SystemExit(f"{rule_path.name}: expected one query, got {len(query)}")
     name = name_of(rule_path)
@@ -498,7 +511,8 @@ def render(rule_path: Path) -> dict[str, str]:
     words += [str(raw["logsource"].get("product", "")), "visi"]
     meta = {
         "metadata_details": {
-            "purpose": said(f'{rule_text.prose(raw.get("description", raw["title"]))} {READS.get(category, "")}'),
+            "purpose": said(f'{rule_text.prose(raw.get("description", raw["title"]))} {READS.get(category, "")}'
+                            + (" The query reads the image name only, so it also misses a renamed copy of the program." if renamed else "")),
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",
