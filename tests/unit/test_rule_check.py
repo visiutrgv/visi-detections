@@ -251,23 +251,30 @@ class Shells(Case):
         self.assertIn("'sh -c echo vmware -v' matches too", said[1][1])
 
     def test_wide_boundaries(self):
-        wide = r"(\s-c\s|[;&|({\x60]|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
+        wide = r"(\s-c\s|([;&|({\x60\n]|#012)|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
         self.assertEqual(self.shell(wide, "sh -c x=$(vmware -v)", "bash -lc cd /tmp; vmware -v | head -1"), [])
         self.assertIn("with two spaces", self.shell(wide.replace(r"vmware\s+-v", "vmware -v"), "sh -c vmware -v")[0][1])
 
+    def test_a_script_of_several_lines(self):
+        regex = r"(\s-c\s|[;&|({\x60%s]%s)[ \x22\x27]*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
+        line = "sh -c vmware -v | cat"
+        self.one("error", r"but 1 other ways to write it do not, such as 'sh -c true\nvmware -v | cat'", self.shell(regex % ("", ""), line))
+        self.one("note", "'sh -c true#012vmware -v | cat' does not match", self.shell(regex % (r"\n", ""), line))
+        self.assertEqual(self.shell(regex % (r"\n", "|#012"), line), [])
+
     def test_a_grep_pattern_with_an_alternative(self):
-        wide = r"(\s-c\s|[;&|({\x60]|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
+        wide = r"(\s-c\s|([;&|({\x60\n]|#012)|\s(sudo|nohup)\s)[\s\x22\x27]*(-\S+\s+)*vmware\s+-v([\s;&|)\x60\x22\x27]|$)"
         self.one("note", "grep -E 'x|vmware -v' /var/log/syslog", self.shell(wide, "sh -c 'vmware -v'"))
 
     def test_commands_that_only_a_shell_can_run(self):
         for line in ("unset HISTFILE", "history -c", "export HISTFILE=/dev/null", "compgen -c", "mapfile x", "readarray x", "dirs -c", "complete -p", "bind -x", "caller 0", "suspend -f",
                      "times", "getopts x y", "logout", "[[ -f x ]]", "> /var/log/x", "2> /var/log/x"):
-            regex = r"(\s-c\s+|[;&|({\x60]\s*)[\x22\x27]?" + re.escape(line).replace(r"\ ", r"\s+") + r"([\s;&|)\x60\x22\x27]|$)"
+            regex = r"(\s-c\s+|([;&|({\x60\n]|#012)\s*)[\x22\x27]?" + re.escape(line).replace(r"\ ", r"\s+") + r"([\s;&|)\x60\x22\x27]|$)"
             self.assertEqual([x for x in self.shell(regex, f"bash -c {line}") if x[0] == "error"], [], line)
-        self.one("error", "sudo pkill x", [x for x in self.shell(r"(\s-c\s+|[;&|({\x60]\s*)[\x22\x27]?pkill\s+x([\s;&|)\x60\x22\x27]|$)", "bash -c pkill x") if x[0] == "error"])
+        self.one("error", "sudo pkill x", [x for x in self.shell(r"(\s-c\s+|([;&|({\x60\n]|#012)\s*)[\x22\x27]?pkill\s+x([\s;&|)\x60\x22\x27]|$)", "bash -c pkill x") if x[0] == "error"])
 
     def test_a_command_in_the_background(self):
-        regex = r"\b(nohup|setsid)\s+[\x22\x27]?/tmp/\S+(\s[^;|]*)?[^&>\s]?\s*(?<![&>])&(?![&>\d])"
+        regex = r"(\b|#012)(nohup|setsid)\s+[\x22\x27]?/tmp/\S+(\s[^;|]*)?[^&>\s]?\s*(?<![&>])&(?![&>\d])"
         self.assertEqual(self.shell(regex, "sh -c nohup /tmp/x &", "sh -c nohup /tmp/x >/dev/null 2>&1 &"), [])
         self.one("error", "'sh -c nohup /tmp/x & true'", self.shell(r"nohup\s+/tmp/x\s+&[)\x60\x22\x27]?$", "sh -c nohup /tmp/x &"))
 

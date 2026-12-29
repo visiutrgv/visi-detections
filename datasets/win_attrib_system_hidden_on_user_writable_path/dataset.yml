@@ -44,4 +44,5 @@ s1_tenant_test:
     tenant had no attrib.exe starts, so this says little about noise. The query changed after the
     test and has not run on a tenant since: every listed folder now matches as a target itself,
     quoted or not. The tested query did that only for Users\Public, a quoted Temp and a Temp
-    under AppData.
+    under AppData. On 2026-12-29 paths with forward slashes were added, and the
+    desktop.ini filter was narrowed to commands whose target is a file with exactly that name.

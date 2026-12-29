@@ -40,4 +40,8 @@ s1_tenant_test:
     name did not match.
     The query changed after both tests and has not run on a tenant since: in a shell or
     BusyBox command line the kill command must stand where a shell runs one, and the
-    shell's own kill counts, also in a BusyBox shell.
+    shell's own kill counts, also in a BusyBox shell. No longer matched: a plain kill in a
+    BusyBox shell line behind ssh, runuser, su with another user name than root, or docker
+    exec, passed as a process ID to a second sh -c, or written by echo or awk for another
+    shell to run. pkill and killall run that way on the same host still match as their own
+    process.

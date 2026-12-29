@@ -54,6 +54,9 @@ from sigma.exceptions import SigmaError
 from sigma.rule import SigmaRule
 from sigma.types import SigmaCasedString, SigmaExpansion, SigmaNull, SigmaNumber, SigmaRegularExpression, SigmaRegularExpressionFlag, SigmaString, SpecialChars
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rule_text  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 ATTACK = json.loads((ROOT / "tools" / "attack_v18.json").read_text(encoding="utf-8"))
 NEWEST = json.loads((ROOT / "tools" / "attack_v20.json").read_text(encoding="utf-8"))  # what the tags in sigma/ use
@@ -77,6 +80,7 @@ BASENAME = {"process.executable": "process.name", "process.parent.executable": "
 OPTIONAL = {"process.working_directory", "process.pe.original_file_name", "process.parent.command_line"}
 RISK = {"low": 21, "medium": 47, "high": 73, "critical": 99}
 WIDTH = 120
+REGEX_LIST = 400  # characters of regular expressions one list may hold
 
 ENDPOINT = "logs-endpoint.events.process"
 PLATFORMS = {
@@ -465,7 +469,11 @@ class Query:
                         lists[f, op].append(v)
                 else:
                     items.append(a)
-            out = [self.listed(*i, lists[i], depth + 1) if isinstance(i, tuple) else self.render(i, depth + 1) for i in items]
+            # Elasticsearch builds one automaton for the patterns of a list and refuses it when it gets too large.
+            many = {i for i, v in lists.items() if i[1].startswith("regex") and len(v) > 1 and sum(map(len, v)) > REGEX_LIST}
+            out = [x for i in items for x in (
+                [self.listed(*i, [v], depth + 1) for v in lists[i]] if isinstance(i, tuple) and i in many
+                else [self.listed(*i, lists[i], depth + 1)] if isinstance(i, tuple) else [self.render(i, depth + 1)])]
             if len(out) == 1:
                 return self.listed(*items[0], lists[items[0]], depth) if isinstance(items[0], tuple) else self.render(items[0], depth)
             return "(\n" + " or\n".join(f"{pad}  {x}" for x in out) + f"\n{pad})"
@@ -580,22 +588,37 @@ def toml_list(items: list[str]) -> str:
     return "[\n" + ",\n".join(out) + ",\n]"
 
 
+def said(text) -> str:
+    """A text of the Sigma rule with Elastic's names for its fields."""
+    return rule_text.named(one_line(text), FIELDS)
+
+
+def capital(text: str) -> str:
+    """A list item with a capital first letter, unless it starts with a command or file name (ver, cmd.exe)."""
+    return text[:1].upper() + text[1:] if re.match(r"(an?|the|[a-z]{4,}) ", text) else text
+
+
 def guide(name: str, raw_rule: dict, os_name: str) -> str:
     """The investigation guide: what the alert means, from the Sigma rule, and what to do about it."""
-    fps = [one_line(x) for x in raw_rule.get("falsepositives") or []]
+    fps = [said(x) for x in raw_rule.get("falsepositives") or []]
+    about = rule_text.parts(raw_rule.get("description"))
+    steps = [said(x) for x in raw_rule.get("x_investigation") or []]  # what only this rule needs comes first
     parent = "a shell, a script, a scheduled task or service, a remote session or a web application"
     return "\n".join([
         "## Triage and analysis", "",
         f"### Investigating {name}", "",
-        one_line(raw_rule.get("x_expected_alert_scenario") or sentence(raw_rule.get("description"))), "",
+        said(raw_rule.get("x_expected_alert_scenario") or sentence(raw_rule.get("description"))), "",
         "### Possible investigation steps", "",
+        *[f"- {x}" for x in steps],
         "- Read `process.command_line` and `process.executable` to see which part of the rule matched, and whether the program is where it is normally installed.",
         f"- Follow `process.parent.executable` and the rest of the process tree to find what started it, such as {parent}.",
         "- Identify the account in `user.name` and decide whether it is expected to run this on this host.",
         "- Look for other alerts and for new files, network connections and persistence on the host around the time of the alert.",
         "- Search other hosts for the same command line, file hash or network destination.", "",
         "### False positive analysis", "",
-        *([f"- {x.rstrip('.')}." for x in fps] or ["- None are known. Confirm the activity with the owner of the host before you add an exception."]), "",
+        *([f"- {x.rstrip('.')}." for x in fps] or ["- None are known. Confirm the activity with the owner of the host before you add an exception."]),
+        *([f"- {capital(said(about['tuning']))}"] if about["tuning"] else []), "",
+        *(["### What this rule does not cover", "", *[f"- {capital(said(x))}." for x in about["gaps"]], ""] if about["gaps"] else []),
         "### Response and remediation", "",
         f"- If the activity is not authorized, isolate the {os_name} host and end the process and what it started.",
         "- Keep the program and its configuration for analysis, then remove them and any persistence that starts them again.",
@@ -639,14 +662,14 @@ def written(text: str, stem: str, authors: tuple[str, ...]) -> tuple[str, str]:
     level = "low" if level == "informational" else level
     title = one_line(doc["title"])
     created = str(doc.get("modified") or doc.get("date")).replace("-", "/")
-    description = sentence(doc.get("description"))
+    description = said(re.sub(r"^Detects\b", "Identifies", sentence(doc.get("description"))))
     if doc.get("x_expected_alert_scenario"):
-        description += " " + one_line(doc["x_expected_alert_scenario"])
+        description += " " + said(doc["x_expected_alert_scenario"])
     note = guide(title, doc, p["os"])
     if '"""' in note or '"""' in p["setup"]:
         raise ConvertError("text with three quotes in a row")
     note = note.replace("\\", "\\\\")
-    fps = [one_line(x) for x in doc.get("falsepositives") or []]
+    fps = [said(x) for x in doc.get("falsepositives") or []]
     where = p["where"]
     rule_tags = ["Domain: Endpoint", f"OS: {p['os']}", "Use Case: Threat Detection", *[f"Tactic: {n}" for n in names],
                  *[f"Data Source: {s}" for s in p["sources"]], "Resources: Investigation Guide", "Rule Type: Event Correlation (EQL)", f"Platform: {p['os']}"]

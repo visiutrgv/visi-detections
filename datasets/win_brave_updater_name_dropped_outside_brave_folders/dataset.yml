@@ -1,5 +1,6 @@
 # Test data for sigma/win_brave_updater_name_dropped_outside_brave_folders.yml, recorded with tools/record.py from emulation/win_brave_updater_name_dropped_outside_brave_folders.yaml.
 # Drafted in VISI TIP and recorded on the VISI range by tip-runner (draft.evaluate).
+# The .com, .scr and .pif forms, and the installer's folders other than GUM*.tmp in the user's Temp, are not in these recordings.
 rule: win_brave_updater_name_dropped_outside_brave_folders
 recorded: '2026-12-28T18:02:07Z'
 recorded_on: Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31 (tools/range/windows/recorder-setup.ps1)

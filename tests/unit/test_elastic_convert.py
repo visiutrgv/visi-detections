@@ -54,6 +54,14 @@ class Values(unittest.TestCase):
     def test_one_field_becomes_one_list(self):
         self.assertEqual(query("s:\n    CommandLine|contains:\n        - 'a \"b'\n        - 'c\\d'"), r'process.command_line : ("*a \"b*", "*c\\d*")')
 
+    def test_long_regular_expressions_get_a_condition_each(self):
+        # one list is one automaton in Elasticsearch, which refuses it over a size
+        short = query("s:\n    CommandLine|re:\n        - 'a.b'\n        - 'c.d'")
+        self.assertEqual(short, 'process.command_line regex (""".*a.b.*""", """.*c.d.*""")')
+        x, y = "a" * 250 + ".b", "c" * 250 + ".d"
+        self.assertEqual(query(f"s:\n    CommandLine|re:\n        - '{x}'\n        - '{y}'"),
+                         f'( process.command_line regex """.*{x}.*""" or process.command_line regex """.*{y}.*""" )')
+
     def test_a_literal_wildcard_becomes_a_regular_expression(self):
         self.assertEqual(query("s:\n    CommandLine|contains: 'rm \\*.log'"), r'process.command_line regex~ """.*rm \*\.log.*"""')
 
@@ -125,7 +133,7 @@ class Values(unittest.TestCase):
 
     def test_the_description_keeps_abbreviations_and_quotes(self):
         text = rule("s:\n    CommandLine: 'x'").replace("description: Detects a \"thing\" in C:\\Temp. More text.", "description: 'Detects \"x\" in C:\\Temp, e.g. PowerShell. More.'")
-        self.assertEqual(tomllib.loads(ec.render(text, "linux_a_test")[1])["rule"]["description"].strip(), 'Detects "x" in C:\\Temp, e.g. PowerShell.')
+        self.assertEqual(tomllib.loads(ec.render(text, "linux_a_test")[1])["rule"]["description"].strip(), 'Identifies "x" in C:\\Temp, e.g. PowerShell.')
         self.assertEqual(tomllib.loads("x = " + ec.toml_text('a\\t """b"""'))["x"].strip(), "a\\t ''b''")
 
 
@@ -183,7 +191,7 @@ class File(unittest.TestCase):
 
     def test_backslashes_and_quotes_survive(self):
         _, toml = ec.render(rule("s:\n    CommandLine: 'x'"), "linux_a_test")
-        self.assertEqual(tomllib.loads(toml)["rule"]["description"].strip(), 'Detects a "thing" in C:\\Temp.')
+        self.assertEqual(tomllib.loads(toml)["rule"]["description"].strip(), 'Identifies a "thing" in C:\\Temp.')
 
     def test_the_author_and_our_own_keys_change_nothing(self):
         text = rule("s:\n    CommandLine: 'x'")

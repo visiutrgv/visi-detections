@@ -1,3 +1,10 @@
+# The recordings hold three of these forms: the sample's own arguments (first line; also in the sandbox log),
+# "-nop -ep bypass -w hidden -c -" and, for pwsh.exe, "-win hidden -com -". Every other form is tested as a
+# command line only: the slash, the Unicode dashes (en dash, em dash, horizontal bar), two dashes, quoted
+# switches, values and "-", the values h and 1, "-" without -Command, and -File - with or without arguments.
+# How PowerShell reads them was checked on Windows PowerShell 5.1, never with a hidden window. It refuses two
+# dashes, which pwsh.exe takes according to its source (v7.5.0). It also refuses -WindowStyle:Hidden and a
+# value in single quotes; those lines stay because the attempt is worth an alert too.
 match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -nop -ep bypass -w hidden -c -"]
@@ -21,6 +28,11 @@ match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden \u2013fi \"-\" -Id 7"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w \" hidden\" -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w 01 -c -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe --NoProfile --WindowStyle Hidden --Command -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe --w hidden --file - -NoLogo"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe \u2013\u2013w hidden -c -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "POWERSHELL.EXE -NOP -WINDOWSTYLE HIDDEN -FILE - -Id 7"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe /w \"h\" /fi -"]
 no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -NoProfile -NonInteractive -Command -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command Get-Date"]
@@ -38,3 +50,13 @@ no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -File C:\\visi-tmp\\b\\a.ps1 -Range 1 - 5"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -w 10 -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command \"helm template app | kubectl apply -f - -n prod\""]
+  # PowerShell refuses -Command - with anything behind it, so this never reads a script from standard input.
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden -Command - foo"]
+  # -wd and -wo are the working directory of pwsh.exe, not the window style.
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -NoProfile -wd h -c -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -NoProfile -wo 1 -c -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe ---w hidden -c -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hiddens -c -"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden -Command \u2013"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden -c --"]
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command docker build -f - ."]

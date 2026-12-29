@@ -1,26 +1,27 @@
-title: Windows AsyncRAT-Style Logon Scheduled Task to a User Folder or Temp Batch Relaunch
+title: AsyncRAT-Style Logon Task to AppData, Temp or Public Folder, or Temp Batch Relaunch
 id: 58561f86-fa17-4cf8-9cd3-43cf1eaa45bf
 status: experimental
 description: |
-  Detects two process-creation steps of an AsyncRAT-style installer, as seen when VISI's sandbox ran an AsyncRAT sample.
-  Branch 1 (logon task) is a schtasks /create with all of the following:
-  - the image is schtasks.exe, or the command line names schtasks (the cmd /c wrapper the RAT uses);
-  - an ONLOGON schedule;
-  - HIGHEST run level;
-  - a task action in a user-writable folder: AppData\Roaming, AppData\Local (including Temp), Users\Public, %APPDATA%, %LOCALAPPDATA%, %TEMP%, %TMP% or %PUBLIC%.
-  Slash and dash options, quoted options and values, a colon before the value, any case, extra spaces and any option order match. Task and payload names are not used, since builders change them.
-  Branch 2 (relaunch batch) is cmd.exe running a batch file named like Path.GetTempFileName() plus .bat (tmpXXXX.tmp.bat). AsyncRAT writes this file to wait, start the installed copy and delete the original.
+  Detects a schtasks command line that creates an at-logon task with the highest run level and names a path in AppData\Roaming, AppData\Local (with its Temp folder) or Users\Public, or cmd.exe started with a batch file named like a .NET temporary file (tmpXXXX.tmp.bat).
+  The public AsyncRAT source code creates the task when it installs itself with admin rights, and runs the batch file with or without them. An AsyncRAT sample did both in VISI's malware sandbox. The batch file waits, starts the installed copy and deletes itself.
+  The folders are AppData\Roaming, AppData\Local with its Temp folder and C:\Users\Public, written out or as %APPDATA%, %LOCALAPPDATA%, %TEMP%, %TMP% or %PUBLIC%. Task and payload names are not checked, since builders change them.
+  A task created through cmd /c schtasks matches twice, once for cmd.exe and once for schtasks.exe.
+  The level is high because such a task can start a program with elevated rights at every logon from a folder an ordinary user can write to.
   Not covered:
-  - AsyncRAT's non-admin install, which writes a Run key (registry events);
-  - tasks created through the Task Scheduler COM or WMI API, or by XML import;
-  - payloads under ProgramData or Program Files;
-  - batch files with other names.
-  Tuning: branch 2 is the noisier one, since some installers also run tmpXXXX.tmp.bat cleanup scripts. Exclude a known installer by its exact ParentImage. This rule fires per event, so grouping alerts by host or time needs a separate correlation or scheduled rule.
+  - the Run key that AsyncRAT writes instead of a task when it has no admin rights; its batch file still matches;
+  - tasks created through the Task Scheduler COM or WMI interfaces, with PowerShell cmdlets or from an XML file;
+  - programs in other folders, such as AppData\LocalLow, Downloads, Desktop, ProgramData, Program Files or C:\Windows\Temp;
+  - relative paths, and paths written with forward slashes;
+  - a renamed copy of schtasks.exe started directly, or a renamed cmd.exe for the batch file;
+  - quotes in the middle of an option, a value or a path, such as /s"c" onlogon;
+  - batch files with other names, including those from .NET 8 and later, whose temporary names can hold letters after F.
+  Tuning: the batch file part is the noisier one, since some installers also run tmpXXXX.tmp.bat cleanup scripts. Exclude a known installer by its exact ParentImage, and a known at-logon task by the exact path of the program it starts.
 references:
-  - https://visiutrgv.org/research/sandbox/
+  - https://visiutrgv.org/research/sandbox/c48104caf420b760048570b9d525b5ab2fb07c00c7c7bd83c6fca527004f94af/
+  - https://github.com/NYAN-x-CAT/AsyncRAT-C-Sharp/blob/0f0cba4ec3985c38082c6abb3e1e01895120ffb6/AsyncRAT-C%23/Client/Install/NormalStartup.cs#L32-L79
 author: Damian Villarreal (VISI)
 date: 2026-12-26
-modified: 2026-12-28
+modified: 2026-12-29
 tags:
   - attack.execution
   - attack.persistence
@@ -35,8 +36,11 @@ detection:
     Image|endswith: '\schtasks.exe'
   selection_schtasks_cli:
     CommandLine|contains: 'schtasks'
+  # Only / and - here: schtasks.exe refuses an en dash, em dash or horizontal bar before an option.
   selection_create:
-    CommandLine|contains|windash: '/create'
+    CommandLine|contains:
+      - '/create'
+      - '-create'
   selection_onlogon:
     CommandLine|re: '(/|-)[sS][cC]"?(:|\s+)("+\s*)?[oO][nN][lL][oO][gG][oO][nN]'
   selection_highest:
@@ -58,11 +62,11 @@ detection:
   condition: >
     ((selection_schtasks_image or selection_schtasks_cli) and selection_create and selection_onlogon and selection_highest and selection_user_target) or (selection_cmd and selection_tmp_bat)
 falsepositives:
-  - Per-user software installers (for example updaters installed under AppData\Local) that register an at-logon task with highest run level; exclude the vendor's exact task action path
-  - Installers or uninstallers that run a GetTempFileName cleanup batch (tmpXXXX.tmp.bat) through cmd.exe; exclude by the installer's exact ParentImage
+  - Per-user software installers (for example updaters installed under AppData\Local) that register an at-logon task with the highest run level; exclude the vendor's exact task action path
+  - Installers or uninstallers that run a GetTempFileName cleanup batch (tmpXXXX.tmp.bat) through cmd.exe; exclude the installer by its exact ParentImage
   - Analysts or IR scripts whose own command line quotes these schtasks arguments
 level: high
-x_expected_alert_scenario: A process created an at-logon, highest-privilege scheduled task that runs a program from a user's profile, or cmd.exe ran a temp-named relaunch batch, as AsyncRAT does when it installs itself.
+x_expected_alert_scenario: A command line created an at-logon scheduled task with the highest run level and named a path in AppData\Roaming, AppData\Local or C:\Users\Public, or cmd.exe was started with a batch file named tmpXXXX.tmp.bat. Either can be a program installing itself to start again.
 x_performance_impact: Low - substring matching and short bounded regexes on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5

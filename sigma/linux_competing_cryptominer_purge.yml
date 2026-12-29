@@ -14,13 +14,17 @@ description: |
     they run as BusyBox applets. The bare words "miner" and "monero" are left out on purpose
     because they appear in ordinary process names (for example a Monero wallet);
     "moneroocean" stays in.
+    Not covered:
+    - the kill of a shell itself behind a wrapper that is not listed, su with another user name than root, ssh or docker exec
+    - process IDs that a second sh -c is given, or that are read from a file
+    - a line that only writes the command for another shell to run, as into a crontab; the pkill it starts later matches
 references:
     - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
     - https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/
     - https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules-threat-hunting/linux/process_creation/proc_creation_lnx_susp_process_termination_via_kill.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-15
-modified: 2026-12-24
+modified: 2026-12-29
 tags:
     - attack.impact
     - attack.t1496.001
@@ -49,10 +53,18 @@ detection:
             - '/bash'
             - '/dash'
             - '/busybox'  # its sh runs kill itself, so no other process would show it
-    # The command has to stand where a shell runs one (after -c, ; & | ( { or a backtick, or
-    # after sudo, xargs, then, do...), so "echo pkill xmrig" does not match.
+    # The command has to stand where a shell runs one (after -c, ; & | ( ) { or a backtick, on
+    # a new line, or after sudo, xargs, if, then, do, X=1...), so "echo pkill xmrig" does not
+    # match. [^\S ] is a new line or a tab, which rsyslog writes as #012 and #011.
     selection_killer_shell_cmd:
-        CommandLine|re: '(^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c|[;&|(\x60{]|[\s;&|(\x60{\x22\x27](sudo|then|do|else|nohup|exec|command|!|xargs(\s+-[IEdLnPs]\s+[^\s-]\S*|\s+-\S+)*))(\s+-\S+)*\s*[\x22\x27]?\s*(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27]|$)'
+        CommandLine|re:
+            - '((^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c[a-z]*|([\s;&|()\x60{\x22\x27]|#01[12])(\w+=\S*|if|elif|while|until|then|do|else|time|eval|builtin|env|nice|nohup|setsid|exec|command|!|sudo|xargs))(\s+-[Idug]\s+[^\s-]\S*|\s+-[LnPs]\s+[\d$]\S*|\s+-\S+)*\s+([\x22\x27]\s*)?|([;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?)(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
+            # behind timeout, chroot, doas, su -c, stdbuf, trap, exec -a or busybox, with or without their path
+            - '(\s-[a-z]*c[a-z]*\s|[;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?((if|elif|while|until|then|do|else|!|sudo|env|nohup|xargs|\w+=\w*)\s+)*[\x22\x27]?(/\S*/)?(timeout|chroot|doas|stdbuf|busybox|su|trap|flock|nsenter|unshare|ionice|taskset|env|nice|nohup|setsid|sudo|xargs|exec\s+-a\s+\w+)(\s+(-\S*|/\S*|[\d.]+[smhd]?|[A-Z]+|root))*\s+[\x22\x27]?(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
+            # behind a redirect, X='a b' or a backslash
+            - '(\s-[a-z]*c[a-z]*\s|[;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?((if|elif|while|until|then|do|else|!|sudo|env|nohup|xargs|\w+=\w*)\s+)*[\x22\x27]?((&?\d?[<>]{1,2}&?\s*[^\s;&|>]+\s+)+|\w+=(\x22[^\x22]*\x22|\x27[^\x27]*\x27)\s+|\x5c)(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
+            # after a shell option that takes a value: bash -O extglob -c, bash --rcfile FILE -c
+            - '^(\S*busybox\s+)?\S+\s+(-\S+\s+)*([-+]O\s+\w+|--(rc|init-)file\s+\S+)\s+(-\S+\s+)*-[a-z]*c[a-z]*\s+[\x22\x27]?(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
     selection_rival:
         CommandLine|contains:
             - 'kdevtmpfsi'
@@ -92,6 +104,8 @@ falsepositives:
     - An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or cpuminer/minerd)
     - Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing; allow-list them by parent process or path
     - A shell line that signals another process and also names a listed miner or pool, for example one that reloads a service with kill -HUP and then greps a log for xmrig
+    - A miner's own start or health check script that uses kill -0 to test whether the miner still runs
+    - A kill command that is only text in a shell line, such as a commit message, a note written with a here-document, or grep -E 'stop|kill xmrig'
 level: high
 x_expected_alert_scenario: A dropper on a compromised Linux server runs pkill or killall against kinsing, kdevtmpfsi, xmrig or similar rival miners, or stops c3pool_miner.service, before installing its own miner.
 x_tuning: >-
@@ -102,4 +116,4 @@ x_tuning: >-
     A real dropper may give a different count. Kill lists whose names are not in this
     rule, or that kill by mining-pool port or by PIDs read from hidden files, need a
     separate rule.
-x_performance_impact: Low - an image check first (pkill, killall, kill, pgrep, busybox, a shell or systemctl), then string matching; shell, pgrep and BusyBox command lines also go through one regular expression each.
+x_performance_impact: Low - an image check first (pkill, killall, kill, pgrep, busybox, a shell or systemctl), then string matching; shell, pgrep and BusyBox command lines also go through short regular expressions.
