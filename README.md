@@ -51,9 +51,9 @@ does with them:
 | Output | registry_set | file_event |
 |---|---|---|
 | Sigma tests | Over the EventID 13 lines only | Over the EventID 11 lines only |
-| SentinelOne | `event.type` "Registry Value Create" or "Registry Value Modified", `registry.keyPath` with SentinelOne's names of the hives, `registry.value` for text only, `src.process.*` | `event.type="File Creation"`, `tgt.file.path`, `src.process.*` |
+| SentinelOne | `event.type` "Registry Value Create" or "Registry Value Modified", `registry.keyPath` with SentinelOne's names of the hives, `registry.value` for text only, `src.process.*` | `event.type` "File Creation", "File Modification" or "File Rename", `tgt.file.path`, `src.process.*` |
 | SigmaHQ | `rules/windows/registry/registry_set/registry_set_*.yml` | `rules/windows/file/file_event/file_event_win_*.yml` |
-| ai-siem pull request | "registry value events" | "file creation events" |
+| ai-siem pull request | "registry value events" | "file creation, modification and rename events" |
 | Overlap check | Splunk `Endpoint.Registry` or EventCode 13; S1 `registry.keyPath` | Splunk `Endpoint.Filesystem` or EventCode 11; S1 `tgt.file` |
 
 Elastic's converter takes process creation rules only, and `tools/splunk_lines.py`

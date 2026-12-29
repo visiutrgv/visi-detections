@@ -1,24 +1,28 @@
-title: Windows Brave Updater or Setup Program Dropped Outside Brave's Own Folders
+title: Windows BraveUpdate.exe in Unusual Folder or Program in Brave Folder Root
 id: 53c6e965-df44-41d8-af6b-0e4826f8060d
 status: experimental
 description: |
-  Detects a file created or overwritten (Sysmon Event ID 11) that hides a program behind the Brave
-  browser's names, as a QuasarRAT loader did in VISI's sandbox. That loader dropped BraveSetup.exe into
-  AppData\Local\BraveSoftware, and that program wrote its payload as BraveUpdate.exe in a folder under
-  AppData\Roaming before registering it as an ONLOGON scheduled task. The task itself is covered by
-  win_asyncrat_style_logon_task_or_temp_batch_relaunch.
+  Detects a program written to disk behind the Brave browser's names, as a QuasarRAT loader did in VISI's
+  sandbox. That loader dropped BraveSetup.exe into AppData\Local\BraveSoftware, and that program wrote its
+  payload as BraveUpdate.exe in a folder under AppData\Roaming before registering it as an ONLOGON
+  scheduled task. The task itself is covered by win_asyncrat_style_logon_task_or_temp_batch_relaunch.
   Branches:
-  (1) a file named BraveUpdate.exe created anywhere except a \BraveSoftware\Update\ folder or an
-  Omaha-style %TEMP%\GUM*.tmp extraction folder;
-  (2) an .exe created directly in the root of \AppData\Local\BraveSoftware\, where Brave keeps only
+  (1) a file named BraveUpdate.exe anywhere except a \BraveSoftware\Update\ folder or a GUM*.tmp folder
+  directly in Temp, SystemTemp or a Remote Desktop session's Temp\<number>, where Brave's installer extracts it;
+  (2) an .exe of any name directly in the root of \AppData\Local\BraveSoftware\, where Brave keeps only
   subfolders (Brave-Browser*, Update).
-  Not covered: other updater names (GoogleUpdate.exe, MicrosoftEdgeUpdate.exe), which this sample did
-  not use; a payload with any other name; a payload placed inside a fake \BraveSoftware\Update\ folder;
-  a file moved or renamed into place.
-  Tuning: the GUM*.tmp filter assumes Brave's Omaha-based updater extracts itself the way Google's does;
-  check it against a real Brave install. Add exclusions by exact path, never by a user-writable folder.
+  Not covered: BraveSetup.exe anywhere but that root; other updater names (GoogleUpdate.exe,
+  MicrosoftEdgeUpdate.exe), which this sample did not use; a payload with any other name; a payload placed
+  inside a fake \BraveSoftware\Update\ or \Temp\GUM*.tmp folder; a file moved or renamed into place where
+  the log source does not record that (Sysmon's Event ID 11 does not).
+  Tuning: the GUM*.tmp filter follows the source of Brave's updater (brave/omaha, mi_exe_stub/mi.cc), whose
+  installer unpacks itself into a GUM*.tmp folder: under Windows\SystemTemp or BraveSoftware\Temp in Program
+  Files with admin rights, otherwise under the user's Temp. Add exclusions by exact path, never by a
+  user-writable folder.
 references:
-  - https://visiutrgv.org/research/sandbox/
+  - https://visiutrgv.org/research/sandbox/b6d48c125cbc7e307594d69991faeb8b8be83bf3c1ad47fe882fa6a55bee2850/
+  - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/mi_exe_stub/mi.cc#L352
+  - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/utils.h#L1046
 author: Damian Villarreal (VISI)
 date: 2026-12-28
 tags:
@@ -30,20 +34,20 @@ logsource:
 detection:
   selection_update_name:
     TargetFilename|endswith: '\BraveUpdate.exe'
-  filter_update_folder:
+  filter_optional_update_folder:
     TargetFilename|contains: '\BraveSoftware\Update\'
-  filter_omaha_temp:
-    TargetFilename|re: '\\Temp\\GUM[0-9A-Fa-f]{1,8}\.tmp\\BraveUpdate\.exe$'
+  filter_optional_omaha_temp:
+    TargetFilename|re|i: '\\(System)?Temp\\([0-9]+\\)?GUM[0-9A-Fa-f]{1,8}\.tmp\\BraveUpdate\.exe$'
   selection_brave_root_exe:
-    TargetFilename|re: '\\AppData\\Local\\BraveSoftware\\[^\\]+\.exe$'
-  condition: (selection_update_name and not filter_update_folder and not filter_omaha_temp) or selection_brave_root_exe
+    TargetFilename|re|i: '\\AppData\\Local\\BraveSoftware\\[^\\]+\.exe$'
+  condition: (selection_update_name and not 1 of filter_optional_*) or selection_brave_root_exe
 falsepositives:
   - A Brave enterprise or offline deployment that stages BraveUpdate.exe in a packaging folder (for example under ProgramData) before installing it; exclude that exact path
-  - A Brave installer build that extracts BraveUpdate.exe to a temporary folder named other than GUM*.tmp
+  - Brave's installer where the TEMP folder was moved to a path that does not end in Temp, or a build that extracts to a folder named other than GUM*.tmp
   - A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known)
 level: medium
-x_expected_alert_scenario: A program with Brave's updater or setup name was written outside Brave's own folders, as a loader does to hide its payload before scheduling it.
-x_performance_impact: Low - matching on file creation events with one bounded regex.
+x_expected_alert_scenario: BraveUpdate.exe was written outside the folders that Brave's updater uses, or a program was written directly into AppData\Local\BraveSoftware, as a loader does to hide its payload before scheduling it.
+x_performance_impact: Low - three short regexes and one substring test on the path of file events.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian

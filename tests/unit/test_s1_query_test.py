@@ -315,6 +315,34 @@ class SigmaSide(unittest.TestCase):
             self.says({"Image|exists": True}, {"Image": "x"})
 
 
+@unittest.skipUnless(AI_SIEM and s1_convert, "needs SentinelOne's evaluator and the converter")
+class BravePaths(unittest.TestCase):
+    """The Brave updater rule on the paths of Brave's own installer and on the loader's.
+
+    The installer unpacks to GUM*.tmp in the folder that GetSecureSystemTempDir or GetTempPath names
+    (brave/omaha, omaha/base/utils.h and omaha/mi_exe_stub/mi.cc)."""
+
+    RULE = "win_brave_updater_name_dropped_outside_brave_folders"
+    BRAVE = ("C:\\Windows\\SystemTemp\\GUM5C2F.tmp\\BraveUpdate.exe", "C:\\Program Files (x86)\\BraveSoftware\\Temp\\GUM442A.tmp\\BraveUpdate.exe",
+             "C:\\Users\\a\\AppData\\Local\\Temp\\GUMF79E.tmp\\BraveUpdate.exe", "C:\\Program Files (x86)\\BraveSoftware\\Update\\1.3.361.151\\BraveUpdate.exe",
+             "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\Update\\BraveUpdate.exe", "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
+             "C:\\Users\\a\\Downloads\\BraveBrowserSetup-BRV001.exe",
+             # a Remote Desktop session has its own folder in Temp, and Windows ignores case
+             "C:\\Users\\a\\AppData\\Local\\Temp\\2\\GUM5C2F.tmp\\BraveUpdate.exe", "C:\\WINDOWS\\TEMP\\gum5c2f.tmp\\BRAVEUPDATE.EXE")
+    OTHERS = ("C:\\Users\\a\\AppData\\Roaming\\upd\\BraveUpdate.exe", "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\BraveSetup.exe", "C:\\ProgramData\\x\\braveupdate.EXE",
+              "C:\\Users\\a\\AppData\\Local\\Temp\\BraveUpdate.exe", "C:\\Windows\\SystemTemp\\BraveUpdate.exe", "C:\\Users\\a\\NotTemp\\GUM1A2B.tmp\\BraveUpdate.exe",
+              "C:\\Users\\a\\AppData\\Local\\Temp\\x\\GUM1A2B.tmp\\BraveUpdate.exe", "C:\\Users\\a\\appdata\\local\\bravesoftware\\update.EXE")
+
+    def test_only_the_others_match(self):
+        path = ROOT / "sigma" / f"{self.RULE}.yml"
+        tree = qt.SigmaRule.from_yaml(path.read_text(encoding="utf-8")).detection.parsed_condition[0].parsed
+        query = s1_convert.render(path)[f"{self.RULE}-latest/{self.RULE}.conf"].strip()
+        events = [{"TargetFilename": p} for p in self.BRAVE + self.OTHERS]
+        fired = qt.Tools(Path(AI_SIEM)).matches(query, [qt.to_s1(qt.FILE, d, "windows") for d in events])
+        self.assertEqual([d["TargetFilename"] for d in events if qt.sigma_matches(tree, d)], list(self.OTHERS))
+        self.assertEqual([events[n]["TargetFilename"] for n in sorted(fired)], list(self.OTHERS))
+
+
 class Probes(unittest.TestCase):
     """The events that are made from a rule and its matches."""
 
@@ -364,7 +392,7 @@ class Probes(unittest.TestCase):
         self.assertEqual(types, {("Registry Value Create", True), ("Registry Value Delete", False), ("Registry Key Create", False), ("Registry Key Delete", False)})
         events, unprobed = self.made("file_event", qt.FILE, {"TargetFilename|contains": "\\Startup\\", "TargetFilename|endswith": [".vbs", ".bat"]}, [{"TargetFilename": "C:\\Startup\\x.vbs"}], product="windows")
         self.assertEqual(unprobed, [])
-        self.assertEqual({(e.s1()["event.type"], e.want) for e in events if e.changed and "event.type" in e.changed}, {(f"File {x}", False) for x in ("Modification", "Rename", "Deletion")})
+        self.assertEqual({(e.s1()["event.type"], e.want) for e in events if e.changed and "event.type" in e.changed}, {("File Modification", True), ("File Rename", True), ("File Deletion", False)})
 
     def test_a_value_with_a_hive_is_probed(self):
         for detection in ({"TargetObject|startswith": "HKLM\\SYSTEM\\"}, {"TargetObject|contains": "HKU\\S-1-5-21-"}, {"TargetObject": "HKLM\\SYSTEM\\x"}):
@@ -553,8 +581,11 @@ class RealTools(Names):
         tp, benign = [file_event("C:\\Users\\a\\Start Menu\\Programs\\Startup\\x.VBS")], [file_event("C:\\Users\\a\\x.vbs"), registry_event(self.RUN, "\\Programs\\Startup\\x.vbs")]
         self.assertIn("PASS r: 1 attack and 0 benign matches in 2 events", self.verdict("file_event", rule, "windows", tp, benign))
         convert = self.convert
-        with mock.patch.object(self, "convert", lambda *a: convert(*a).replace('event.type="File Creation"', 'event.category="file"')):
-            self.assertIn("only the query matches", self.verdict("file_event", rule, "windows", tp, benign))
+        ours = '(event.type in ("File Creation","File Modification","File Rename"))'
+        for theirs, says in (('event.category="file"', "only the query matches"), ('event.type="File Creation"', "the query misses"),
+                             ('(event.type in ("File Creation","File Modification"))', "the query misses"), ('(event.type in ("File Creation","File Rename"))', "the query misses")):
+            with self.subTest(theirs), mock.patch.object(self, "convert", lambda *a: convert(*a).replace(ours, theirs)):
+                self.assertIn(says, self.verdict("file_event", rule, "windows", tp, benign))
 
     def test_literal_wildcards(self):
         for product in ("linux", "windows"):

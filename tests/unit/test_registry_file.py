@@ -211,11 +211,11 @@ class Upstream(unittest.TestCase):
 
     def test_sentinelone_reads_our_own_queries(self):
         for text, category in (('(event.type in ("Registry Value Create","Registry Value Modified")) and (endpoint.os="windows" and registry.keyPath contains "\\\\Winlogon\\\\Shell")', "registry_set"),
-                               ('event.type="File Creation" and (endpoint.os="windows" and tgt.file.path contains "\\\\Startup\\\\")', "file_event"),
+                               ('(event.type in ("File Creation","File Modification","File Rename")) and (endpoint.os="windows" and tgt.file.path contains "\\\\Startup\\\\")', "file_event"),
                                ('event.type="Process Creation" and endpoint.os="windows" and tgt.process.image.path contains "x.exe"', "process_creation")):
             r = self.read(ud.read_s1, "a-latest/a.conf", text)
             self.assertEqual((r.platform, r.category), ("windows", category))
-            self.assertFalse(r.strings & {"registry value create", "registry value modified", "file creation"})
+            self.assertFalse(r.strings & {"registry value create", "registry value modified", "file creation", "file modification", "file rename"})
 
     def test_the_same_key_in_four_forms_is_the_same_text(self):
         for value in ("\\CurrentVersion\\Winlogon\\Shell", "HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Shell", "*\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\Shell",

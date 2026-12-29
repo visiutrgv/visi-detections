@@ -19,6 +19,13 @@ branch is updated, keep the original commit title.
 real engine or its field values. The code is AGPL-3.0: fetch a pinned commit to run it, do
 not copy it here.
 
+**Their conversion guide** is `plugins/s1-secops-skills/skills/powerquery/references/sigma-conversion.md`. Our
+converter differs from it on purpose in four places, as in our merged rules:
+- no `dataSource.name='SentinelOne'`: `event.type` and `endpoint.os` already select endpoint events
+- `=` and `in` for whole values, not `in:anycase`
+- anchored `matches`, not `starts_with` and `ends_with`
+- `not (...)`, not `!(...)`
+
 **Facts we got wrong once**
 - `matches` and `contains` ignore case; `matches:matchcase` does not.
 - A real-time rule fires per event. It cannot count over time; advise a cool-off instead.
