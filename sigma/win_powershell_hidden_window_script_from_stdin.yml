@@ -15,10 +15,10 @@ description: |
   - a window hidden by the program that starts PowerShell, through process creation flags.
   Tuning: exclude a known automation agent by its exact ParentImage, not by a folder.
 references:
-  - https://github.com/visiutrgv/visi-detections/blob/3516021/datasets/win_powershell_hidden_window_script_from_stdin/sandbox-sysmon_windows.log
+  - https://github.com/visiutrgv/visi-detections/blob/3516021340f4198e1008437241acd0286d802dca/datasets/win_powershell_hidden_window_script_from_stdin/sandbox-sysmon_windows.log
   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_powershell_exe
   - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_pwsh
-  - https://github.com/PowerShell/PowerShell/blob/v7.5.0/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
+  - https://github.com/PowerShell/PowerShell/blob/713e77f15f63bae9f23fb02045c7843ad6a8769b/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
 author: Damian Villarreal (VISI)
 date: 2026-12-26
 modified: 2026-12-29

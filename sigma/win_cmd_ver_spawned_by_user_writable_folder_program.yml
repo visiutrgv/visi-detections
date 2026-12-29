@@ -17,8 +17,8 @@ description: |
   Tuning: exclude a known in-house tool by its exact ParentImage rather than by folder.
 references:
   - https://visiutrgv.org/research/sandbox/2e7371ac46e29730ed2739b041c619ea86d41a7b5032259a02f9fc8ac397988a/
-  - https://github.com/python/cpython/blob/v3.11.9/Lib/platform.py#L263-L292
-  - https://github.com/python/cpython/blob/v3.12.8/Lib/platform.py#L384-L413
+  - https://github.com/python/cpython/blob/de54cf5be371a6f5e2e9f208c38def5f81d3ef02/Lib/platform.py#L263-L292
+  - https://github.com/python/cpython/blob/2dc476bcb9142cd25d7e1d52392b73a3dcdf1756/Lib/platform.py#L384-L413
 author: Damian Villarreal (VISI)
 date: 2026-12-28
 modified: 2026-12-29

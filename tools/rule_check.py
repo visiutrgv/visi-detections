@@ -634,6 +634,14 @@ def single_reference(rule: Rule):
         yield "note", f"{n or 'no'} reference{'' if n == 1 else 's'}; compare more than one report where there is one"
 
 
+@check("github-links")
+def github_links(rule: Rule):
+    """error: a reference to a file on GitHub without the full commit, whose text can change later (SigmaHQ's validators refuse it)"""
+    for link in rule.raw.get("references") or []:
+        if re.match(r"https://github\.com/[^/]+/[^/]+/(blob|tree|raw|blame)/(?![0-9a-f]{40}(/|$))", str(link)):
+            yield "error", f"{link} names a branch, a tag or a short commit; use the full 40-character commit"
+
+
 @check("command-lines")
 def command_lines(rule: Rule):
     """error: the rule does not do what its lines in tests/command_lines/ say, or a rule on the command line has no match or no no_match line there"""
