@@ -80,6 +80,7 @@ BASENAME = {"process.executable": "process.name", "process.parent.executable": "
 OPTIONAL = {"process.working_directory", "process.pe.original_file_name", "process.parent.command_line"}
 RISK = {"low": 21, "medium": 47, "high": 73, "critical": 99}
 WIDTH = 120
+REGEX_LIST = 400  # characters of regular expressions one list may hold
 
 ENDPOINT = "logs-endpoint.events.process"
 PLATFORMS = {
@@ -468,7 +469,11 @@ class Query:
                         lists[f, op].append(v)
                 else:
                     items.append(a)
-            out = [self.listed(*i, lists[i], depth + 1) if isinstance(i, tuple) else self.render(i, depth + 1) for i in items]
+            # Elasticsearch builds one automaton for the patterns of a list and refuses it when it gets too large.
+            many = {i for i, v in lists.items() if i[1].startswith("regex") and len(v) > 1 and sum(map(len, v)) > REGEX_LIST}
+            out = [x for i in items for x in (
+                [self.listed(*i, [v], depth + 1) for v in lists[i]] if isinstance(i, tuple) and i in many
+                else [self.listed(*i, lists[i], depth + 1)] if isinstance(i, tuple) else [self.render(i, depth + 1)])]
             if len(out) == 1:
                 return self.listed(*items[0], lists[items[0]], depth) if isinstance(items[0], tuple) else self.render(items[0], depth)
             return "(\n" + " or\n".join(f"{pad}  {x}" for x in out) + f"\n{pad})"

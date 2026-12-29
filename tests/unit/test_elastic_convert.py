@@ -54,6 +54,14 @@ class Values(unittest.TestCase):
     def test_one_field_becomes_one_list(self):
         self.assertEqual(query("s:\n    CommandLine|contains:\n        - 'a \"b'\n        - 'c\\d'"), r'process.command_line : ("*a \"b*", "*c\\d*")')
 
+    def test_long_regular_expressions_get_a_condition_each(self):
+        # one list is one automaton in Elasticsearch, which refuses it over a size
+        short = query("s:\n    CommandLine|re:\n        - 'a.b'\n        - 'c.d'")
+        self.assertEqual(short, 'process.command_line regex (""".*a.b.*""", """.*c.d.*""")')
+        x, y = "a" * 250 + ".b", "c" * 250 + ".d"
+        self.assertEqual(query(f"s:\n    CommandLine|re:\n        - '{x}'\n        - '{y}'"),
+                         f'( process.command_line regex """.*{x}.*""" or process.command_line regex """.*{y}.*""" )')
+
     def test_a_literal_wildcard_becomes_a_regular_expression(self):
         self.assertEqual(query("s:\n    CommandLine|contains: 'rm \\*.log'"), r'process.command_line regex~ """.*rm \*\.log.*"""')
 
