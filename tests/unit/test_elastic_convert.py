@@ -125,7 +125,7 @@ class Values(unittest.TestCase):
 
     def test_the_description_keeps_abbreviations_and_quotes(self):
         text = rule("s:\n    CommandLine: 'x'").replace("description: Detects a \"thing\" in C:\\Temp. More text.", "description: 'Detects \"x\" in C:\\Temp, e.g. PowerShell. More.'")
-        self.assertEqual(tomllib.loads(ec.render(text, "linux_a_test")[1])["rule"]["description"].strip(), 'Detects "x" in C:\\Temp, e.g. PowerShell.')
+        self.assertEqual(tomllib.loads(ec.render(text, "linux_a_test")[1])["rule"]["description"].strip(), 'Identifies "x" in C:\\Temp, e.g. PowerShell.')
         self.assertEqual(tomllib.loads("x = " + ec.toml_text('a\\t """b"""'))["x"].strip(), "a\\t ''b''")
 
 
@@ -183,7 +183,7 @@ class File(unittest.TestCase):
 
     def test_backslashes_and_quotes_survive(self):
         _, toml = ec.render(rule("s:\n    CommandLine: 'x'"), "linux_a_test")
-        self.assertEqual(tomllib.loads(toml)["rule"]["description"].strip(), 'Detects a "thing" in C:\\Temp.')
+        self.assertEqual(tomllib.loads(toml)["rule"]["description"].strip(), 'Identifies a "thing" in C:\\Temp.')
 
     def test_the_author_and_our_own_keys_change_nothing(self):
         text = rule("s:\n    CommandLine: 'x'")

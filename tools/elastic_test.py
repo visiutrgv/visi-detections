@@ -246,11 +246,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="http://localhost:9200")
     ap.add_argument("--root", type=Path, default=ROOT)
-    ap.add_argument("--results", type=Path, help="write {rule: {ok, problem, query, true_positive, benign}} here as JSON")
+    ap.add_argument("--results", type=Path, help="write {rule: {ok, problem, query, true_positive, benign, version}} here as JSON")
     ap.add_argument("rules", nargs="*", help="rule names; all when empty")
     args = ap.parse_args()
     es = Elastic(args.url)
-    print(f"Elasticsearch {es.wait()}")
+    version = es.wait()
+    print(f"Elasticsearch {version}")
     problems: list[str] = []
     wrong = check_regexes(es, {(p, i) for p in AWKWARD for i in (False, True)}, "visi-awkward", STRINGS)
     print(f"{len(AWKWARD)} awkward regular expressions, both ways: {'ok' if not wrong else 'WRONG'}")
@@ -301,7 +302,7 @@ def main() -> int:
             if p != platform:
                 continue
             before = len(problems)
-            results[name] = result = {"ok": False, "query": hashlib.sha256(query.encode()).hexdigest(), "true_positive": 0, "benign": 0}
+            results[name] = result = {"ok": False, "query": hashlib.sha256(query.encode()).hexdigest(), "true_positive": 0, "benign": 0, "version": version}
             try:
                 got = es.eql(f"visi-{platform}", query)
             except RuntimeError as e:

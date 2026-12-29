@@ -20,7 +20,7 @@ references:
     - https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules-threat-hunting/linux/process_creation/proc_creation_lnx_susp_process_termination_via_kill.yml
 author: Damian Villarreal (VISI)
 date: 2026-12-15
-modified: 2026-12-28
+modified: 2026-12-29
 tags:
     - attack.impact
     - attack.t1496.001
@@ -53,7 +53,12 @@ detection:
     # a new line, or after sudo, xargs, if, then, do, X=1...), so "echo pkill xmrig" does not
     # match. [^\S ] is a new line or a tab, which rsyslog writes as #012 and #011.
     selection_killer_shell_cmd:
-        CommandLine|re: '((^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c[a-z]*|([\s;&|()\x60{\x22\x27]|#01[12])(\w+=\S*|if|elif|while|until|then|do|else|time|eval|builtin|env|nice|nohup|setsid|exec|command|!|sudo|xargs))(\s+-[Idug]\s+[^\s-]\S*|\s+-[LnPs]\s+[\d$]\S*|\s+-\S+)*\s+([\x22\x27]\s*)?|([;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?)(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
+        CommandLine|re:
+            - '((^(\S*busybox\s+)?\S+(\s+-[a-z]*o\s+[a-z]+|\s+-\S+)*\s+-[a-z]*c[a-z]*|([\s;&|()\x60{\x22\x27]|#01[12])(\w+=\S*|if|elif|while|until|then|do|else|time|eval|builtin|env|nice|nohup|setsid|exec|command|!|sudo|xargs))(\s+-[Idug]\s+[^\s-]\S*|\s+-[LnPs]\s+[\d$]\S*|\s+-\S+)*\s+([\x22\x27]\s*)?|([;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?)(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
+            # behind timeout, chroot, doas, su -c, stdbuf, trap, exec -a, busybox, a redirect, X='a b' or a backslash
+            - '(\s-[a-z]*c[a-z]*\s|[;&|()\x60{]|[^\S ]|#01[12]) *([\x22\x27] *)?((if|elif|while|until|then|do|else|!|sudo|env|nohup|xargs|\w+=\w*)\s+)*[\x22\x27]?((timeout|chroot|doas|stdbuf|busybox|su|trap|exec\s+-a\s+\w+)(\s+(-\S+|/\S*|[\d.]+[smhd]?|[A-Z]+|root))*\s+[\x22\x27]?|(&?\d?>{1,2}&?\s*[^\s;&|>]+\s+)+|\w+=(\x22[^\x22]*\x22|\x27[^\x27]*\x27)\s+|\x5c)(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
+            # after a shell option that takes a value: bash -O extglob -c, bash --rcfile FILE -c
+            - '^(\S*busybox\s+)?\S+\s+(-\S+\s+)*([-+]O\s+\w+|--(rc|init-)file\s+\S+)\s+(-\S+\s+)*-[a-z]*c[a-z]*\s+[\x22\x27]?(/\S*/)?(pkill|killall|kill)([\s;&|)<>\x60\x22\x27#]|$)'
     selection_rival:
         CommandLine|contains:
             - 'kdevtmpfsi'
@@ -105,4 +110,4 @@ x_tuning: >-
     A real dropper may give a different count. Kill lists whose names are not in this
     rule, or that kill by mining-pool port or by PIDs read from hidden files, need a
     separate rule.
-x_performance_impact: Low - an image check first (pkill, killall, kill, pgrep, busybox, a shell or systemctl), then string matching; shell, pgrep and BusyBox command lines also go through one regular expression each.
+x_performance_impact: Low - an image check first (pkill, killall, kill, pgrep, busybox, a shell or systemctl), then string matching; shell, pgrep and BusyBox command lines also go through short regular expressions.

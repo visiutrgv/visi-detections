@@ -45,3 +45,5 @@ s1_tenant_test:
     nothing, with about 1,800 PowerShell starts. The query changed after the test and has not run
     on a tenant since: a lone dash without -Command, a quoted dash, -File - with
     arguments, Unicode dashes, shortened values and the value 1 now match too.
+    Edited again on 2026-12-29, also not run on a tenant: switches written with two dashes match,
+    and -wd and -wo, the working directory of pwsh.exe, no longer count as the window style.

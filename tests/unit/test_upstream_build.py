@@ -117,10 +117,15 @@ class Real(unittest.TestCase):
             if f["mode"] == "update":
                 continue
             theirs = yaml.safe_load((self.out / f["src"]).read_text(encoding="utf-8"))
+            # what is missed and how to tune it go into the pull request, and a new file has one date
+            self.assertNotIn("modified", theirs)
+            said = theirs.pop("description")
+            self.assertTrue(ours.pop("description").startswith(said.rstrip()) and len(said) > 80, name)
+            self.assertNotRegex(said, r"(?m)^(Not covered|Tuning):")
             for doc in (ours, theirs):  # only how the quotes in a regex are written may differ
                 doc["regexes"] = [ub.plain_quotes(x) for x in ub.regexes(doc["detection"])]
                 doc["detection"] = re.sub(r"\\+x(22|27|60)", lambda m: chr(int(m[1], 16)), json.dumps(doc["detection"])).replace('\\"', '"')
-            self.assertEqual(theirs, {k: v for k, v in ours.items() if not k.startswith("x_")})
+            self.assertEqual(theirs, {k: v for k, v in ours.items() if not k.startswith("x_") and k != "modified"})
 
     def test_sigma_rules_are_laid_out_the_way_sigmahq_tests_them(self):
         for x in self.m["submissions"]:
@@ -273,7 +278,7 @@ class Changed(unittest.TestCase):
         p = self.root / "sigma" / f"{XMRIG}.yml"
         p.write_text(re.sub(r"(?m)^description: \|\n", "description: |\n    Thanks @octocat.\n", p.read_text(encoding="utf-8")) + "x_visi_ai_drafted: true\n", encoding="utf-8", newline="\n")
         b = self.build()
-        self.assertIn("first drafted with Claude", b["sigma"]["body"])
+        self.assertIn("Claude, an AI model, wrote the first draft", b["sigma"]["body"])
         self.assertNotIn("@octocat", b["sigma"]["body"])
 
     def dataset(self, **fields):
@@ -328,17 +333,18 @@ class Changed(unittest.TestCase):
         p = self.root / "datasets" / XMRIG / "dataset.yml"
         doc = yaml.safe_load(p.read_text(encoding="utf-8"))
         before = self.build("sigma")["sigma"]["body"]
-        self.assertIn("No malware was run. Programs", before)
-        self.assertNotIn("checked against real malware", before)
+        self.assertIn("No malware ran on that VM. Programs", before)
+        self.assertNotIn("malware sandbox", before)
         doc["sandbox_check"] = {"date": "2026-12-23", "family": "CoinMiner", "malwarebazaar_sha256": "ab" * 32, "matches": 3, "events": 40, "note": "x"}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
         b = self.build()
-        self.assertNotIn("real malware", b["attack_data"]["body"], "attack_data carries only the range recording")
+        self.assertNotIn("malware sandbox", b["attack_data"]["body"], "attack_data carries only the range recording")
         for target in ("sigma", "security_content", "ai-siem"):
             body = b[target]["body"]
-            self.assertIn("matched 3 of the 40 Sysmon events of a sample of the CoinMiner family (MalwareBazaar sha256 `" + "ab" * 32 + "`)", body, target)
-            self.assertIn("No malware was run on the recorder", body, target)
-        self.assertIn("That telemetry is not published.", b["sigma"]["body"])
+            self.assertIn("a real CoinMiner sample (MalwareBazaar sha256 `" + "ab" * 32 + "`)", body, target)
+            self.assertIn("it matched 3 of 40 events", body, target)
+            self.assertIn("No malware ran on that VM", body, target)
+        self.assertIn("That log is not published.", b["sigma"]["body"])
         doc["sandbox_check"]["path"] = "sandbox-sysmon_linux.log"
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
         b = self.build()
@@ -346,18 +352,18 @@ class Changed(unittest.TestCase):
         for target in ("sigma", "security_content", "ai-siem"):
             body = b[target]["body"]
             self.assertIn(f"The matched events are in https://github.com/visiutrgv/visi-detections/blob/main/datasets/{XMRIG}/sandbox-sysmon_linux.log, with", body, target)
-            self.assertNotIn("That telemetry is not published", body, target)
+            self.assertNotIn("That log is not published", body, target)
         doc["sandbox_check"]["path"] = "../x.log"
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
-        self.assertIn("That telemetry is not published.", self.build("sigma")["sigma"]["body"])
+        self.assertIn("That log is not published.", self.build("sigma")["sigma"]["body"])
         doc["sandbox_check"] = {"family": "Bad `name` @x", "malwarebazaar_sha256": "nothex", "matches": 3, "events": 40}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
         body = self.build("sigma")["sigma"]["body"]
-        self.assertIn("matched 3 of the 40 Sysmon events of a sample and its child", body)
+        self.assertIn("a real sample in VISI's", body)
         self.assertNotIn("@x", body)
         doc["sandbox_check"] = {"matches": 0, "events": 40}
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
-        self.assertNotIn("checked against real malware", self.build("sigma")["sigma"]["body"])
+        self.assertNotIn("malware sandbox", self.build("sigma")["sigma"]["body"])
 
     def atomic(self, command="echo one\necho two\n", technique="T1496.001", original=None, body="I added a test.", **more):
         folder = self.root / "upstream" / "atomics" / XMRIG
@@ -422,7 +428,7 @@ class Changed(unittest.TestCase):
         ub.build(self.root, toml)
         import elastic_convert as ec
         query = ec.query_of(next((toml / "files" / "elastic").rglob("*.toml")).read_text(encoding="utf-8")) if (toml / "files" / "elastic").exists() else ec.query_of(next(toml.rglob("impact_linux*.toml")).read_text(encoding="utf-8"))
-        good = {"ok": True, "query": hashlib.sha256(query.encode()).hexdigest(), "true_positive": 10, "benign": 0}
+        good = {"ok": True, "query": hashlib.sha256(query.encode()).hexdigest(), "true_positive": 10, "benign": 0, "version": "9.5.8"}
 
         def built(result, clone=True):
             out = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o"
@@ -434,7 +440,9 @@ class Changed(unittest.TestCase):
 
         x = built(good)
         self.assertEqual(x["blocked"], [])
-        self.assertIn("gives 10 matches and the benign one gives none", x["body"])
+        self.assertIn("in Elasticsearch 9.5.8 on logs", x["body"])
+        self.assertIn("7 attack commands: 10 matching events. One command can start", x["body"])
+        self.assertIn("benign look-alikes: none of the events match", x["body"])
         self.assertIn("were not run", built(good, clone=False)["blocked"][0])
         self.assertIn("fails the test", built({**good, "ok": False})["blocked"][0])
         self.assertIn("was not run", built({**good, "query": "other"})["blocked"][0])
@@ -498,6 +506,59 @@ sys.exit(1 if fails or mode == 'error' else 0)
     def test_an_error_around_their_tests_stops_the_build(self):
         with self.assertRaisesRegex(SystemExit, "Elastic's tests did not run"):
             self.elastic_clone("error", {"fine": ""})
+
+    def test_the_numbers_are_counted_and_not_the_limit_ci_uses(self):
+        """min_matches is what CI asks for at least; a reviewer who runs the recording counts them all."""
+        self.dataset(true_positive=[{**d, "min_matches": 1} for d in ub.Rule(ROOT, XMRIG).dataset["true_positive"]])
+        c = ub.Rule(self.root, XMRIG).counts
+        lines = sum(1 for x in (ROOT / f"datasets/{XMRIG}/tp-sysmon_linux.log").read_bytes().splitlines() if x.strip())
+        self.assertEqual((c["true_positive"], c["true_positive_events"], c["benign"], c["lines"]), (10, lines, 0, 0))
+        for target in ("sigma", "ai-siem", "security_content"):
+            body = self.build(target)[target]["body"]
+            self.assertIn(f"7 attack commands: 10 matching events among the {lines:,} recorded. One command can start more than one", body, target)
+            self.assertNotIn("at least", body, target)
+        self.assertIn(f"{lines:,} events, 10 of which my Sigma rule matches", self.build("attack_data")["attack_data"]["body"])
+        (self.root / f"datasets/{XMRIG}/tp-sysmon_linux.log").write_text("not a log\n", encoding="utf-8")
+        self.assertIn("at least 1 matching event.", self.build("sigma")["sigma"]["body"])
+
+    def test_ordinary_activity_is_only_claimed_when_the_rule_may_match_none_of_it(self):
+        rule = lambda: ub.Rule(self.root, XMRIG)
+        self.assertEqual(rule().normal_events(), 0)
+        chunks = [{"format": "sysmon_linux", "events": 7}, {"format": "sysmon_linux", "events": 5}, {"format": "sysmon_windows", "events": 90}, {"format": "auditd", "events": 1}]
+        (self.root / "baseline").mkdir()
+        for most, want in ((0, 12), (3, 0)):
+            (self.root / "baseline" / "manifest.yml").write_text(yaml.safe_dump({"max_matches": most, "chunks": chunks}), encoding="utf-8")
+            self.assertEqual(rule().normal_events(), want)
+        (self.root / "baseline" / "manifest.yml").write_text(yaml.safe_dump({"max_matches": 0, "chunks": chunks}), encoding="utf-8")
+        self.dataset(baseline={"max_matches": 2, "reason": "x"})
+        self.assertEqual(rule().normal_events(), 0)
+
+    def test_a_dataset_waits_for_its_detection(self):
+        (self.root / f"content/detections/endpoint/{XMRIG}.yml").unlink()
+        self.assertIn("a dataset is offered with its detection", self.build("attack_data")["attack_data"]["blocked"][0])
+
+    def test_sigmahq_gets_its_whole_template_and_no_claim_about_checks_that_did_not_run(self):
+        self.edit(f"sigma/{XMRIG}.yml", "references:", "    Not covered:\n    - a renamed one;\n    - another @one\n    Tuning: exclude it.\nreferences:")
+        body = self.build("sigma")["sigma"]["body"]
+        self.assertEqual((body.count("<!--"), body.count("-->"), body.count("\n### ")), (5, 5, 5))
+        self.assertIn("What it misses:\n\n- a renamed one\n- another @\u200bone\n\nTuning: exclude it.", body)
+        self.assertNotIn("sigma check", body)
+        self.assertNotRegex(body, r"\{(summary|changelog)\}")
+
+    def test_the_sentinelone_text_says_what_its_offline_tools_were_run_on(self):
+        self.assertNotIn("dl_replay.py", self.build("ai-siem")["ai-siem"]["body"])
+        for problem in (None, "its query fails tools/s1_query_test.py: x"):
+            def check(root, rules, folder):
+                for r in rules:
+                    r.s1_tested, r.s1_problem = not problem, problem
+            with mock.patch.object(ub, "s1_check", check):
+                x = next(x for x in ub.build(self.root, Path(tempfile.mkdtemp(dir=self.tmp.name)) / "o", s1_tools=Path("x"))["submissions"] if x["target"] == "ai-siem")
+            self.assertEqual((x["blocked"], "`dl_replay.py fixtures`" in x["body"]), ([problem] if problem else [], not problem))
+
+    def test_elastics_checklist_is_whole(self):
+        body = self.build("elastic")["elastic"]["body"]
+        self.assertEqual(len(re.findall(r"(?m)^- \[[ x]\] ", body)), 5)
+        self.assertIn("`meta:rapid-merge`", body)
 
     def test_an_opened_pull_request_is_listed_with_its_address(self):
         (self.root / "upstream.yml").write_text(json.dumps([{"rule": XMRIG, "target": "splunk/attack_data", "url": "https://github.com/splunk/attack_data/pull/1"}]), encoding="utf-8")

@@ -96,6 +96,9 @@ from sigma.processing.transformations import AddConditionTransformation, FieldMa
 from sigma.processing.transformations.base import DetectionItemTransformation
 from sigma.types import SigmaBool, SigmaCasedString, SigmaNumber, SigmaRegularExpression, SigmaRegularExpressionFlag, SigmaString, SpecialChars
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rule_text  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 SIGMA = ROOT / "sigma"
 OUT = ROOT / "sentinelone"
@@ -426,6 +429,14 @@ def tuning(raw: dict) -> str:
     return f"Tuning: {t} " if t else ""
 
 
+# What this conversion calls the fields that a rule's words may name
+WORDS = {
+    "process_creation": {"ParentImage": "src.process.image.path", "ParentCommandLine": "src.process.cmdline", "CommandLine": "tgt.process.cmdline"},
+    "registry_set": {"TargetObject": "registry.keyPath", "Details": "registry.value"},
+    "file_event": {"TargetFilename": "tgt.file.path"},
+}
+
+
 class Literal(str):
     pass
 
@@ -478,19 +489,23 @@ def render(rule_path: Path) -> dict[str, str]:
     if len(query) != 1:
         raise SystemExit(f"{rule_path.name}: expected one query, got {len(query)}")
     name = name_of(rule_path)
-    fps = "; ".join(str(f) for f in raw.get("falsepositives", []))
+    fps = "; ".join(str(f).rstrip(".") for f in raw.get("falsepositives", []))
+
+    def said(text) -> str:
+        return rule_text.named(rule_text.one_line(text), WORDS.get(category, {}))
+
     words = [str(t) for t in raw.get("tags", []) if not str(t).startswith("attack.")]
     words += [str(raw["logsource"].get("product", "")), "visi"]
     meta = {
         "metadata_details": {
-            "purpose": " ".join(f'{raw.get("description", raw["title"])} {READS.get(category, "")}'.split()),
+            "purpose": said(f'{rule_text.prose(raw.get("description", raw["title"]))} {READS.get(category, "")}'),
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",
-            "usecase_plus": " ".join(f"{tenant_status(name)} {tuning(raw)}Known false positives: {fps or 'none recorded'}. "
-                                     f"Source and test data: https://github.com/visiutrgv/visi-detections (sigma/{name}.yml, Sigma id {raw['id']}).".split()),
+            "usecase_plus": said(f"{tenant_status(name)} {tuning(raw)}Known false positives: {fps or 'none recorded'}. "
+                                     f"Source and test data: https://github.com/visiutrgv/visi-detections (sigma/{name}.yml, Sigma id {raw['id']})."),
             "severity": SEVERITY.get(str(raw.get("level", "medium")), "Medium"),
-            "expected_alert_scenario": " ".join(str(raw.get("x_expected_alert_scenario", raw["title"])).split()),
+            "expected_alert_scenario": said(raw.get("x_expected_alert_scenario", raw["title"])),
             "performance_impact": " ".join(str(raw.get("x_performance_impact", PERFORMANCE[category])).split()),
             "tags": [w for w in dict.fromkeys(words) if w],
             # every folder here is <name>-latest, as in ai-siem's other -latest detections

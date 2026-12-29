@@ -6,9 +6,9 @@ name: upstream submissions
 on:
   push:
     branches: [main]
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tests/command_lines/**, tools/upstream_build.py, tools/upstream_dupes.py, tools/upstream_sync.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tests/command_lines/**, tools/upstream_build.py, tools/upstream_dupes.py, tools/upstream_sync.py, tools/rule_text.py, tools/s1_convert.py, tools/s1_query_test.py, baseline/manifest.yml, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   pull_request:
-    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tests/command_lines/**, tools/upstream_build.py, tools/upstream_dupes.py, tools/upstream_sync.py, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
+    paths: [sigma/**, datasets/**, emulation/**, content/**, sentinelone/**, upstream/atomics/**, upstream/updates/**, upstream.yml, tests/command_lines/**, tools/upstream_build.py, tools/upstream_dupes.py, tools/upstream_sync.py, tools/rule_text.py, tools/s1_convert.py, tools/s1_query_test.py, baseline/manifest.yml, tools/elastic_convert.py, tools/elastic_test.py, tools/attack_v18.json, tools/attack_v20.json, tools/requirements-elastic.txt, .github/workflows/upstream.yml]
   schedule:
     - cron: "0 13 * * 2"
   workflow_dispatch:
@@ -61,7 +61,7 @@ jobs:
         run: |
           set -o pipefail
           python tools/upstream_build.py --out /tmp/upstream-ready --commit "$GITHUB_SHA" \
-            --dupes --cache /tmp/upstream --sigma-check /tmp/sigma --atomic-check /tmp/atomic --elastic-check /tmp/elastic --elastic-results /tmp/elastic.json | tee /tmp/list.txt
+            --dupes --cache /tmp/upstream --sigma-check /tmp/sigma --atomic-check /tmp/atomic --elastic-check /tmp/elastic --elastic-results /tmp/elastic.json --s1-check /tmp/ai-siem | tee /tmp/list.txt
           test -s /tmp/upstream-ready/manifest.json
           { echo '```'; cat /tmp/list.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Merged rules against what upstream has now (warning only)

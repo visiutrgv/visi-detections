@@ -13,6 +13,7 @@ and only after an officer approves one does TIP open that pull request.
     python tools/upstream_build.py --out /tmp/x --dupes --cache /tmp/upstream   # with the overlap check
     python tools/upstream_build.py --out /tmp/x --sigma-check /tmp/sigma        # with SigmaHQ's own validators
     python tools/upstream_build.py --out /tmp/x --atomic-check /tmp/atomic      # with Atomic Red Team's own checks
+    python tools/upstream_build.py --out /tmp/x --s1-check /tmp/ai-siem         # with SentinelOne's offline query tools
     python tools/upstream_build.py --out /tmp/x --elastic-check /tmp/elastic --elastic-results /tmp/elastic.json    # with Elastic's own tests (minutes)
 
 manifest.json: {"version": 1, "commit": ..., "submissions": [...]}. Each one:
@@ -76,9 +77,13 @@ import sys
 import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import cached_property
 from pathlib import Path
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rule_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO_URL = "https://github.com/visiutrgv/visi-detections"
@@ -156,6 +161,15 @@ def plain(text: str) -> str:
     return re.sub(r"@(?=\w)", "@\u200b", " ".join(str(text or "").split()))
 
 
+def plain_blocks(found: list[tuple[str, str]]) -> str:
+    """rule_text.markdown with plain() text."""
+    return rule_text.markdown([(kind, plain(x)) for kind, x in found])
+
+
+def count(n: int, thing: str) -> str:
+    return f"{n:,} {thing}{'' if n == 1 else 's'}"
+
+
 def techniques(sigma: dict) -> list[str]:
     return [str(t)[7:].upper() for t in sigma.get("tags") or [] if re.match(r"attack\.t\d{4}(\.\d{3})?$", str(t))]
 
@@ -179,6 +193,8 @@ class Rule:
         found = [root / "content" / named] if named else sorted((root / "content" / "detections").rglob(f"{name}.yml"))
         self.content = next((p for p in found if p.is_file()), None)
         self.s1 = root / "sentinelone" / f"{name}-latest"
+        # What the checks of this build said; build() sets them.
+        self.elastic_result, self.elastic_tested, self.sigma_tested, self.s1_tested, self.s1_problem = None, False, False, False, None
 
     @property
     def splunk_author(self) -> str:
@@ -200,37 +216,87 @@ class Rule:
     def matches(self) -> int:
         return sum(int(d.get("min_matches") or 1) for d in self.dataset.get("true_positive") or [])
 
+    @cached_property
+    def counts(self) -> dict | None:
+        """What the recordings and example command lines hold and what the rule matches there, counted now; None when they cannot be read.
+        CI holds the rule to the same data, but min_matches is only its lower limit, not what a reviewer will count."""
+        import s1_query_test as q
+
+        try:
+            category = q.st.rule_event_id(self.root / "sigma" / f"{self.name}.yml")
+            tree = q.et.ec.Query.expanded(q.SigmaRule.from_yaml(self.sigma_text).detection.parsed_condition[0].parsed)
+            out = {"files": {}}
+            for kind in ("true_positive", "benign"):
+                out[kind], out[kind + "_events"] = 0, 0
+                for d in self.dataset.get(kind) or []:
+                    path = self.root / "datasets" / self.name / d["path"]
+                    found = sum(k == category and q.sigma_matches(tree, e) for k, _, e in q.read_events(path))
+                    events = sum(1 for x in path.read_bytes().splitlines() if x.strip())
+                    out["files"][d["path"]] = {"matches": found, "events": events}
+                    out[kind] += found
+                    out[kind + "_events"] += events
+            lines = [want for _, want in q.et.rule_lines(self.root, self.name)] if category == q.PROCESS else []
+            out["lines"], out["lines_match"] = len(lines), sum(lines)
+            return out
+        except (q.CannotTest, q.st.UnsupportedLogsource, OSError, ValueError, KeyError):
+            return None
+
+    def normal_events(self) -> int:
+        """How many events of ordinary activity (baseline/) CI replays the rule over with no match; 0 when there are none or it may match some."""
+        manifest = read_yaml(self.root / "baseline" / "manifest.yml") or {}
+        if manifest.get("max_matches") != 0 or self.dataset.get("baseline") or self.category == "dns":
+            return 0
+        return sum(int(c.get("events") or 0) for c in manifest.get("chunks") or [] if c.get("format") == f"sysmon_{self.platform}")
+
+    def results(self) -> list[str]:
+        """What ran and what came of it. Commands, events and alerts are different numbers, so each is named."""
+        attacks, look_alikes, c = len(self.tests("true_positive")), len(self.tests("benign")), self.counts
+        if not c:
+            return [f"- {count(attacks, 'attack command')}: at least {count(self.matches(), 'matching event')}.",
+                    f"- {count(look_alikes, 'benign look-alike')}: no match."]
+        out = [f"- {count(attacks, 'attack command')}: {count(c['true_positive'], 'matching event')} among the {c['true_positive_events']:,} recorded."
+               + (" One command can start more than one process that matches." if c["true_positive"] > attacks else ""),
+               f"- {count(look_alikes, 'benign look-alike')}: {c['benign'] or 'none'} of the {c['benign_events']:,} events match."]
+        if c["lines"]:
+            out.append(f"- {count(c['lines'], 'example command line')}, not recorded: the {c['lines_match']} that should match do, the other {c['lines'] - c['lines_match']} don't.")
+        normal = self.normal_events()
+        if normal:
+            out.append(f"- {normal:,} events of ordinary activity on lab hosts: no match.")
+        return out
+
     def tested(self) -> str:
         out = [
-            f"The rule is maintained in {REPO_URL}. On every change its CI replays recorded logs from an isolated lab VM with no internet access: "
-            f"the attack recording must give at least {self.matches()} matches and the benign recording none.",
+            f"I tested the rule on logs from an isolated lab VM with no internet access. {REPO_URL} has all of them and tests the rule again on every change.",
             "",
-            "Attack scenarios recorded:",
+            *self.results(),
+            "",
+            "Attacks recorded:",
             *[f"- {t}" for t in self.tests("true_positive")],
             "",
             "Benign look-alikes recorded:",
             *[f"- {t}" for t in self.tests("benign")],
             "",
-            f"No malware was run. Programs are harmless stand-ins named like the real ones, and network endpoints are {self.endpoints()}."
-            if not self.sandbox_check() else
-            f"No malware was run on the recorder: programs are harmless stand-ins named like the real ones, and network endpoints are "
-            f"{self.endpoints()}.",
+            f"No malware ran on that VM. Programs are harmless stand-ins named like the real ones, and network endpoints are {self.endpoints()}.",
         ]
         sb = self.sandbox_check()
         if sb:
-            family = f" of the {sb['family']} family" if sb.get("family") else ""
+            family = f" {sb['family']}" if sb.get("family") else ""
             sample = f" (MalwareBazaar sha256 `{sb['sha256']}`)" if sb.get("sha256") else ""
-            out += ["", f"The rule was also checked against real malware: it matched {sb['matches']} of the {sb['events']} Sysmon events of a sample{family}{sample} "
-                        "and its child processes, recorded when it ran in VISI's isolated malware sandbox (no internet access), and none of that run's "
-                        f"other events. {self.sandbox_log(sb)}"]
+            out += ["", f"I also ran the rule over the Sysmon log of a real{family} sample{sample} in VISI's isolated malware sandbox: "
+                        f"it matched {sb['matches']} of {sb['events']:,} events. {self.sandbox_log(sb)}"]
         return "\n".join(out)
+
+    def limits(self) -> list[str]:
+        """What the rule does not find, as lines for a pull request."""
+        gaps = rule_text.parts(self.sigma.get("description"))["gaps"]
+        return ["What it misses:", "", *[f"- {plain(x)}" for x in gaps], ""] if gaps else []
 
     def sandbox_log(self, sb: dict) -> str:
         """Where the events the rule matched in the sandbox are, or that they are not published."""
         if not sb.get("path"):
-            return "That telemetry is not published."
-        return (f"The matched events are in {REPO_URL}/blob/main/datasets/{self.name}/{sb['path']}, with the sandbox's own names replaced; "
-                "the rest of that log is not published.")
+            return "That log is not published."
+        return (f"The matched events are in {REPO_URL}/blob/main/datasets/{self.name}/{sb['path']}, with the sandbox's own names replaced. "
+                "The rest of that log is not published.")
 
     def sandbox_check(self) -> dict | None:
         """datasets/<rule>/dataset.yml sandbox_check: the TIP range test also replayed the rule over the Sysmon telemetry of the real
@@ -253,7 +319,7 @@ class Rule:
                 "path": path if re.fullmatch(r"sandbox-[a-z0-9_-]+\.log", path) else None}
 
     def credit(self) -> str:
-        ai = " The rule was first drafted with Claude, an AI model, then tested on the lab range and approved by a person." if self.ai else ""
+        ai = " Claude, an AI model, wrote the first draft of the rule. A person reviewed and approved it." if self.ai else ""
         return f"Prepared by VISI's detection tooling.{ai}"
 
 
@@ -306,7 +372,7 @@ def attack_data(r: Rule) -> Submission:
         s.blocked.append("the rule has no ATT&CK technique, and attack_data files datasets by technique")
     folder = attack_data_dir(r)
     env, env_text = ENVIRONMENTS[r.platform]
-    sets, base = [], r.root / "datasets" / r.name
+    sets, taken, base = [], [], r.root / "datasets" / r.name
     logs = [(d["path"], d.get("sourcetype"), d.get("source")) for d in r.dataset.get("true_positive") or []]
     if r.category == "dns":
         s.blocked.append("Splunk has no source type for the recorder's DNS query log")
@@ -326,9 +392,13 @@ def attack_data(r: Rule) -> Submission:
         stem = name.removeprefix("tp-").removesuffix(".log")
         stem = "linux_auditd" if stem == "auditd" else stem
         sets.append({"name": stem, "path": f"/{folder}/{stem}.log", "sourcetype": sourcetype, "source": source})
+        taken.append(name)
         s.add(f"{folder}/{stem}.log", data, "lfs")
     if not sets:
         s.blocked.append("there is no attack recording to offer")
+    if not r.content:
+        # Splunk's reviewers want a dataset with its detection, and related ones in one pull request.
+        s.blocked.append("there is no Splunk version of this rule yet (content/detections/), and a dataset is offered with its detection")
     meta = {
         "author": r.splunk_author,
         "id": str(uuid.uuid5(NAMESPACE, f"attack_data/{r.name}")),
@@ -341,15 +411,17 @@ def attack_data(r: Rule) -> Submission:
     }
     s.add(f"{folder}/{r.name}.yml", dump(meta))
     s.add(f"environments/{env}.md", env_text, "add_if_missing")
+    files = (r.counts or {}).get("files") or {}
+    told = [{**x, "held": f", {files[n]['events']:,} events, {files[n]['matches']} of which my Sigma rule matches" if n in files else ""} for x, n in zip(sets, taken)]
     s.body = "\n".join([
         f"Adds `{folder}/`, the test data for a detection we will offer to security_content: **{r.title}** ({', '.join(r.attack)}).",
         "",
-        *[f"- `{x['name']}.log`: sourcetype `{x['sourcetype']}`, source `{x['source']}`" for x in sets],
+        *[f"- `{x['name']}.log`: sourcetype `{x['sourcetype']}`, source `{x['source']}`{x['held']}" for x in told],
         "",
-        "Attack scenarios recorded:",
+        "Attacks recorded:",
         *[f"- {t}" for t in r.tests("true_positive")],
         "",
-        f"No malware was run. Programs are harmless stand-ins named like the real ones, network endpoints are {r.endpoints()}, and the lab VM had no internet access. "
+        f"No malware ran on the VM. Programs are harmless stand-ins named like the real ones, network endpoints are {r.endpoints()}, and the VM had no internet access. "
         "The logs cover the whole recording window, so the VM's own background events are in them too.",
         "",
         f"`environments/{env}.md` describes the VM. The `.log` files are stored with Git LFS.",
@@ -475,6 +547,8 @@ def ai_siem(r: Rule) -> Submission:
           "Converted from a Sigma rule that is tested against recorded attack and benign data.\n", "changelog")
     tenant = r.dataset.get("s1_tenant_test") or {}
     ran = tenant.get("result") == "pass"
+    if r.s1_problem:
+        s.blocked.append(r.s1_problem)
     if tenant and not ran:
         s.blocked.append("the query failed its test on a SentinelOne tenant")
     s.body = "\n".join([
@@ -504,9 +578,13 @@ def ai_siem(r: Rule) -> Submission:
         "",
         (f"The query was run on a SentinelOne tenant ({', '.join(x for x in (plain(tenant.get('agent_version')) and 'agent ' + plain(tenant.get('agent_version')), tenant.get('by'), str(tenant.get('date'))) if x)}) and passed. "
          + " ".join(str(tenant.get("notes") or "").split())).strip() if ran
-        else "**The converted query has not been run on a SentinelOne tenant.** What is tested is the Sigma rule it is converted from.",
+        else "**The converted query has not been run on a SentinelOne tenant.**",
         "",
+        *([f"I ran the converted query offline, through `pq_lint.py` (no errors) and `dl_replay.py fixtures` from this repo. On the lab recordings{' and example command lines' if (r.counts or {}).get('lines') else ''} below "
+           "it matches the same events as the Sigma rule. The events are Sysmon's under SentinelOne's field names, so this does not show how an agent fills the fields.", ""] if r.s1_tested else []),
         r.tested(),
+        "",
+        "These numbers are matching events, not alerts: SentinelOne groups real-time alerts by storyline.",
         "",
         r.credit(),
     ])
@@ -588,38 +666,89 @@ def sigmahq(r: Rule) -> Submission:
         stem = stem.removeprefix("dns_")  # net_dns_ already says it
     if r.category == "registry_set":
         stem = stem.removeprefix("registry_")  # so does registry_set_
-    doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_")}
+    # A new file there has one date, and its description only says what the rule finds: the gaps and tuning are in the pull request.
+    doc = {k: copy.deepcopy(v) for k, v in r.sigma.items() if not str(k).startswith("x_") and k != "modified"}
     text = r.sigma_text
     # Take our own keys out as text, so the author's layout and comments stay.
     text = re.sub(r"(?m)^x_[a-z0-9_]+:.*\n(?:[ \t]+.*\n|\n(?=[ \t]))*", "", text if text.endswith("\n") else text + "\n")
-    if yaml.safe_load(text) != doc:
+    text = rule_text.without(re.sub(r"(?m)^modified:.*\n", "", text))
+    cut = yaml.safe_load(text)
+    if str(doc.get("description") or "").startswith(str(cut.get("description") or "").rstrip()) and cut.get("description"):
+        doc["description"] = cut["description"]
+    if cut != doc:
         s.blocked.append("the rule's VISI-only keys could not be removed cleanly")
     laid_out = sigmahq_layout(text)
     if laid_out is None:
         s.blocked.append("the rule could not be laid out the way SigmaHQ wants without changing it")
     s.add(f"{where}/{prefix}_{stem}.yml", laid_out or text)
-    s.body = "\n".join([
-        "### Summary of the Pull Request",
+    about = rule_text.parts(r.sigma.get("description"))
+    summary = "\n".join([
+        plain_blocks(about["about"]),
         "",
-        plain(r.sigma.get("description")),
-        "",
+        *r.limits(),
+        *([f"Tuning: {plain(about['tuning'])}", ""] if about["tuning"] else []),
         r.tested(),
         "",
-        "### Changelog",
-        "",
-        f"new: {r.title}",
-        "",
-        "### Example Log Event",
-        "",
-        "### Fixed Issues",
-        "",
-        "### SigmaHQ Rule Creation Conventions",
-        "",
-        "- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)",
-        "",
+        *(["Your yamllint settings, `tests/test_rules.py`, `tests/test_logsource.py` and `sigma check` pass on this file.", ""] if r.sigma_tested else []),
         r.credit(),
     ])
+    s.body = SIGMA_BODY.replace("{summary}", summary).replace("{changelog}", f"new: {r.title}")
     return s
+
+
+# SigmaHQ's template with every comment, as it asks for ("please do not delete any section, comment or the content of the template").
+SIGMA_BODY = """<!--
+Thanks for your contribution. Please make sure to fill the contents of this template with the necessary information to ease and speed up the review process.
+
+!!! PLEASE DO NOT DELETE ANY SECTION, COMMENT OR THE CONTENT OF THE TEMPLATE. !!!
+-->
+
+### Summary of the Pull Request
+
+<!--
+**Please note that this section is required and must be filled**
+A short summary of your pull request.
+-->
+
+{summary}
+
+### Changelog
+
+<!--
+** Don't remove this comment **
+You need to add one line for every changed file of the PR and prefix one of the following tags:
+new:\t<title>
+update:\t<title> - <optional comment>
+fix:\t<title> - <optional comment>
+remove:\t<title> - <optional comment>
+chore: for non-detection related changes (e.g. dates/titles) and changes on workflow
+
+e.g.
+new: Brute-Force Attacks on Azure Admin Account
+update: Suspicious Microsoft Office Child Process - add MSPUB.EXE
+fix: Malware User Agent - remove legitimate Firefox UA
+chore: workflow - update checkout version
+remove: Suspicious Office Execution - deprecated in favour of 8f922766-a1d3-4b57-9966-b27de37fddd2
+-->
+
+{changelog}
+
+### Example Log Event
+
+<!--
+Fill this in case of false positive fixes
+-->
+
+### Fixed Issues
+
+<!--
+Link the fixed issues here, in case your commit fixes issues with rules or code
+-->
+
+### SigmaHQ Rule Creation Conventions
+
+- If your PR adds new rules, please consider following and applying these [conventions](https://github.com/SigmaHQ/sigma-specification/blob/main/sigmahq/)
+"""
 
 
 ATOMIC_FILE = re.compile(r"^atomics/(T\d{4}(?:\.\d{3})?)/\1\.yaml$")
@@ -720,35 +849,53 @@ def elastic(r: Rule) -> Submission:
         s.blocked.append("Elastic's own tests were not run on it for this build")
     sources = ec.PLATFORMS[r.platform]["sources"]
     system = {"linux": "Linux", "windows": "Windows"}[r.platform]
+    c, matched, benign = r.counts or {}, run.get("true_positive", 0), run.get("benign") or "none"
+    first = plain(ec.said(re.sub(r"^Detects\b", "It identifies", ec.sentence(r.sigma.get("description")))))
+    gaps = [ec.said(x) for x in rule_text.parts(r.sigma.get("description"))["gaps"]]
     s.body = "\n".join([
         "# Pull Request",
         "",
-        "*Issue link(s)*: none, this is a new rule.",
+        "*Issue link(s)*: none, I didn't open an issue for this.",
         "",
         "## Summary - What I changed",
         "",
-        f"I added a {system} rule, **{r.title}** (`{path}`, {', '.join(r.attack)}). {plain(ec.sentence(r.sigma.get('description')))}",
+        f"I added a {system} rule, **{r.title}** (`{path}`, {', '.join(r.attack)}). {first}",
         "",
         f"- It is an EQL rule on process start events from {', '.join(sources[:-1])} and {sources[-1]}.",
         f"- I converted it from my Sigma rule, [`sigma/{r.name}.yml`]({REPO_URL}/blob/main/sigma/{r.name}.yml).",
-        "- The false positives I know of are in the rule.",
+        f"- The false positives I know of{' and what the rule misses' if gaps else ''} are in the rule.",
         "",
         "## How To Test",
         "",
-        f"I ran the query in Elasticsearch on logs I recorded on a lab VM. The attack recording gives {run.get('true_positive', 0)} matches and the benign one gives {run.get('benign') or 'none'}. "
-        f"Both are in [`datasets/{r.name}`]({REPO_URL}/tree/main/datasets/{r.name}).",
+        f"I ran the query in Elasticsearch{' ' + run['version'] if run.get('version') else ''} on logs I recorded on a lab VM:",
         "",
-        "The logs are Sysmon events mapped to ECS fields. " + ("Sysmon has no argument list, so `process.args` is the command line split at spaces. " if "process.args" in ec.query_of(text) else "")
-        + "**I have not run the rule on Elastic Defend data.** Your unit tests find no problem in the rule.",
+        f"- {count(len(r.tests('true_positive')), 'attack command')}: {count(matched, 'matching event')}."
+        + (" One command can start more than one process that matches, so one action can raise more than one alert." if matched > len(r.tests("true_positive")) else ""),
+        f"- {count(len(r.tests('benign')), 'benign look-alike')}: {benign} of the events match.",
+        *([f"- {count(c['lines'], 'example command line')}, not recorded: the {c['lines_match']} that should match do, the other {c['lines'] - c['lines_match']} don't."] if c.get("lines") else []),
+        "",
+        f"The logs are in [`datasets/{r.name}`]({REPO_URL}/tree/main/datasets/{r.name}). They are Sysmon events mapped to ECS fields. "
+        + ("Sysmon has no argument list, so `process.args` is the command line split at spaces. " if "process.args" in ec.query_of(text) else "")
+        + "**I have not run the rule on Elastic Defend data.**",
+        "",
+        "I ran `validate-rule` and your unit tests that read the rules on a copy of this repository with the file added, and they pass.",
         "",
         "Attacks in the recording:",
         "",
         *[f"- {t}" for t in r.tests("true_positive")],
         "",
+        "Benign look-alikes:",
+        "",
+        *[f"- {t}" for t in r.tests("benign")],
+        "",
         "## Checklist",
         "",
+        # every item of their template stays, ticked or with the reason it is not
         "- [ ] Added a label for the type of pr: I can't set labels, `Rule: New` fits",
-        "- [x] Secret and sensitive material has been managed correctly",
+        "- [ ] Added the `meta:rapid-merge` label if planning to merge within 24 hours: not planned",
+        "- [x] Secret and sensitive material has been managed correctly: the rule has only generic paths and names",
+        "- [ ] Automated testing was updated or added to match the most common scenarios: not applicable, a new rule needs no new test here",
+        "- [x] Documentation and comments were added for features that require explanation: the investigation guide",
         "",
         "## Contributor checklist",
         "",
@@ -801,10 +948,6 @@ def read_bundles(root: Path, names: set[str]) -> list[Bundle]:
         if why:
             raise SystemExit(f"upstream.yml, bundle {b.name or '(no name)'}: {'; '.join(why)}")
     return found
-
-
-def count(n: int, thing: str) -> str:
-    return f"{n} {thing}{'' if n == 1 else 's'}"
 
 
 def bundle_credit(drafted: list[str]) -> str:
@@ -991,7 +1134,8 @@ def sigma_tests(out: Path, entry: dict, clone: Path) -> str | None:
                 shutil.copyfile(out / f["src"], dest)
         env = {**os.environ, "PYTHONUTF8": "1"}
         for name, command in (("yamllint", ["-m", "yamllint", "--strict", "-f", "parsable", "-c", str(clone / ".yamllint"), "."]),
-                              ("rule tests", [str(clone / "tests" / "test_rules.py")])):
+                              ("rule tests", [str(clone / "tests" / "test_rules.py")]),
+                              ("log source tests", [str(clone / "tests" / "test_logsource.py")])):
             p = subprocess.run([sys.executable, *command], cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if p.returncode:
                 said = [x.strip() for x in (p.stdout + p.stderr).splitlines()]
@@ -1124,11 +1268,32 @@ def elastic_check(out: Path, entries: list[dict], clone: Path) -> dict[str, str]
     return problems
 
 
+def s1_check(root: Path, rules: list[Rule], folder: Path) -> None:
+    """Each SentinelOne query through tools/s1_query_test.py, which runs SentinelOne's own offline tools (cloned into folder)."""
+    import s1_query_test as q
+
+    q.fetch(folder)
+    tools, known = q.Tools(folder), q.load_known(root)
+    for r in rules:
+        if not (r.s1 / f"{r.name}.conf").is_file():
+            continue
+        try:
+            problems, _, counts = q.check(root, r.name, tools, known.get(r.name) or [])
+            print(f"SentinelOne's offline tools, {r.name}: {counts['attack']} attack and {counts['benign']} benign matches, {counts['lines']} command lines, {len(problems)} problems")
+        except (q.CannotTest, q.st.UnsupportedLogsource) as e:
+            problems = [str(e)]
+        r.s1_tested = not problems
+        r.s1_problem = f"its query fails tools/s1_query_test.py: {plain('; '.join(problems))[:300]}" if problems else None
+
+
 def build(root: Path, out: Path, *, commit: str = "", dupes: Path | None = None, sigma_clone: Path | None = None,
-          atomic_clone: Path | None = None, elastic_clone: Path | None = None, elastic_results: dict | None = None) -> dict:
+          atomic_clone: Path | None = None, elastic_clone: Path | None = None, elastic_results: dict | None = None, s1_tools: Path | None = None) -> dict:
     rules = [Rule(root, p.stem) for p in sorted((root / "sigma").glob("*.yml"))]
     for r in rules:
         r.elastic_result, r.elastic_tested = (elastic_results or {}).get(r.name), bool(elastic_clone)
+        r.sigma_tested = bool(sigma_clone)  # a file those checks reject is blocked, so its text is never sent
+    if s1_tools:
+        s1_check(root, rules, s1_tools)
     if out.exists() and any(out.iterdir()):
         raise SystemExit(f"{out} is not empty")
     out.mkdir(parents=True, exist_ok=True)
@@ -1188,11 +1353,12 @@ def main() -> int:
     ap.add_argument("--cache", type=Path, default=Path.home() / ".cache" / "visi-upstream")
     ap.add_argument("--sigma-check", type=Path, help="a SigmaHQ/sigma checkout whose validator settings, yamllint settings and rule tests to run")
     ap.add_argument("--atomic-check", type=Path, help="a redcanaryco/atomic-red-team checkout whose own checks to run")
+    ap.add_argument("--s1-check", type=Path, help="a folder for SentinelOne's offline tools (tools/s1_query_test.py clones them), to run every SentinelOne query")
     ap.add_argument("--elastic-check", type=Path, help="an elastic/detection-rules checkout (its .venv, or this Python, has its packages) whose own tests to run")
     ap.add_argument("--elastic-results", type=Path, help="what tools/elastic_test.py --results wrote; without it no Elastic submission is ready")
     args = ap.parse_args()
     results = json.loads(args.elastic_results.read_text(encoding="utf-8")) if args.elastic_results else None
-    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check, elastic_clone=args.elastic_check, elastic_results=results)
+    m = build(args.root, args.out, commit=args.commit, dupes=args.cache if args.dupes else None, sigma_clone=args.sigma_check, atomic_clone=args.atomic_check, elastic_clone=args.elastic_check, elastic_results=results, s1_tools=args.s1_check)
     for x in m["submissions"]:
         print(f"{x['id']:<62} {x['url'] or ('blocked: ' + '; '.join(x['blocked']) if x['blocked'] else 'ready')}")
         if x["url"] and x.get("rules") and x["blocked"]:

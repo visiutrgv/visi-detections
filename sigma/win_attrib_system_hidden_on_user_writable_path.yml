@@ -1,29 +1,28 @@
-title: Windows Attrib Setting System and Hidden Attributes on a User-Writable Path (DarkComet-Style)
+title: Potential System and Hidden Attributes Set by Attrib in User-Writable Folder
 id: ddc8d9f9-5469-4f91-a011-e2b175150efe
 status: experimental
 description: |
-  Detects attrib.exe setting both the system (+s) and hidden (+h) attributes on a path in a
-  user-writable folder (AppData, Temp, Users\Public, ProgramData, Documents, Downloads, Desktop).
-  The rule also matches cmd.exe when its command line runs attrib (cmd /c or cmd /k), so one
-  action usually gives two matching events: cmd.exe and attrib.exe.
-  The DarkComet sample in VISI's sandbox ran cmd.exe /k attrib with +s +h on its own dropped
-  executable in the user's Temp folder, then the same command on the Temp folder itself.
+  Detects attrib.exe, or cmd.exe with attrib in its command line, setting both the system (+s) and hidden (+h) attributes on a path in an AppData, Temp, ProgramData, Documents, Downloads, Desktop or Users\Public folder.
+  The folders themselves count as targets too, and slashes may lean either way. One action run through cmd /c or cmd /k usually gives two matching events, one for cmd.exe and one for attrib.exe.
+  Explorer does not show files with both attributes unless the user turns off the hiding of protected operating system files.
+  A DarkComet sample ran cmd.exe /k attrib with +s +h on its own executable in the user's Temp folder, and on the Temp folder itself, in VISI's malware sandbox.
+  Commands whose target is a path that ends in \desktop.ini are left out, because Explorer folder customization sets these attributes on it.
   Not covered:
-  - the attrib.exe event of a relative target after a change of folder, because it names no user path. A cmd.exe line that also has the folder in full, as in cd /d C:\Users\Public && attrib, still matches, but not one with a variable such as %TEMP%;
-  - paths written with forward slashes, which attrib accepts;
+  - a relative target after a change of folder, because the attrib.exe event then names no folder; a cmd.exe line that also has the folder in full, as in cd /d C:\Users\Public && attrib, still matches, but not one with only a variable such as %TEMP%;
+  - 8.3 short names of the listed folders, such as C:\PROGRA~3 for ProgramData or DOWNLO~1 for Downloads;
   - attrib.exe copied under another name;
-  - attributes set through PowerShell or by the SetFileAttributes API;
+  - attributes set through PowerShell or the SetFileAttributes API;
   - +h without +s;
-  - targets outside the listed folders.
-  The folders themselves count as targets too. Paths containing \desktop.ini are filtered, because Explorer folder customization uses them.
-  Tuning: exclude a known installer by its exact command line or parent image, never by a
-  user-writable folder. The rule fires per event; counting hits needs a scheduled or
-  correlation rule.
+  - targets outside the listed folders;
+  - a malicious file named exactly desktop.ini, and a cmd.exe line that hides a desktop.ini and another file, where only the attrib.exe event of the other file matches.
+  Tuning: exclude a known installer by its exact CommandLine or ParentImage, never by a user-writable folder.
 references:
-  - https://visiutrgv.org/research/sandbox/
+  - https://visiutrgv.org/research/sandbox/e62b248d1dab0ee19cc57182864ad1d7bf0e34aef9dc5a3db525dbdbeb91da0d/
+  - https://any.run/cybersecurity-blog/darkcomet-rat-technical-analysis/
+  - https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/attrib
 author: Damian Villarreal (VISI)
 date: 2026-12-26
-modified: 2026-12-28
+modified: 2026-12-29
 tags:
   - attack.stealth
   - attack.t1564.001
@@ -43,27 +42,23 @@ detection:
       - '+s'
       - '+h'
   selection_path:
-    CommandLine|contains:
-      - '\AppData\'
-      - '\Temp\'
-      - '\Users\Public'
-      - '\ProgramData\'
-      - '\Documents\'
-      - '\Downloads\'
-      - '\Desktop\'
-  selection_folder:
-    CommandLine|re|i: '\\(AppData|Temp|ProgramData|Documents|Downloads|Desktop)(["&|)<>]|\s+([-+][a-z]([^a-z]|$)|/[a-z]|[0-9]?[<>]|[&|)])|\s*$)'
-  filter_desktop_ini:
-    CommandLine|contains: '\desktop.ini'
-  condition: (selection_attrib or selection_cmd) and selection_flags and (selection_path or selection_folder) and not filter_desktop_ini
+    CommandLine|re|i: '[\\/](Users[\\/]Public|(AppData|Temp|ProgramData|Documents|Downloads|Desktop)([\\/"&|)<>]|\s+([-+][a-z]([^a-z]|$)|/[a-z]|[0-9]?[<>]|[&|)])|\s*$))'
+  filter_main_desktop_ini:
+    CommandLine|re|i: '[\\/]desktop\.ini"*(\s+[-+/][a-z])*\s*$'
+  filter_main_desktop_ini_cmd:
+    Image|endswith: '\cmd.exe'
+    CommandLine|re|i: '[\\/]desktop\.ini"*(\s+[-+/][a-z])*\s*(["&|)<>]|[0-9][<>])'
+  condition: (selection_attrib or selection_cmd) and selection_flags and selection_path and not 1 of filter_main_*
 falsepositives:
-  - A folder elsewhere whose name starts with one of these words and an &, such as D:\Shares\Downloads & Drivers
-  - Installers or updaters that hide their own state folder under ProgramData or AppData with attrib +s +h; exclude the exact command line or parent image
+  - Installers or updaters that hide their own state folder under ProgramData or AppData with attrib +s +h; exclude the exact CommandLine or ParentImage
   - Admin scripts that hide a marker file in a user profile
-  - A cmd.exe line that only mentions attrib +s +h with a user path as text (for example cmd /c echo)
+  - A folder with one of these names anywhere else, on any drive or share, such as D:\Data\Documents
+  - A folder elsewhere whose name starts with one of these words and an &, such as D:\Shares\Downloads & Drivers
+  - Folder customization through cd, as in cmd /c cd /d C:\Users\j\Documents && attrib +s +h desktop.ini, because the target then has no path
+  - A cmd.exe line that only mentions attrib +s +h with such a path as text (for example cmd /c echo)
 level: medium
-x_expected_alert_scenario: A process marked a file or folder in a user-writable location as both system and hidden with attrib, as DarkComet does to hide its dropped copy and the Temp folder.
-x_performance_impact: Low - substring matching and one short regex on the process command line.
+x_expected_alert_scenario: A process ran attrib to mark a file or folder in one of the listed folders as both system and hidden, which keeps it out of view in Explorer. Check what the target is and which program started the command.
+x_performance_impact: Low - the image name and substrings are checked together with three short regexes on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian

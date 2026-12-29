@@ -44,3 +44,5 @@ s1_tenant_test:
     batch file did not match. Over the 30 days before the test the query matched nothing in
     about 954,000 Windows process events. The query changed after the test and has not run on a
     tenant since: quoted options and values, and a colon before the value, now match too.
+    On 2026-12-29 the en dash, em dash and horizontal bar before create were removed, because
+    schtasks.exe refuses them.
