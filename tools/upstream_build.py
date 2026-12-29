@@ -319,8 +319,10 @@ class Rule:
                 "path": path if re.fullmatch(r"sandbox-[a-z0-9_-]+\.log", path) else None}
 
     def credit(self) -> str:
-        ai = " Claude, an AI model, wrote the first draft of the rule. A person reviewed and approved it." if self.ai else ""
-        return f"Prepared by VISI's detection tooling.{ai}"
+        """Always names the AI help: Claude helps with every rule here, whoever wrote the first draft."""
+        return "Prepared by VISI's detection tooling. " + (
+            "Claude, an AI model, wrote the first draft of the rule. A person reviewed and approved it." if self.ai
+            else "I used Claude, an AI model, to help write and test this.")
 
 
 class Submission:
@@ -900,7 +902,7 @@ def elastic(r: Rule) -> Submission:
         "## Contributor checklist",
         "",
         "- Have you signed the [contributor license agreement](https://www.elastic.co/contributor-agreement)? Yes",
-        "- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes",
+        "- Have you followed the [contributor guidelines](https://github.com/elastic/detection-rules/blob/main/CONTRIBUTING.md)? Yes, except that I didn't open an issue first",
         "",
         r.credit(),
     ])
@@ -950,10 +952,9 @@ def read_bundles(root: Path, names: set[str]) -> list[Bundle]:
     return found
 
 
-def bundle_credit(drafted: list[str]) -> str:
-    """One sentence for all: naming only the drafted ones would say that no AI helped with the others."""
-    return "Prepared by VISI's detection tooling." + (
-        " I wrote these with help from Claude, an AI model, and tested them on lab recordings." if drafted else "")
+# One sentence for all rules of a bundle, whoever wrote the first drafts.
+BUNDLE_CREDIT = ("Prepared by VISI's detection tooling. I wrote these with help from Claude, an AI model, "
+                 "and tested them on lab recordings.")
 
 
 def attack_data_bundle(b: Bundle, parts: list[Submission], twin: Bundle | None) -> str:
@@ -981,12 +982,12 @@ def attack_data_bundle(b: Bundle, parts: list[Submission], twin: Bundle | None) 
         f"- {' and '.join(places)} describe{'s' if len(places) == 1 else ''} the lab.",
         "- The `.log` files are stored with Git LFS.",
         "",
-        bundle_credit([f"the {p.rule.name} rule" for p in parts if p.rule.ai]),
+        BUNDLE_CREDIT,
     ])
 
 
 def security_content_bundle(b: Bundle, parts: list[Submission], twin: Bundle | None) -> str:
-    lines, sandbox, drafted = [], [], []
+    lines, sandbox = [], []
     for p in parts:
         r = p.rule
         if not p.files:
@@ -998,8 +999,6 @@ def security_content_bundle(b: Bundle, parts: list[Submission], twin: Bundle | N
             f"- **{plain(doc.get('name'))}** (`{path}`), {doc.get('type')}, {', '.join(doc.get('mitre_attack_id') or [])}. {about}",
             f"  - Recorded: {count(len(r.tests('true_positive')), 'attack')} (at least {count(r.matches(), 'matching event')}) and {count(len(r.tests('benign')), 'benign look-alike')} (none).",
         ]
-        if r.ai:
-            drafted.append(plain(doc.get("name")))
         sb = r.sandbox_check()
         if sb:
             sandbox.append(f"- {plain(doc.get('name'))} was also checked against a real{' ' + sb['family'] if sb['family'] else ''} sample"
@@ -1032,7 +1031,7 @@ def security_content_bundle(b: Bundle, parts: list[Submission], twin: Bundle | N
         f"- [{' ' if unchecked else 'x'}] Verified references match analytic.",
         "- [ ] Confirm updates to lookups are handled properly. (Not applicable: no lookups.)",
         "",
-        bundle_credit(drafted),
+        BUNDLE_CREDIT,
     ])
 
 

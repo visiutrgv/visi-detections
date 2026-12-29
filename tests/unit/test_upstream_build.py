@@ -274,6 +274,10 @@ class Changed(unittest.TestCase):
         self.edit(f"sigma/{XMRIG}.yml", "level: high", "level: medium")
         self.assertNotEqual(before["sigma"]["sha256"], self.build("sigma")["sigma"]["sha256"])
 
+    def test_every_text_names_the_ai_help(self):
+        for sid, x in self.build().items():
+            self.assertIn("Claude", x["body"], sid)
+
     def test_ai_drafted_rules_say_so_and_mentions_are_broken(self):
         p = self.root / "sigma" / f"{XMRIG}.yml"
         p.write_text(re.sub(r"(?m)^description: \|\n", "description: |\n    Thanks @octocat.\n", p.read_text(encoding="utf-8")) + "x_visi_ai_drafted: true\n", encoding="utf-8", newline="\n")
@@ -596,6 +600,8 @@ class Bundled(unittest.TestCase):
     def test_single_submissions_stay_as_they_are(self):
         alone, with_bundle = self.build([]), self.build()
         self.assertEqual(set(with_bundle) - set(alone), {"security_content/two_rules", "attack_data/two_rules"})
+        for sid in set(with_bundle) - set(alone):
+            self.assertIn("with help from Claude", with_bundle[sid]["body"], sid)
         for sid, x in alone.items():
             self.assertEqual(x["blocked"], [])
             self.assertEqual({**with_bundle[sid], "blocked": []}, x)
