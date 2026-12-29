@@ -23,8 +23,8 @@ For each sentinelone/<rule>-latest/<rule>.conf:
   it; a value of a contains, startswith or endswith with its first or last character
   missing, where the text may go on (" -u" for " -u "); each tested field with a letter
   more or in capitals, and another program name that ends the same; the other system and
-  another type of event (a deleted registry value, a changed file), which must never match;
-  a new registry value and a changed one, which must both match
+  another type of event (a deleted registry value, a deleted file), which must never match;
+  a new and a changed registry value, and a new, a changed and a renamed file, which must all match
 
 Two differences in upper and lower case are in every conversion. A probe that differs
 only by them is not a failure, but how many do is printed on every run:
@@ -110,7 +110,7 @@ NAMES = {
 KIND = {PROCESS: {"event.category": "process", "event.type": "Process Creation"}, NETWORK: {"event.category": "ip"},
         DNS: {"event.category": "dns"}, st.DNS_LOG: {"event.category": "dns"},
         REGISTRY: {"event.category": "registry", "event.type": "Registry Value Modified"}, FILE: {"event.category": "file", "event.type": "File Creation"}}
-# Sysmon's event 13 is two types there and its event 11 is two; a file renamed into place, which Sysmon does not
+# Sysmon's event 13 is two types there and its event 11 may be two; a file renamed into place, which Sysmon does not
 # log, is a third. A rule must match all of them
 SAME_KINDS = {REGISTRY: [{"event.type": "Registry Value Create"}], FILE: [{"event.type": "File Modification"}, {"event.type": "File Rename"}]}
 # What no rule of the category may match; the backend's own network filter also takes dns and url events, and its

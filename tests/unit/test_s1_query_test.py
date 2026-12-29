@@ -326,9 +326,12 @@ class BravePaths(unittest.TestCase):
     BRAVE = ("C:\\Windows\\SystemTemp\\GUM5C2F.tmp\\BraveUpdate.exe", "C:\\Program Files (x86)\\BraveSoftware\\Temp\\GUM442A.tmp\\BraveUpdate.exe",
              "C:\\Users\\a\\AppData\\Local\\Temp\\GUMF79E.tmp\\BraveUpdate.exe", "C:\\Program Files (x86)\\BraveSoftware\\Update\\1.3.361.151\\BraveUpdate.exe",
              "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\Update\\BraveUpdate.exe", "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
-             "C:\\Users\\a\\Downloads\\BraveBrowserSetup-BRV001.exe")
+             "C:\\Users\\a\\Downloads\\BraveBrowserSetup-BRV001.exe",
+             # a Remote Desktop session has its own folder in Temp, and Windows ignores case
+             "C:\\Users\\a\\AppData\\Local\\Temp\\2\\GUM5C2F.tmp\\BraveUpdate.exe", "C:\\WINDOWS\\TEMP\\gum5c2f.tmp\\BRAVEUPDATE.EXE")
     OTHERS = ("C:\\Users\\a\\AppData\\Roaming\\upd\\BraveUpdate.exe", "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\BraveSetup.exe", "C:\\ProgramData\\x\\braveupdate.EXE",
-              "C:\\Users\\a\\AppData\\Local\\Temp\\BraveUpdate.exe", "C:\\Windows\\SystemTemp\\BraveUpdate.exe", "C:\\Users\\a\\NotTemp\\GUM1A2B.tmp\\BraveUpdate.exe")
+              "C:\\Users\\a\\AppData\\Local\\Temp\\BraveUpdate.exe", "C:\\Windows\\SystemTemp\\BraveUpdate.exe", "C:\\Users\\a\\NotTemp\\GUM1A2B.tmp\\BraveUpdate.exe",
+              "C:\\Users\\a\\AppData\\Local\\Temp\\x\\GUM1A2B.tmp\\BraveUpdate.exe", "C:\\Users\\a\\appdata\\local\\bravesoftware\\update.EXE")
 
     def test_only_the_others_match(self):
         path = ROOT / "sigma" / f"{self.RULE}.yml"

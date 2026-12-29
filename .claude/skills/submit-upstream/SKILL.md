@@ -31,11 +31,14 @@ A few well-tested submissions beat many. Before offering a rule, all of these ar
 - `rule_check.py` has no errors, and each lesson that applies has been followed. We once
   repeated a mistake in two pull requests eight minutes after fixing it in a third.
 - Nothing upstream already does it. If something nearly does, offer an improvement to that.
-- The converted query was tested, not only the Sigma rule, and follows the target's own conversion guide
-  (ai-siem: `plugins/s1-secops-skills/skills/powerquery/references/sigma-conversion.md`).
+- The converted query was tested, not only the Sigma rule, and follows the target's own conversion guide,
+  except for the differences listed in its reference file (ai-siem: [references/ai-siem.md](references/ai-siem.md)).
+- The title, alert scenario and description say what each branch tests, no more. Ours once promised a file name
+  that no branch looked for.
 - A filter for a real product covers every folder its installer uses. Read the product's source or an install, not
-  a guess: Brave's also unpacks to `Windows\SystemTemp`, which our first filter missed.
-- Each reference was opened and shows this behavior. If none does, hold the rule back: `upstream_hold`
+  a guess: Brave's also unpacks to `Windows\SystemTemp` and, in a Remote Desktop session, `Temp\<number>`, which
+  our first filter missed. On Windows a path regex is `re|i`.
+- Each reference was opened and shows this behavior itself, not a list that links to it. If none does, hold the rule back: `upstream_hold`
   in `dataset.yml`, `{target: reason}`, until the owner decides.
 - Known gaps are written down. Reviewers trust "not tested on X" more than silence.
 

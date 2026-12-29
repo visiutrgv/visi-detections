@@ -15,7 +15,7 @@ Each rule is a folder in the layout of
 ## What is converted
 
 Process rules (Linux and Windows), network connection rules (Linux and
-Windows), DNS query rules, registry value rules and file creation rules (Windows),
+Windows), DNS query rules, registry value rules and file rules (Windows),
 with the product in lowercase. Any other log source fails, as does a
 rule on one of the last four that tests a field with no SentinelOne mapping
 (`Protocol`, `DestinationHostname`, `SourceIp`, `ProcessGuid`, `QueryStatus`,
@@ -52,7 +52,8 @@ the backend's output:
   an event on a tenant first.
 - File rules find more than the Sigma rule does. Sysmon logs event 11 for a file that is
   created or overwritten, and nothing for one that is renamed. SentinelOne has "File Rename"
-  for that, with the new path in `tgt.file.path`, and its conversion guide includes it.
+  for that, and its conversion guide includes it. The old path is in `tgt.file.oldPath`, so
+  `tgt.file.path` should be the new one; that was not checked on a tenant.
 
 ## Testing on a tenant
 

@@ -52,10 +52,12 @@ plugins/s1-secops-skills/skills/powerquery/references/fields-and-schema.md in
 Sentinel-One/ai-siem):
 
 - registry_set matches event.type "Registry Value Create" and "Registry Value
-  Modified", and file_event "File Creation", "File Modification" and "File Rename", as
-  sigma-conversion.md in the same folder says: an overwritten file is a modification there,
-  and tgt.file.path of a renamed file is its new path. The backend writes only event.category,
-  which would also match a deleted value, a new key or a deleted file.
+  Modified", and file_event "File Creation", "File Modification" and "File Rename", the
+  three that sigma-conversion.md in the same folder names. fields-and-schema.md has the
+  previous path of a renamed file in tgt.file.oldPath, so tgt.file.path should be the new
+  one. Neither that nor the type reported for an overwritten file was checked on a tenant.
+  The purpose in metadata.yaml says which events the query reads. The backend writes only
+  event.category, which would also match a deleted value, a new key or a deleted file.
 - TargetObject is registry.keyPath, whose roots are MACHINE and USER where Sysmon
   writes HKLM and HKU, so a value that starts with HKLM\\ or HKU\\ gets the other
   root. As a hive is always at the start of a path, a `contains` value with one is
@@ -136,6 +138,8 @@ PERFORMANCE = {
 DIRECTION = {"true": "OUTGOING", "false": "INCOMING"}
 # What Sysmon events 13 and 11 are in SentinelOne
 EVENT_TYPES = {"registry_set": ["Registry Value Create", "Registry Value Modified"], "file_event": ["File Creation", "File Modification", "File Rename"]}
+# Added to the purpose where the Sigma rule's words are about Sysmon
+READS = {"file_event": "The query reads files that were created, modified or renamed."}
 HIVES = {"HKLM": "MACHINE", "HKU": "USER"}  # Sysmon's root of a registry path: SentinelOne's
 OTHER_HIVES = re.compile(r"(?<![A-Za-z0-9])(HKCU|HKCR|HKCC|HKEY_[A-Z_]+)(?![A-Za-z0-9])", re.I)
 # A hive in a regular expression, also one written in pieces: HK(LM|U), HK[LU]M?, HK.*, HK\w+
@@ -479,7 +483,7 @@ def render(rule_path: Path) -> dict[str, str]:
     words += [str(raw["logsource"].get("product", "")), "visi"]
     meta = {
         "metadata_details": {
-            "purpose": " ".join(str(raw.get("description", raw["title"])).split()),
+            "purpose": " ".join(f'{raw.get("description", raw["title"])} {READS.get(category, "")}'.split()),
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",
