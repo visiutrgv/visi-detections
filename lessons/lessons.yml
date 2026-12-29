@@ -562,3 +562,32 @@
     - https://github.com/visiutrgv/visi-detections/pull/69
   learned: 2026-12-28
   from: own-test
+- id: pinned-github-links
+  lesson: >-
+    Link to a file on GitHub by its full 40-character commit, never by a branch, a tag or a short
+    commit. SigmaHQ's checks refuse every other form.
+  why: >-
+    Five references of ours used a branch, a tag or a short commit. SigmaHQ's validator needs the full
+    commit, and a link to a branch can later show another text than the one the rule relied on.
+  stage: write
+  check: github-links
+  targets: [all]
+  source:
+    - https://github.com/SigmaHQ/pySigma-validators-sigmaHQ/blob/28890f88703477753c8f3c569f455da3b8d03d62/sigma/validators/sigmahq/references.py
+  learned: 2026-12-29
+  from: own-test
+- id: every-event-already-found
+  lesson: >-
+    Before offering a rule, run its attack lines through the target's existing rules for the same
+    program, low-severity and building block rules included. If one of them finds every event, offer
+    a small change to that rule or nothing. If only a part is new, offer only that part.
+  why: >-
+    Five finished drafts repeated all or most of a rule that SigmaHQ or Elastic already had: attrib
+    +h, schtasks at logon, and cmd /c ver as an Elastic building block rule. A search by title did
+    not find them.
+  stage: submit
+  targets: [sigma, elastic]
+  source:
+    - https://github.com/elastic/detection-rules/blob/0475804db02a36aa0cc9331765424469bac35655/rules_building_block/discovery_windows_system_information_discovery.toml
+  learned: 2026-12-29
+  from: own-test
