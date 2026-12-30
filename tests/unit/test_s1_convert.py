@@ -170,6 +170,15 @@ class OriginalName(Rendered):
         self.assertNotIn("renamed copy", meta["purpose"])
         self.assertIn("misses a renamed copy", told["purpose"])
 
+    def test_a_renamed_copy_that_the_rule_names_itself_is_not_named_twice(self):
+        import s1_convert as s1
+        rule = yaml.safe_load((ROOT / "sigma/win_powershell_hidden_window_script_from_stdin.yml").read_text(encoding="utf-8"))
+        self.assertIn("a renamed copy of PowerShell, in logs without the original file name;", rule["description"])
+        made = s1.render(ROOT / "sigma/win_powershell_hidden_window_script_from_stdin.yml")
+        purpose = yaml.safe_load(next(v for k, v in made.items() if k.endswith("metadata.yaml")))["metadata_details"]["purpose"]
+        self.assertIn("a renamed copy of PowerShell, because the query reads the image name only;", purpose)
+        self.assertEqual(purpose.count("renamed copy"), 1)
+
     def test_a_rule_that_needs_the_original_file_name_is_refused(self):
         with self.assertRaisesRegex(Exception, "OriginalFileName"):
             self.render("windows", "process_creation", "    s:\n        OriginalFileName: 'X.EXE'\n")

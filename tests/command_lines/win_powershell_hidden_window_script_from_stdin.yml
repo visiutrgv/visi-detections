@@ -71,3 +71,5 @@ no_match:
   # -Width is no short form of -WindowStyle.
   - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -File report.ps1 -Width 1 -Path -"]
   - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -WindowStyle Normal -File report.ps1 -Width 1 -Path -"]
+  # A list of values starting with another one works too, and is named as not covered.
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -w \"normal,hidden\" -c -"]

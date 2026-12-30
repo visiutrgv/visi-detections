@@ -45,7 +45,8 @@ s1_tenant_test:
     about 954,000 Windows process events. The query changed after the test and has not run on a
     tenant since: quoted options and values, and a colon before the value, now match too.
     On 2026-12-29 the en dash, em dash and horizontal bar before create were removed, because
-    schtasks.exe refuses them.
+    schtasks.exe refuses them. Since 2026-12-30 the batch file name has to end after .bat, so
+    tmpXXXX.tmp.bat.txt no longer matches.
 upstream_hold:
   sigma: >-
     SigmaHQ already finds the task half with three rules (81325ce1, 7a02e22e and 92626ddd). Only the

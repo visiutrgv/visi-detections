@@ -46,6 +46,8 @@ s1_tenant_test:
     quoted or not. The tested query did that only for Users\Public, a quoted Temp and a Temp
     under AppData. On 2026-12-29 paths with forward slashes were added, and the
     desktop.ini filter was narrowed to commands whose target is a file with exactly that name.
+    Since 2026-12-30 a longer name such as "desktop.ini&x.exe" is no longer left out in a cmd.exe
+    line, +s and +h have to be words of their own, and Users\Public has to be the whole folder name.
 upstream_hold:
   sigma: >-
     Three SigmaHQ rules already cover attrib. A small update to one of them, Hiding Files with

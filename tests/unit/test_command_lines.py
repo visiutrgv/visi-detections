@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import itertools
+import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -21,6 +26,23 @@ class CommandLines(unittest.TestCase):
             for event, want in lines:
                 with self.subTest(rule=name, line=event["CommandLine"]):
                     self.assertEqual(et.sigma_matches(tree, event), want)
+
+    def test_long_crafted_lines_are_fast(self):
+        """32,000 characters, about what Windows allows on a command line, made of the parts the regular expressions repeat."""
+        parts = {
+            "win_asyncrat_style_logon_task_or_temp_batch_relaunch": ("\\tmp1.tmp.bat", "/sc ", '/sc"', '-rl "', '/sc "" '),
+            "win_attrib_system_hidden_on_user_writable_path": (
+                "\\desktop.ini", "\\desktop.ini ", '"\\desktop.ini', '"\\desktop.ini"', "attrib ", " +s", " +s \\desktop.ini", ' "', ')"', "\\Users\\Public ", "\\Temp ", " +s \\x"),
+            "win_powershell_hidden_window_script_from_stdin": (" -", ' "-"', " -w ", ' -w "', " -w 0", " -w +", " --fi "),
+        }
+        for name, units in parts.items():
+            detection = yaml.safe_load((ROOT / "sigma" / f"{name}.yml").read_text(encoding="utf-8"))["detection"]
+            regexes = [v for d in detection.values() if isinstance(d, dict) for k, v in d.items() if "|re" in k]
+            self.assertTrue(regexes)
+            for regex, unit, start, end in itertools.product(regexes, (*units, " ", '"', "\\", "a"), ("", " +s ", 'attrib "', "\\desktop.ini", "\\Temp", " -", " -w", "/sc"), ("", "!")):
+                begin = time.perf_counter()
+                re.search(regex, start + unit * (32000 // len(unit)) + end, re.I)
+                self.assertLess(time.perf_counter() - begin, 1, (regex, start, unit, end))
 
     def test_windash(self):
         def tree(condition: str):

@@ -2,10 +2,11 @@ title: AsyncRAT-Style Logon Task to AppData, Temp or Public Folder, or Temp Batc
 id: 58561f86-fa17-4cf8-9cd3-43cf1eaa45bf
 status: experimental
 description: |
-  Detects a schtasks command line that creates an at-logon task with the highest run level and names a path in AppData\Roaming, AppData\Local (with its Temp folder) or Users\Public, or cmd.exe started with a batch file named like a .NET temporary file (tmpXXXX.tmp.bat).
+  Detects a schtasks command line that asks for an at-logon task with the highest run level and names a path in AppData\Roaming, AppData\Local (with its Temp folder) or Users\Public, or a cmd.exe command line that names a batch file like a .NET temporary file (tmpXXXX.tmp.bat).
+  A command line does not show whether the task was registered, whether the path is the program it starts, or whether the batch file ran.
   The public AsyncRAT source code creates the task when it installs itself with admin rights, and runs the batch file with or without them. An AsyncRAT sample did both in VISI's malware sandbox. The batch file waits, starts the installed copy and deletes itself.
   The folders are AppData\Roaming, AppData\Local with its Temp folder and C:\Users\Public, written out or as %APPDATA%, %LOCALAPPDATA%, %TEMP%, %TMP% or %PUBLIC%. Task and payload names are not checked, since builders change them.
-  A task created through cmd /c schtasks matches twice, once for cmd.exe and once for schtasks.exe.
+  A task created through cmd /c schtasks can match twice, once for cmd.exe and once for schtasks.exe. Both command lines have to name one of these folders: cmd.exe replaces %TEMP%, so when that is C:\Windows\Temp, only its own line matches.
   The level is high because such a task can start a program with elevated rights at every logon from a folder an ordinary user can write to.
   Not covered:
   - the Run key that AsyncRAT writes instead of a task when it has no admin rights; its batch file still matches;
@@ -21,7 +22,7 @@ references:
   - https://github.com/NYAN-x-CAT/AsyncRAT-C-Sharp/blob/0f0cba4ec3985c38082c6abb3e1e01895120ffb6/AsyncRAT-C%23/Client/Install/NormalStartup.cs#L32-L79
 author: Damian Villarreal (VISI)
 date: 2026-12-26
-modified: 2026-12-29
+modified: 2026-12-30
 tags:
   - attack.execution
   - attack.persistence
@@ -57,16 +58,18 @@ detection:
       - '%PUBLIC%'
   selection_cmd:
     Image|endswith: '\cmd.exe'
+  # After .bat only what ends a file name for cmd.exe, so tmpXXXX.tmp.bat.txt does not count.
   selection_tmp_bat:
-    CommandLine|re: '\\[tT][mM][pP][0-9a-fA-F]{1,8}\.[tT][mM][pP]\.[bB][aA][tT]'
+    CommandLine|re: '\\[tT][mM][pP][0-9a-fA-F]{1,8}\.[tT][mM][pP]\.[bB][aA][tT]([\s"&|<>(),;=]|$)'
   condition: >
     ((selection_schtasks_image or selection_schtasks_cli) and selection_create and selection_onlogon and selection_highest and selection_user_target) or (selection_cmd and selection_tmp_bat)
 falsepositives:
   - Per-user software installers (for example updaters installed under AppData\Local) that register an at-logon task with the highest run level; exclude the vendor's exact task action path
   - Installers or uninstallers that run a GetTempFileName cleanup batch (tmpXXXX.tmp.bat) through cmd.exe; exclude the installer by its exact ParentImage
+  - A cmd.exe command that only reads, copies or deletes such a batch file, as in cmd /c del C:\Temp\tmp1234.tmp.bat
   - Analysts or IR scripts whose own command line quotes these schtasks arguments
 level: high
-x_expected_alert_scenario: A command line created an at-logon scheduled task with the highest run level and named a path in AppData\Roaming, AppData\Local or C:\Users\Public, or cmd.exe was started with a batch file named tmpXXXX.tmp.bat. Either can be a program installing itself to start again.
+x_expected_alert_scenario: A command line asks for an at-logon scheduled task with the highest run level and names a path in AppData\Roaming, AppData\Local or C:\Users\Public, or a cmd.exe command line names a batch file like tmpXXXX.tmp.bat. Either can be a program installing itself to start again. Check whether the task was registered and what it starts, or whether the batch file ran and what it did.
 x_performance_impact: Low - substring matching and short bounded regexes on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
