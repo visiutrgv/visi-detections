@@ -57,8 +57,14 @@ def parts(description: str) -> dict:
 
 
 def before_tuning(description: str) -> str:
-    """The description without its Tuning part, which comes last."""
-    return re.split(r"(?m)^[ \t]*Tuning:", str(description or ""), maxsplit=1)[0].rstrip()
+    """The description without its Tuning part."""
+    kept, inside = [], False
+    for line in str(description or "").splitlines():
+        m = HEADING.match(line.strip())
+        inside = m.group(1) == "Tuning" if m else inside
+        if not inside:
+            kept.append(line)
+    return "\n".join(kept).rstrip()
 
 
 def prose(text: str) -> str:

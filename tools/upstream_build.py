@@ -61,6 +61,7 @@ A person can set these fields for it in datasets/<rule>/dataset.yml:
   upstream_text:            # {sigma or elastic: text}: what only this rule's pull request says, such as how it differs from a rule they have
     sigma: The existing rule "..." needs a <. This one does not.
   stand_ins: Each x.exe was a renamed copy of whoami.exe.    # when "harmless stand-ins named like the real ones" is not exact
+  not_tested: No real install was recorded.    # what a reader could think was tested; also in SentinelOne's metadata.yaml
 Splunk's checklist item "Verified references match analytic" is ticked only when references_checked
 names every reference of the Splunk file, so a reference added later unticks it.
 """
@@ -219,9 +220,11 @@ class Rule:
         commands = " ".join(str(t.get("command") or "") for kind in ("true_positive", "benign") for t in self.emulation.get(kind) or [] if isinstance(t, dict))
         if re.search(r"://|(?:\d{1,3}\.){3}\d{1,3}|[\w-]\.(?:invalid|example|test)(?![\w.-])", commands, re.I):
             out += f" Network endpoints are {self.endpoints()}."
-        if self.dataset.get("not_tested"):
-            out += f" {plain(self.dataset['not_tested'])}"
         return out
+
+    def not_tested(self) -> list[str]:
+        """What a reader could think was tested (not_tested in dataset.yml), as lines for a pull request with the rule in it."""
+        return ["", plain(self.dataset["not_tested"])] if self.dataset.get("not_tested") else []
 
     def endpoints(self) -> str:
         """What the emulation's network endpoints are. The names under .example and .test are
@@ -296,6 +299,7 @@ class Rule:
             *[f"- {t}" for t in self.tests("benign")],
             "",
             self.harmless(),
+            *self.not_tested(),
         ]
         if self.real_sample():
             out += ["", self.real_sample()]
@@ -914,6 +918,7 @@ def elastic(r: Rule) -> Submission:
         "I ran `validate-rule` and your unit tests that read the rules on a copy of this repository with the file added, and they pass.",
         "",
         r.harmless(),
+        *r.not_tested(),
         "",
         "Attacks in the recording:",
         "",

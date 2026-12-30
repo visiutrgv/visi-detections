@@ -39,6 +39,7 @@ class Words(unittest.TestCase):
         self.assertTrue(t.before_tuning(TEXT).endswith("with more."))
         self.assertEqual(t.before_tuning("Detects x. Tuning: in a sentence."), "Detects x. Tuning: in a sentence.")
         self.assertEqual(t.before_tuning(None), "")
+        self.assertEqual(t.before_tuning("Detects x.\nTuning: exclude it\nby path.\nNot covered:\n- a gap."), "Detects x.\nNot covered:\n- a gap.")
 
     def test_a_list_becomes_a_sentence_and_plain_text_stays(self):
         self.assertEqual(t.prose(TEXT), "Detects a thing in two lines. More about it. All of: one, which goes on here; two. "

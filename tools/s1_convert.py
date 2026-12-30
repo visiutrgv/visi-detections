@@ -427,9 +427,11 @@ class VisiPQ(SentinelOnePQBackend):
 def tuning(raw: dict) -> str:
     # A maintainer asked for it in usecase_plus, not in the purpose (ai-siem#181).
     t = " ".join(x for x in (rule_text.one_line(raw.get("x_tuning")), rule_text.parts(raw.get("description"))["tuning"]) if x)
-    t = t and t.rstrip(".") + "."
+    if not t:
+        return ""
+    t = t.rstrip(".") + "."
     if "storyline" not in t:
-        t = f"{t} SentinelOne groups real-time alerts by storyline, so several matching events can raise one alert.".strip()
+        t += " SentinelOne groups real-time alerts by storyline, so several matching events can raise one alert."
     return f"Tuning: {t} "
 
 
