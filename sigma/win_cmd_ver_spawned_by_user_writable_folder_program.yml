@@ -8,9 +8,9 @@ description: |
   The folder is the one the parent program was started from, not the _MEI folder that a PyInstaller program unpacks its files to.
   Not covered:
   - version checks through the Windows API, the registry or WMI, which do not run ver;
-  - ver followed by a redirect, another command or other text (ver 2>nul, ver&rem, ver x), or run after another command (call ver);
+  - ver with a redirect before or after it (2>nul ver, ver 2>nul), followed by another command or other text (ver&rem, ver x), or run after another command (call ver);
   - cmd.exe with /k, or with no /c or /r at all, which also prints the version;
-  - quotes that end inside the word ("ve"r) or stand around the switch (cmd "/c" ver);
+  - quotes or a variable inside the word ("ve"r, v%x%er), or a variable before it (%x%ver);
   - cmd.exe copied under another name;
   - parent programs in other folders, such as ProgramData, Desktop, the rest of AppData\Local or C:\tmp.
   Tuning: exclude a known in-house tool by its exact ParentImage rather than by folder.
@@ -35,9 +35,10 @@ detection:
   selection_image:
     Image|endswith: '\cmd.exe'
   # cmd.exe skips all text before its first /c, /k or /r, its own name too, so "/c ver" and "x /r ver" work like "cmd /c ver".
+  # It reads a slash together with the next character, so the /c in "cmd //c ver" is no switch.
   # The second alternative finds a cmd that another one starts, as in cmd /c "cmd /c ver".
   selection_ver:
-    CommandLine|re|i: '(^[^/]*(/[^/crk][^/]*)*|cmd(\.exe)?"?[\s,;=]*(/[^\s/crk][^\s/]*\s*)*)/[cr][\s"@(^,;=]*v\^?e\^?r[\s".,;:=+&()^\\\[\]]*$'
+    CommandLine|re|i: '(^[^/]*(/[^crk][^/]*)*|cmd(\.exe)?"?[\s,;=]*(/[^\s/crk][^\s/]*\s*){0,8})/[cr][\s"@(^,;=]*v\^?e\^?r[\s".,;:=+&()^\\\[\]]*$'
   selection_parent:
     ParentImage|contains:
       - '\AppData\Local\Temp\'

@@ -41,6 +41,11 @@ match:
   - ["C:\\Windows\\System32\\cmd.exe", "cmd foo /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /d foo /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd - /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd \"/c\" ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe /d \"/r\" ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd ///c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd // /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "C://x/c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /d /d /d /d /d /d /d /d /d /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   # pip or platform.system() in a Python 3.11 that uv installed: a known false positive
   - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Users\\alice\\AppData\\Roaming\\uv\\python\\cpython-3.11.11-windows-x86_64-none\\python.exe"}]
@@ -72,6 +77,8 @@ no_match:
   - ["C:\\Windows\\System32\\cmd.exe", "/k ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "x /K dir /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "x /k ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd //c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd ////c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "/c vol", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "/c findstr /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   # /c with a command stuck to it, which is another command than ver
