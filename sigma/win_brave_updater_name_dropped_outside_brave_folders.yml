@@ -20,9 +20,10 @@ references:
   - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/utils.h#L1044-L1082
   - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/constants.h#L188-L197
   - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/main.scons#L68-L74
+  - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/omaha_version_utils.py#L114-L135
 author: Damian Villarreal (VISI)
 date: 2026-12-28
-modified: 2026-12-29
+modified: 2026-12-30
 tags:
   - attack.stealth
   - attack.t1036.005
@@ -52,7 +53,7 @@ falsepositives:
   - A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known)
 level: medium
 x_expected_alert_scenario: A program named BraveUpdate was written outside the folders that Brave's updater uses, or a program was written directly into AppData\Local\BraveSoftware. Either can be malware that hides behind Brave's name, so check which process wrote the file and whether Brave signed it.
-x_performance_impact: Low - two short regexes and a few plain text comparisons on the path of file events.
+x_performance_impact: Low - a few short regexes and plain text comparisons on the path of file events.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian

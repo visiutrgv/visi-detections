@@ -327,8 +327,11 @@ class Changed(unittest.TestCase):
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
 
     def test_without_a_tenant_test_sentinelone_says_it_is_untested(self):
+        self.assertNotIn("I haven't counted alerts.", self.build("ai-siem")["ai-siem"]["body"])
         self.drop_tenant_test()
-        self.assertIn("has not been run on a SentinelOne tenant", self.build("ai-siem")["ai-siem"]["body"])
+        body = self.build("ai-siem")["ai-siem"]["body"]
+        self.assertIn("has not been run on a SentinelOne tenant", body)
+        self.assertIn("by storyline. I haven't counted alerts.", body)
 
     def test_a_failed_tenant_test_blocks_sentinelone(self):
         self.drop_tenant_test("fail")
@@ -468,6 +471,13 @@ class Changed(unittest.TestCase):
         self.assertIn("in Elasticsearch 9.5.8 on logs", x["body"])
         self.assertIn("7 attack commands: 10 matching events. One command can start", x["body"])
         self.assertIn("benign look-alikes: none of the events match", x["body"])
+        self.assertNotIn("The EQL query in this pull request matches", x["body"])
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+        doc["sandbox_check"] = {"matches": 5, "events": 40}
+        p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
+        self.assertNotIn("The EQL query in this pull request matches", built(good)["body"])
+        self.assertIn("it matched 5 of 40 events. That log is not published. The EQL query in this pull request matches 4 of those 5 events", built({**good, "sandbox": 4})["body"])
         self.assertIn("were not run", built(good, clone=False)["blocked"][0])
         self.assertIn("fails the test", built({**good, "ok": False})["blocked"][0])
         self.assertIn("was not run", built({**good, "query": "other"})["blocked"][0])
@@ -569,6 +579,16 @@ sys.exit(1 if fails or mode == 'error' else 0)
         self.assertIn("What it misses:\n\n- a renamed one\n- another @\u200bone\n\nTuning: exclude it.", body)
         self.assertNotIn("sigma check", body)
         self.assertNotRegex(body, r"\{(summary|changelog)\}")
+        self.assertNotRegex(re.sub(r"(?s)<!--.*?-->", "", body), r"(?m)^### [^\n]*\n\s*(###|\Z)", "a section is empty")
+
+    def test_what_was_not_tested_is_said_in_each_text(self):
+        for target in ("sigma", "ai-siem"):
+            self.assertNotIn("No real install", self.build(target)[target]["body"])
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        p.write_text(p.read_text(encoding="utf-8") + "\nnot_tested: No real install was recorded.\n", encoding="utf-8", newline="\n")
+        for target in ("sigma", "ai-siem"):
+            self.assertIn("\n\nNo real install was recorded.\n", self.build(target)[target]["body"])
+        self.assertNotIn("No real install", self.build("attack_data")["attack_data"]["body"], "it has only the attack recording")
 
     def test_the_sentinelone_text_says_what_its_offline_tools_were_run_on(self):
         self.assertNotIn("dl_replay.py", self.build("ai-siem")["ai-siem"]["body"])

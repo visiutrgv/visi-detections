@@ -425,8 +425,22 @@ class VisiPQ(SentinelOnePQBackend):
 
 
 def tuning(raw: dict) -> str:
-    t = " ".join(str(raw.get("x_tuning") or "").split())
-    return f"Tuning: {t} " if t else ""
+    # A maintainer asked for it in usecase_plus, not in the purpose (ai-siem#181).
+    t = " ".join(x for x in (rule_text.one_line(raw.get("x_tuning")), rule_text.parts(raw.get("description"))["tuning"]) if x)
+    if not t:
+        return ""
+    t = t.rstrip(".") + "."
+    if "storyline" not in t:
+        t += " SentinelOne groups real-time alerts by storyline, so several matching events can raise one alert."
+    return f"Tuning: {t} "
+
+
+def not_tested(name: str) -> str:
+    """datasets/<rule>/dataset.yml not_tested: what a reader could think was tested."""
+    ds = DATASETS / name / "dataset.yml"
+    meta = yaml.safe_load(ds.read_text(encoding="utf-8")) if ds.exists() else None
+    said = rule_text.one_line((meta or {}).get("not_tested"))
+    return f"{said} " if said else ""
 
 
 # What this conversion calls the fields that a rule's words may name
@@ -499,12 +513,12 @@ def render(rule_path: Path) -> dict[str, str]:
     words += [str(raw["logsource"].get("product", "")), "visi"]
     meta = {
         "metadata_details": {
-            "purpose": said(f'{rule_text.prose(raw.get("description", raw["title"]))} {READS.get(category, "")}'
+            "purpose": said(f'{rule_text.prose(rule_text.before_tuning(raw.get("description", raw["title"])))} {READS.get(category, "")}'
                             + (" The query reads the image name only, so it also misses a renamed copy of the program." if renamed else "")),
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",
-            "usecase_plus": said(f"{tenant_status(name)} {tuning(raw)}Known false positives: {fps or 'none recorded'}. "
+            "usecase_plus": said(f"{tenant_status(name)} {not_tested(name)}{tuning(raw)}Known false positives: {fps or 'none recorded'}. "
                                      f"Source and test data: https://github.com/visiutrgv/visi-detections (sigma/{name}.yml, Sigma id {raw['id']})."),
             "severity": SEVERITY.get(str(raw.get("level", "medium")), "Medium"),
             "expected_alert_scenario": said(raw.get("x_expected_alert_scenario", raw["title"])),

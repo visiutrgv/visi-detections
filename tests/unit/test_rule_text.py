@@ -35,6 +35,12 @@ class Words(unittest.TestCase):
         self.assertEqual(t.parts("Detects x. Not covered: this is one sentence.")["gaps"], [])
         self.assertEqual(t.parts("Detects x.\nNot covered: a, b\nand c.")["gaps"], ["a, b and c"])
 
+    def test_the_tuning_part_can_be_left_out(self):
+        self.assertTrue(t.before_tuning(TEXT).endswith("with more."))
+        self.assertEqual(t.before_tuning("Detects x. Tuning: in a sentence."), "Detects x. Tuning: in a sentence.")
+        self.assertEqual(t.before_tuning(None), "")
+        self.assertEqual(t.before_tuning("Detects x.\nTuning: exclude it\nby path.\nNot covered:\n- a gap."), "Detects x.\nNot covered:\n- a gap.")
+
     def test_a_list_becomes_a_sentence_and_plain_text_stays(self):
         self.assertEqual(t.prose(TEXT), "Detects a thing in two lines. More about it. All of: one, which goes on here; two. "
                                         "Not covered: a gap; another gap, with more. Tuning: exclude it by its path.")

@@ -61,6 +61,7 @@ A person can set these fields for it in datasets/<rule>/dataset.yml:
   upstream_text:            # {sigma or elastic: text}: what only this rule's pull request says, such as how it differs from a rule they have
     sigma: The existing rule "..." needs a <. This one does not.
   stand_ins: Each x.exe was a renamed copy of whoami.exe.    # when "harmless stand-ins named like the real ones" is not exact
+  not_tested: No real install was recorded.    # what a reader could think was tested; also in SentinelOne's metadata.yaml
 Splunk's checklist item "Verified references match analytic" is ticked only when references_checked
 names every reference of the Splunk file, so a reference added later unticks it.
 """
@@ -221,6 +222,10 @@ class Rule:
             out += f" Network endpoints are {self.endpoints()}."
         return out
 
+    def not_tested(self) -> list[str]:
+        """What a reader could think was tested (not_tested in dataset.yml), as lines for a pull request with the rule in it."""
+        return ["", plain(self.dataset["not_tested"])] if self.dataset.get("not_tested") else []
+
     def endpoints(self) -> str:
         """What the emulation's network endpoints are. The names under .example and .test are
         named only when a command uses one, so the older bodies stay byte for byte the same."""
@@ -294,6 +299,7 @@ class Rule:
             *[f"- {t}" for t in self.tests("benign")],
             "",
             self.harmless(),
+            *self.not_tested(),
         ]
         if self.real_sample():
             out += ["", self.real_sample()]
@@ -581,7 +587,7 @@ def ai_siem(r: Rule) -> Submission:
         "",
         f"Adds the community detection `{folder}/` (**{r.title}**, {', '.join(r.attack)}), a STAR rule in PowerQuery for SentinelOne EDR {events}. It is read-only: it raises alerts and takes no action.",
         "",
-        f"What it detects is in `purpose` in `metadata.yaml`. The query is converted with the pySigma SentinelOne PowerQuery backend from a Sigma rule in {REPO_URL}.",
+        f"What it detects is in `purpose` in `metadata.yaml`. The query is converted from a Sigma rule in {REPO_URL}. My converter builds on the pySigma SentinelOne PowerQuery backend and writes an exact start or end as an anchored `matches`.",
         "",
         "## Component type",
         "",
@@ -609,7 +615,7 @@ def ai_siem(r: Rule) -> Submission:
            "it matches the same events as the Sigma rule. The events are Sysmon's under SentinelOne's field names, so this does not show how an agent fills the fields.", ""] if r.s1_tested else []),
         r.tested(),
         "",
-        "These numbers are matching events, not alerts: SentinelOne groups real-time alerts by storyline.",
+        "These numbers are matching events, not alerts: SentinelOne groups real-time alerts by storyline." + ("" if ran else " I haven't counted alerts."),
         "",
         r.credit(),
     ])
@@ -765,11 +771,15 @@ remove: Suspicious Office Execution - deprecated in favour of 8f922766-a1d3-4b57
 Fill this in case of false positive fixes
 -->
 
+Not applicable: this is a new rule, not a false positive fix.
+
 ### Fixed Issues
 
 <!--
 Link the fixed issues here, in case your commit fixes issues with rules or code
 -->
+
+None.
 
 ### SigmaHQ Rule Creation Conventions
 
@@ -908,6 +918,7 @@ def elastic(r: Rule) -> Submission:
         "I ran `validate-rule` and your unit tests that read the rules on a copy of this repository with the file added, and they pass.",
         "",
         r.harmless(),
+        *r.not_tested(),
         "",
         "Attacks in the recording:",
         "",
@@ -917,7 +928,9 @@ def elastic(r: Rule) -> Submission:
         "",
         *[f"- {t}" for t in r.tests("benign")],
         "",
-        *([r.real_sample("the Sigma rule"), ""] if r.real_sample() else []),
+        *([r.real_sample("the Sigma rule")
+           + (f" The EQL query in this pull request matches {run['sandbox']} of those {r.sandbox_check()['matches']} events in Elasticsearch." if run.get("sandbox") is not None else ""), ""]
+          if r.real_sample() else []),
         "## Checklist",
         "",
         # every item of their template stays, ticked or with the reason it is not

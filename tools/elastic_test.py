@@ -272,6 +272,9 @@ def main() -> int:
         for kind in ("true_positive", "benign"):
             for d in meta.get(kind) or []:
                 logs.setdefault(platform, {})[f"{name}/{d['path']}"] = read_log(args.root / "datasets" / name / d["path"])
+        seen = (meta.get("sandbox_check") or {}).get("path")  # the events the Sigma rule matched when a real sample ran
+        if seen:
+            logs.setdefault(platform, {})[f"{name}/{seen}"] = read_log(args.root / "datasets" / name / seen)
 
     unsaid: dict[str, list[str]] = {}
     for name, cases in command_lines(args.root).items():
@@ -319,6 +322,12 @@ def main() -> int:
                         problems.append(f"{name}: {n} matches in {d['path']}, fewer than {d.get(limit) or 1}")
                     if kind == "benign" and n > int(d.get(limit) or 0):
                         problems.append(f"{name}: {n} matches in the benign {d['path']}")
+            seen = (meta.get("sandbox_check") or {}).get("path")
+            if seen:
+                result["sandbox"] = len(got & set(where[f"{name}/{seen}"]))
+                said.append(f"{result['sandbox']} in {seen}")
+                if not result["sandbox"]:
+                    problems.append(f"{name}: no match in {seen}, the events of the real sample")
             if got != want:
                 n = min(got ^ want)
                 problems.append(f"{name}: {len(got - want)} events only Elastic finds and {len(want - got)} only Sigma finds, such as {events[n].get('CommandLine')!r}")
