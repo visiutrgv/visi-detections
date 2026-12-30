@@ -331,7 +331,10 @@ class BravePaths(unittest.TestCase):
              "C:\\Users\\a\\AppData\\Local\\Temp\\2\\GUM5C2F.tmp\\BraveUpdate.exe", "C:\\WINDOWS\\TEMP\\gum5c2f.tmp\\BRAVEUPDATE.EXE")
     OTHERS = ("C:\\Users\\a\\AppData\\Roaming\\upd\\BraveUpdate.exe", "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\BraveSetup.exe", "C:\\ProgramData\\x\\braveupdate.EXE",
               "C:\\Users\\a\\AppData\\Local\\Temp\\BraveUpdate.exe", "C:\\Windows\\SystemTemp\\BraveUpdate.exe", "C:\\Users\\a\\NotTemp\\GUM1A2B.tmp\\BraveUpdate.exe",
-              "C:\\Users\\a\\AppData\\Local\\Temp\\x\\GUM1A2B.tmp\\BraveUpdate.exe", "C:\\Users\\a\\appdata\\local\\bravesoftware\\update.EXE")
+              "C:\\Users\\a\\AppData\\Local\\Temp\\x\\GUM1A2B.tmp\\BraveUpdate.exe", "C:\\Users\\a\\appdata\\local\\bravesoftware\\update.EXE",
+              # only Temp has numbered folders, and GUM is followed by one to four hexadecimal digits
+              "C:\\Windows\\SystemTemp\\2\\GUM5C2F.tmp\\BraveUpdate.exe", "C:\\Windows\\Temp\\GUMX.tmp\\BraveUpdate.exe", "C:\\Windows\\Temp\\GUM12345.tmp\\BraveUpdate.exe",
+              "C:\\Users\\a\\AppData\\Local\\BraveSoftware\\GoogleUpdate.exe")
 
     def test_only_the_others_match(self):
         path = ROOT / "sigma" / f"{self.RULE}.yml"

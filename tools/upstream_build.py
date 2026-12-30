@@ -324,7 +324,11 @@ class Rule:
         """Where the events the rule matched in the sandbox are, or that they are not published."""
         if not sb.get("path"):
             return "That log is not published."
-        return (f"The matched events are in {REPO_URL}/blob/main/datasets/{self.name}/{sb['path']}, with the sandbox's own names replaced. "
+        path = f"datasets/{self.name}/{sb['path']}"
+        # The rule's own reference to that log names a commit, so it goes on showing what the text describes.
+        pinned = re.compile(re.escape(REPO_URL) + r"/blob/[0-9a-f]{40}/" + re.escape(path))
+        link = next((x for x in self.sigma.get("references") or [] if pinned.fullmatch(str(x))), f"{REPO_URL}/blob/main/{path}")
+        return (f"The matched events are in {link}, with the sandbox's own names replaced. "
                 "The rest of that log is not published.")
 
     def sandbox_check(self) -> dict | None:
