@@ -569,6 +569,15 @@ sys.exit(1 if fails or mode == 'error' else 0)
         self.assertIn("What it misses:\n\n- a renamed one\n- another @\u200bone\n\nTuning: exclude it.", body)
         self.assertNotIn("sigma check", body)
         self.assertNotRegex(body, r"\{(summary|changelog)\}")
+        self.assertNotRegex(re.sub(r"(?s)<!--.*?-->", "", body), r"(?m)^### [^\n]*\n\s*(###|\Z)", "a section is empty")
+
+    def test_what_was_not_tested_is_said_in_each_text(self):
+        for target in ("sigma", "ai-siem"):
+            self.assertNotIn("No real install", self.build(target)[target]["body"])
+        p = self.root / "datasets" / XMRIG / "dataset.yml"
+        p.write_text(p.read_text(encoding="utf-8") + "\nnot_tested: No real install was recorded.\n", encoding="utf-8", newline="\n")
+        for target in ("sigma", "ai-siem"):
+            self.assertIn("No real install was recorded.", self.build(target)[target]["body"])
 
     def test_the_sentinelone_text_says_what_its_offline_tools_were_run_on(self):
         self.assertNotIn("dl_replay.py", self.build("ai-siem")["ai-siem"]["body"])

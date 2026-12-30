@@ -9,7 +9,7 @@ A description in sigma/ has up to three parts:
 
 SigmaHQ and Elastic get the first part as the description. What is missed and how to tune it go where a
 reviewer or an analyst looks for them: the pull request and the investigation guide. SentinelOne has one
-field for all of it, without lists, so there the lists become sentences.
+field for the first two, without lists, so there the lists become sentences, and another one for the tuning.
 """
 
 from __future__ import annotations
@@ -54,6 +54,11 @@ def parts(description: str) -> dict:
     gaps = [x.rstrip(";.") for _, x in blocks("\n".join(lines["Not covered"]))]
     return {"about": blocks("\n".join(lines["about"])), "gaps": [x for x in gaps if x],
             "tuning": one_line(" ".join(lines["Tuning"]))}
+
+
+def before_tuning(description: str) -> str:
+    """The description without its Tuning part, which comes last."""
+    return re.split(r"(?m)^[ \t]*Tuning:", str(description or ""), maxsplit=1)[0].rstrip()
 
 
 def prose(text: str) -> str:

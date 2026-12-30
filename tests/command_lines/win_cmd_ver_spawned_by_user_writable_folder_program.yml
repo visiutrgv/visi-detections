@@ -28,6 +28,20 @@ match:
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /c start /b cmd /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "x /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /t:0a /e:on /f:off /v:on /u /q /d /s /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  # cmd.exe skips all text before the first /c or /r; each of these printed the version on Windows 11 on 2026-12-30
+  - ["C:\\Windows\\System32\\cmd.exe", "/c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "/cver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "/r \"ver\"", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "/d/r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "x /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "x /cver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "X /D /C VER", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "\"x y\" /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "x y /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd foo /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /d foo /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd - /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /d /d /d /d /d /d /d /d /d /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   # pip or platform.system() in a Python 3.11 that uv installed: a known false positive
   - ["C:\\Windows\\System32\\cmd.exe", "C:\\WINDOWS\\system32\\cmd.exe /c \"ver\"", {ParentImage: "C:\\Users\\alice\\AppData\\Roaming\\uv\\python\\cpython-3.11.11-windows-x86_64-none\\python.exe"}]
 no_match:
@@ -51,6 +65,15 @@ no_match:
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /k ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd.exe", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /r ver", {ParentImage: "C:\\Program Files\\Vendor\\app.exe"}]
+  # the first /c or /r decides, and what follows it is another command
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c echo /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c rem /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c tool.exe /c ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "/k ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "x /K dir /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "x /k ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "/c vol", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
+  - ["C:\\Windows\\System32\\cmd.exe", "/c findstr /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   # /c with a command stuck to it, which is another command than ver
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /cfindstr /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /cdir /r ver", {ParentImage: "C:\\Users\\alice\\AppData\\Local\\Temp\\invoice.exe"}]

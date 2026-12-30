@@ -28,6 +28,9 @@ sandbox_check:
   matches: 2
   events: 199
   note: Also matched the Sysmon telemetry recorded when this real sample ran in VISI's isolated malware sandbox (no internet). That telemetry is not published.
+not_tested: >-
+  A real Brave install or update was not recorded. The benign installer case only imitates one, and the
+  excluded folders come from Brave's source code.
 stand_ins: >-
   The files that were dropped are copies of whoami.exe under the names above, and none of them was
   started.

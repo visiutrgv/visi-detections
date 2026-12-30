@@ -60,3 +60,6 @@ upstream_text:
   elastic: >-
     The existing rule "Suspicious Windows Powershell Arguments" looks for suspicious text on the command
     line of powershell.exe. Here the script is not on the command line, so that rule does not match.
+    I match process.command_line and not process.args on purpose: the dash has to be the last argument or
+    follow -File, and Hidden has to follow its own switch. EQL compares each value of process.args by
+    itself, so it cannot ask which one comes next.

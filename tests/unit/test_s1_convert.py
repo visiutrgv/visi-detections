@@ -9,6 +9,7 @@ import re
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import yaml
@@ -134,6 +135,30 @@ class Rendered(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.render(product, category, detection)
         return str(e.exception)
+
+
+@unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")
+class Tuning(unittest.TestCase):
+    def test_tuning_is_in_the_use_case_and_not_in_the_purpose(self):
+        import tempfile
+        import s1_convert as s1
+        text = full_rule("windows", "process_creation", "    s:\n        Image|endswith: '\\x.exe'\n")
+        text = re.sub(r"(?m)^description:.*\n", "", text) + ("description: |\n    Detects x.\n    Not covered:\n    - a gap.\n"
+                                                            "    Tuning: exclude it by its exact ParentImage.\n")
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(s1, "DATASETS", Path(d)):
+            p = Path(d) / "x.yml"
+            p.write_text(text, encoding="utf-8")
+            plain = yaml.safe_load(s1.render(p)["x-latest/metadata.yaml"])["metadata_details"]
+            (Path(d) / "x").mkdir()
+            (Path(d) / "x" / "dataset.yml").write_text("not_tested: No real\n  install was recorded.\n", encoding="utf-8")
+            p.write_text(text + "x_tuning: Set a cool-off for each storyline.\n", encoding="utf-8")
+            told = yaml.safe_load(s1.render(p)["x-latest/metadata.yaml"])["metadata_details"]
+        self.assertIn("Not covered: a gap.", plain["purpose"])
+        self.assertNotIn("Tuning", plain["purpose"])
+        self.assertIn("Tuning: exclude it by its exact src.process.image.path. SentinelOne groups", plain["usecase_plus"])
+        self.assertNotIn("install was recorded", plain["usecase_plus"])
+        self.assertIn("No real install was recorded. Tuning: Set a cool-off for each storyline. exclude it by its exact src.process.image.path.", told["usecase_plus"])
+        self.assertNotIn("SentinelOne groups", told["usecase_plus"])
 
 
 @unittest.skipUnless(HAVE_S1, "pySigma-backend-sentinelone-pq not installed")

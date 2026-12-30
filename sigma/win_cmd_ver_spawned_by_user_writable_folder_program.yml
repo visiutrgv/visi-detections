@@ -11,17 +11,18 @@ description: |
   - ver followed by a redirect, another command or other text (ver 2>nul, ver&rem, ver x), or run after another command (call ver);
   - cmd.exe with /k, or with no /c or /r at all, which also prints the version;
   - quotes that end inside the word ("ve"r) or stand around the switch (cmd "/c" ver);
-  - other text between cmd and /r, or between cmd and a switch with no space after it (cmd foo /r ver);
   - cmd.exe copied under another name;
   - parent programs in other folders, such as ProgramData, Desktop, the rest of AppData\Local or C:\tmp.
   Tuning: exclude a known in-house tool by its exact ParentImage rather than by folder.
 references:
   - https://visiutrgv.org/research/sandbox/2e7371ac46e29730ed2739b041c619ea86d41a7b5032259a02f9fc8ac397988a/
+  - https://github.com/python/cpython/blob/3d8993a744813c5144851da5347d7b4b1885f234/Lib/platform.py#L356-L366
+  - https://github.com/python/cpython/blob/0a7dcbdb13f1f2ab6e76e1cff47e80fb263f5da0/Lib/platform.py#L359-L369
   - https://github.com/python/cpython/blob/de54cf5be371a6f5e2e9f208c38def5f81d3ef02/Lib/platform.py#L263-L292
   - https://github.com/python/cpython/blob/2dc476bcb9142cd25d7e1d52392b73a3dcdf1756/Lib/platform.py#L384-L413
 author: Damian Villarreal (VISI)
 date: 2026-12-28
-modified: 2026-12-29
+modified: 2026-12-30
 tags:
   - attack.discovery
   - attack.t1082
@@ -33,8 +34,10 @@ logsource:
 detection:
   selection_image:
     Image|endswith: '\cmd.exe'
+  # cmd.exe skips all text before its first /c, /k or /r, its own name too, so "/c ver" and "x /r ver" work like "cmd /c ver".
+  # The second alternative finds a cmd that another one starts, as in cmd /c "cmd /c ver".
   selection_ver:
-    CommandLine|re|i: '(\s/c\s|cmd(\.exe)?"?[\s,;=]*(/[^\s/crk][^\s/]*\s*){0,8}/[cr])[\s"@(^,;=]*v\^?e\^?r[\s".,;:=+&()^\\\[\]]*$'
+    CommandLine|re|i: '(^[^/]*(/[^/crk][^/]*)*|cmd(\.exe)?"?[\s,;=]*(/[^\s/crk][^\s/]*\s*)*)/[cr][\s"@(^,;=]*v\^?e\^?r[\s".,;:=+&()^\\\[\]]*$'
   selection_parent:
     ParentImage|contains:
       - '\AppData\Local\Temp\'
@@ -49,6 +52,7 @@ falsepositives:
   - Legitimate Python tools packed with Nuitka as one file on those Python versions and run from one of these folders; built with Nuitka 2.6 or older, or with --onefile-no-dll, they run from a folder in %TEMP% wherever the file itself is
   - Other per-user programs kept under AppData\Roaming that run cmd /c ver to check the Windows version
   - Installers unpacked into Temp that run cmd /c ver to check the Windows version
+  - A command that only ends in such text, as in cmd /c echo cmd /c ver
 level: low
 x_expected_alert_scenario: A program running from a temp, download or other listed user-writable folder started cmd.exe only to read the Windows version. On its own this is a discovery step that legitimate tools also take, so check what the parent program is and what else it did.
 x_investigation:
