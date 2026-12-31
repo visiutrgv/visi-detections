@@ -2,7 +2,7 @@ title: Potential System and Hidden Attributes Set by Attrib in User-Writable Fol
 id: ddc8d9f9-5469-4f91-a011-e2b175150efe
 status: experimental
 description: |
-  Detects attrib.exe, or cmd.exe with attrib in its command line, setting both the system (+s) and hidden (+h) attributes on a path in an AppData, Temp, ProgramData, Documents, Downloads, Desktop or Users\Public folder.
+  Detects attrib.exe, or cmd.exe with attrib in its command line, with both the system (+s) and hidden (+h) switches and a path in an AppData, Temp, ProgramData, Documents, Downloads, Desktop or Users\Public folder.
   The folders themselves count as targets too, and slashes may lean either way. One action run through cmd /c or cmd /k usually gives two matching events, one for cmd.exe and one for attrib.exe.
   Explorer does not show files with both attributes unless the user turns off the hiding of protected operating system files.
   A DarkComet sample ran cmd.exe /k attrib with +s +h on its own executable in the user's Temp folder, and on the Temp folder itself, in VISI's malware sandbox.
@@ -14,7 +14,7 @@ description: |
   - attributes set through PowerShell or the SetFileAttributes API;
   - +h without +s;
   - targets outside the listed folders;
-  - a malicious file named exactly desktop.ini, and a cmd.exe line that hides a desktop.ini and another file, where only the attrib.exe event of the other file matches.
+  - a malicious file named exactly desktop.ini, and a cmd.exe line that hides another file and also names a path ending in \desktop.ini, where only the attrib.exe event of the other file may match.
   Tuning: exclude a known installer by its exact CommandLine or ParentImage, never by a user-writable folder.
 references:
   - https://visiutrgv.org/research/sandbox/e62b248d1dab0ee19cc57182864ad1d7bf0e34aef9dc5a3db525dbdbeb91da0d/
@@ -22,7 +22,7 @@ references:
   - https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/attrib
 author: Damian Villarreal (VISI)
 date: 2026-12-26
-modified: 2026-12-29
+modified: 2026-12-30
 tags:
   - attack.stealth
   - attack.t1564.001
@@ -37,28 +37,35 @@ detection:
   selection_cmd:
     Image|endswith: '\cmd.exe'
     CommandLine|contains: 'attrib'
-  selection_flags:
-    CommandLine|contains|all:
-      - '+s'
-      - '+h'
+  # As words of their own: attrib refuses "+s" in quotes, +sh and +s+h, and A+S.txt is a file name.
+  selection_system:
+    CommandLine|re|i: '\s\+s([\s"&|)<>]|$)'
+  selection_hidden:
+    CommandLine|re|i: '\s\+h([\s"&|)<>]|$)'
   selection_path:
-    CommandLine|re|i: '[\\/](Users[\\/]Public|(AppData|Temp|ProgramData|Documents|Downloads|Desktop)([\\/"&|)<>]|\s+([-+][a-z]([^a-z]|$)|/[a-z]|[0-9]?[<>]|[&|)])|\s*$))'
+    CommandLine|re|i: '[\\/](Users[\\/]Public|AppData|Temp|ProgramData|Documents|Downloads|Desktop)([\\/"&|)<>]|\s+([-+][a-z]([^a-z]|$)|/[a-z]|[0-9]?[<>]|[&|)])|\s*$)'
   filter_main_desktop_ini:
     CommandLine|re|i: '[\\/]desktop\.ini"*(\s+[-+/][a-z])*\s*$'
-  filter_main_desktop_ini_cmd:
+  # In cmd.exe the name may be followed by another command. Within quotes an & belongs to the name, so a
+  # quoted name has to end at the quote, and one without quotes has to follow attrib or a switch.
+  filter_main_desktop_ini_cmd_quoted:
     Image|endswith: '\cmd.exe'
-    CommandLine|re|i: '[\\/]desktop\.ini"*(\s+[-+/][a-z])*\s*(["&|)<>]|[0-9][<>])'
-  condition: (selection_attrib or selection_cmd) and selection_flags and selection_path and not 1 of filter_main_*
+    CommandLine|re|i: '"[^"]*[\\/]desktop\.ini"(\s+[-+/][a-z])*[\s"]*([0-9]?[<>]|[&|]|\)+([\s"&|<>]|$)|$)'
+  filter_main_desktop_ini_cmd_unquoted:
+    Image|endswith: '\cmd.exe'
+    CommandLine|re|i: '(attrib(\.exe)?"?|\s[-+/][a-z])\s+[^\s"&|<>]*[\\/]desktop\.ini(\s+[-+/][a-z])*([\s"]+[0-9][<>]|[\s"]*([&|<>]|\)+([\s"&|<>]|$)|$))'
+  condition: (selection_attrib or selection_cmd) and selection_system and selection_hidden and selection_path and not 1 of filter_main_*
 falsepositives:
   - Installers or updaters that hide their own state folder under ProgramData or AppData with attrib +s +h; exclude the exact CommandLine or ParentImage
   - Admin scripts that hide a marker file in a user profile
   - A folder with one of these names anywhere else, on any drive or share, such as D:\Data\Documents
-  - A folder elsewhere whose name starts with one of these words and an &, such as D:\Shares\Downloads & Drivers
+  - A folder elsewhere whose name starts with one of these words and an & or a ), such as D:\Shares\Downloads & Drivers
   - Folder customization through cd, as in cmd /c cd /d C:\Users\j\Documents && attrib +s +h desktop.ini, because the target then has no path
+  - A file or folder whose own name has +s or +h as a separate word, as in attrib +h "C:\Temp\a +s b.txt"
   - A cmd.exe line that only mentions attrib +s +h with such a path as text (for example cmd /c echo)
 level: medium
-x_expected_alert_scenario: A process ran attrib to mark a file or folder in one of the listed folders as both system and hidden, which keeps it out of view in Explorer. Check what the target is and which program started the command.
-x_performance_impact: Low - the image name and substrings are checked together with three short regexes on the process command line.
+x_expected_alert_scenario: A command line asks attrib to set both the system and the hidden attribute and names a path in one of the listed folders. Files with both attributes stay out of view in Explorer. Check whether attrib ran, what the target is and which program started the command.
+x_performance_impact: Low - the image name and substrings are checked together with a few short regexes on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
 x_visi_approved_by: damian

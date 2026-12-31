@@ -15,6 +15,22 @@ match:
   - ["C:\\Windows\\System32\\schtasks.exe", "SCHTASKS.EXE -CREATE -F -SC:ONLOGON -RL:HIGHEST -TN Updater -TR C:\\Users\\Public\\upd.exe"]
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc onlogon /rl highest /tn Updater /tr \"%PUBLIC%\\upd.exe\""]
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create -f -sc onlogon /rl highest /tn Updater /tr %TMP%\\upd.exe"]
+  # what ends the file name for cmd.exe
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat&exit"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat>nul 2>&1"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c (C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat)"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c \"C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat\" x"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat,x"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat|more"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat x"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat<nul"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat(x"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat;x"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.tmp.bat=x"]
+  # the wrapper matches, and its child does not when TEMP is C:\Windows\Temp (no_match has the child)
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c schtasks /create /f /sc onlogon /rl highest /tn U /tr %TEMP%\\app.exe"]
+  # a false positive the rule names
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c del C:\\Temp\\tmp1234.tmp.bat"]
 no_match:
   - ["C:\\visi-tmp\\b\\vendorsetup.exe", "C:\\visi-tmp\\b\\vendorsetup.exe schtasks /create /f /sc onlogon /rl highest /tn ContosoAgent /tr \"C:\\Program Files\\Contoso\\agent.exe\""]
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc daily /st 02:00 /tn VisiBackup /tr C:\\Users\\Public\\backup.exe"]
@@ -30,3 +46,8 @@ no_match:
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /change /tn Updater /rl highest /tr C:\\Users\\Public\\upd.exe"]
   - ["C:\\Windows\\System32\\schtasks.exe", "schtasks /create /f /sc onlogon /rl highest /tn ContosoAgent /tr \"C:\\Program Files\\Contoso\\agent.exe\""]
   - ["C:\\Windows\\System32\\cmd.exe", "cmd /c C:\\Users\\user1\\AppData\\Local\\Temp\\tmpC4D1.bat"]
+  - ["C:\\Windows\\System32\\schtasks.exe", "schtasks  /create /f /sc onlogon /rl highest /tn U /tr C:\\Windows\\Temp\\app.exe"]
+  # longer names
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c type C:\\Reports\\tmp1234.tmp.bat.txt"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c type C:\\Reports\\tmp1234.tmp.batch"]
+  - ["C:\\Windows\\System32\\cmd.exe", "cmd /c type C:\\Reports\\tmp1234.tmp.bat-old"]

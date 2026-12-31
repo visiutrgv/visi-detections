@@ -506,6 +506,15 @@ def render(rule_path: Path) -> dict[str, str]:
     name = name_of(rule_path)
     fps = "; ".join(str(f).rstrip(".") for f in raw.get("falsepositives", []))
 
+    # With no original file name in the query, a renamed copy is missed in every log.
+    about = rule_text.prose(rule_text.before_tuning(raw.get("description", raw["title"])))
+    only_image = "the query reads the image name only"
+    in_some_logs = ", in logs without the original file name"
+    if renamed and in_some_logs in about:
+        about = about.replace(in_some_logs, f", because {only_image}")
+    elif renamed:
+        about += f" T{only_image[1:]}, so it also misses a renamed copy of the program."
+
     def said(text) -> str:
         return rule_text.named(rule_text.one_line(text), WORDS.get(category, {}))
 
@@ -513,8 +522,7 @@ def render(rule_path: Path) -> dict[str, str]:
     words += [str(raw["logsource"].get("product", "")), "visi"]
     meta = {
         "metadata_details": {
-            "purpose": said(f'{rule_text.prose(rule_text.before_tuning(raw.get("description", raw["title"])))} {READS.get(category, "")}'
-                            + (" The query reads the image name only, so it also misses a renamed copy of the program." if renamed else "")),
+            "purpose": said(f"{about} {READS.get(category, '')}"),
             "mitre_tactic_technique": Literal(attack_lines(raw.get("tags", []))),
             "datasource": "SentinelOne EDR",
             "search_type": "star_rule",
