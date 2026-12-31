@@ -11,6 +11,7 @@ match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "\"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -WindowStyle  Hidden -NonInteractive -Command  -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe /WindowStyle Hidden /Command -"]
   - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -NoLogo -NoProfile -win hidden -com -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -windowstyl hidden -c -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -W 'Hidden' -NoProfile -ExecutionPolicy Bypass -NoLogo -COMMAND -"]
   - ["C:\\visi-tmp\\x\\powershell.exe", "C:\\visi-tmp\\x\\powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -NoLogo -Command -"]
   - ["C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -ExecutionPolicy Bypass -WindowStyle:Hidden -Command -", {ParentImage: "C:\\ProgramData\\loader.exe"}]
@@ -36,6 +37,10 @@ match:
   # renamed copies, found by the original file name
   - ["C:\\Users\\Public\\svc.exe", "svc.exe -nop -w hidden -c -", {OriginalFileName: PowerShell.EXE}]
   - ["C:\\Users\\Public\\svc.exe", "svc.exe -nop -w hidden -c -", {OriginalFileName: pwsh.dll}]
+  # false positives the rule names
+  - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -File report.ps1 -W 1 -Path -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -Command \"Write-Output 'Use -WindowStyle Hidden -File - here'\""]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -WindowStyle Hidden -Command docker build --file - C:\\app"]
 no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell -NoProfile -NonInteractive -Command -"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command Get-Date"]
@@ -63,3 +68,6 @@ no_match:
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden -Command \u2013"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -nop -w hidden -c --"]
   - ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "powershell.exe -WindowStyle Hidden -Command docker build -f - ."]
+  # -Width is no short form of -WindowStyle.
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -File report.ps1 -Width 1 -Path -"]
+  - ["C:\\Program Files\\PowerShell\\7\\pwsh.exe", "pwsh.exe -WindowStyle Normal -File report.ps1 -Width 1 -Path -"]

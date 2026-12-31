@@ -381,6 +381,13 @@ class Changed(unittest.TestCase):
             body = b[target]["body"]
             self.assertIn(f"The matched events are in https://github.com/visiutrgv/visi-detections/blob/main/datasets/{XMRIG}/sandbox-sysmon_linux.log, with", body, target)
             self.assertNotIn("That log is not published", body, target)
+        # a reference of the rule that names a commit of the same log is the better link
+        pinned = f"https://github.com/visiutrgv/visi-detections/blob/{'c' * 40}/datasets/{XMRIG}/sandbox-sysmon_linux.log"
+        rule = self.root / "sigma" / f"{XMRIG}.yml"
+        text = rule.read_text(encoding="utf-8")
+        rule.write_text(text.replace("references:\n", f"references:\n    - {pinned}\n", 1), encoding="utf-8", newline="\n")
+        self.assertIn(f"The matched events are in {pinned}, with", self.build("sigma")["sigma"]["body"])
+        rule.write_text(text, encoding="utf-8", newline="\n")
         doc["sandbox_check"]["path"] = "../x.log"
         p.write_text(yaml.safe_dump(doc, sort_keys=False), encoding="utf-8", newline="\n")
         self.assertIn("That log is not published.", self.build("sigma")["sigma"]["body"])

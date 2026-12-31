@@ -2,9 +2,9 @@ title: Potential Hidden PowerShell Execution With Script From Standard Input
 id: 03554996-5155-48c1-b465-a99e4482d696
 status: experimental
 description: |
-  Detects powershell.exe or pwsh.exe started with a hidden window and a lone '-' argument, which normally tells PowerShell to read its script from standard input.
+  Detects powershell.exe or pwsh.exe with a command line that asks for a hidden window and has a lone '-' argument, which normally tells PowerShell to read its script from standard input.
   The script then does not appear on the command line. The window switch counts with -WindowStyle and Hidden shortened or not (-w h, -win hidden), with the value 1, and with -, / or another dash PowerShell accepts (en dash, em dash, horizontal bar) before it, or two dashes, which pwsh.exe accepts.
-  The '-' must be the last argument, or follow -File. What stands before a last '-' is not checked, so one that belongs to the script or to another program matches too.
+  The '-' must be the last argument, or follow -File. What stands before a last '-' is not checked, so one that belongs to the script or to another program matches too. So does text inside an inline command, or an argument of a script, that only looks like these switches.
   A MopsStealer sample started powershell.exe this way in VISI's malware sandbox, with -WindowStyle Hidden and -Command -.
   Not covered:
   - a renamed copy of PowerShell, in logs without the original file name;
@@ -21,7 +21,7 @@ references:
   - https://github.com/PowerShell/PowerShell/blob/713e77f15f63bae9f23fb02045c7843ad6a8769b/src/Microsoft.PowerShell.ConsoleHost/host/msh/CommandLineParameterParser.cs
 author: Damian Villarreal (VISI)
 date: 2026-12-26
-modified: 2026-12-29
+modified: 2026-12-30
 tags:
   - attack.execution
   - attack.t1059.001
@@ -41,16 +41,19 @@ detection:
   selection_stdin:
     CommandLine|re|i: '\s(-|"-")\s*$|\s"?(/|[-–—―]{1,2})fi(le?)?"?\s+(-|"-")\s'
   selection_hidden:
-    CommandLine|re|i: '\s"?(/|[-–—―]{1,2})w(i[a-z]{0,9})?"?(:|\s+)([''"]\s*)?(h(i(d(d(en?)?)?)?)?|[+0]*1)([''",\s]|$)'
+    CommandLine|re|i: '\s"?(/|[-–—―]{1,2})w(i(n(d(o(w(s(t(y(le?)?)?)?)?)?)?)?)?)?"?(:|\s+)([''"]\s*)?(h(i(d(d(en?)?)?)?)?|[+0]*1)([''",\s]|$)'
   condition: all of selection_*
 falsepositives:
   - Deployment or RMM agents that start a hidden PowerShell and pipe a script into it; exclude the agent by its exact ParentImage
   - A hidden PowerShell whose own unquoted command, or the arguments of its script, end in a lone '-', as in -Command kubectl apply -f - or -File import.ps1 -Path -
+  - A hidden PowerShell that runs a command with a --file - of its own before its last argument, as in -Command docker build --file - C:\app
+  - A script whose own arguments look like these switches, as in -File report.ps1 -W 1 -Path -
+  - An inline command that only contains such text, as in -Command "Write-Output 'Use -WindowStyle Hidden -File - here'"
   - Custom in-house launchers or installers that feed PowerShell through standard input with a hidden window
 level: medium
-x_expected_alert_scenario: PowerShell was started with a hidden window and given a lone '-' argument, which normally makes it read its script from standard input, so the script does not appear on the command line.
+x_expected_alert_scenario: PowerShell's command line asks for a hidden window and has a lone '-' argument. Together they normally make it read its script from standard input without showing a window, so the script does not appear on the command line. Check first that both belong to PowerShell itself and not to text inside a command or to a script's own arguments.
 x_investigation:
-  - Read PowerShell's script block log (event ID 4104 in Microsoft-Windows-PowerShell/Operational) for the same process ID, if it is on. It holds the script that the command line does not show.
+  - Read PowerShell's script block log for the same process ID, if it is on. That is event ID 4104, in Microsoft-Windows-PowerShell/Operational for powershell.exe and in PowerShellCore/Operational for pwsh.exe, which needs PowerShell's event manifest to be registered. It holds the script that the command line does not show.
 x_performance_impact: Low - two bounded regexes on the command line of PowerShell processes only.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5

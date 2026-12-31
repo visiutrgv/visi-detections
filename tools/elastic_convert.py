@@ -621,7 +621,7 @@ def guide(name: str, raw_rule: dict, os_name: str) -> str:
         *(["### What this rule does not cover", "", *[f"- {capital(said(x))}." for x in about["gaps"]], ""] if about["gaps"] else []),
         "### Response and remediation", "",
         f"- If the activity is not authorized, isolate the {os_name} host and end the process and what it started.",
-        "- Keep the program and its configuration for analysis, then remove them and any persistence that starts them again.",
+        "- Keep copies of the malicious files and scripts for analysis, then remove them and any persistence that starts them again. Leave programs that belong to the system in place.",
         "- Find how the attacker got in, close that path, and reset the credentials the host held.",
         "- Restore the host to a known good state, and add what you found (addresses, hashes, file names) to your blocklists.",
     ]) + "\n"
