@@ -41,13 +41,20 @@ s1_tenant_test:
     run through cmd.exe gave two events each. desktop.ini, +h alone, -s -h, a target outside the
     listed folders and dir /a:hs did not match, and cmd /c echo with the same words did, as the
     false positives say. Over the 30 days before the test the query matched nothing, but that
-    tenant had no attrib.exe starts, so this says little about noise. The query changed after the
-    test and has not run on a tenant since: every listed folder now matches as a target itself,
-    quoted or not. The tested query did that only for Users\Public, a quoted Temp and a Temp
-    under AppData. On 2026-12-29 paths with forward slashes were added, and the
-    desktop.ini filter was narrowed to commands whose target is a file with exactly that name.
-    Since 2026-12-30 a longer name such as "desktop.ini&x.exe" is no longer left out in a cmd.exe
-    line, +s and +h have to be words of their own, and Users\Public has to be the whole folder name.
+    tenant had no attrib.exe starts, so this says little about noise. The query changed after
+    that test: every listed folder now matches as a target itself, quoted or not. The query of
+    2026-12-28 did that only for Users\Public, a quoted Temp and a Temp under AppData. On
+    2026-12-29 paths with forward slashes were added, and the desktop.ini filter was narrowed to
+    commands whose target is a file with exactly that name. A SentinelOne maintainer ran the
+    changed query on 2026-12-31, in the review of Sentinel-One/ai-siem#199, as a Custom
+    Detection rule on a lab tenant with harmless stand-ins on a Windows Server 2022 endpoint.
+    All 8 positive commands matched, among them an unquoted Temp folder, the Downloads folder
+    itself, forward slashes and desktop.ini.txt, a live alert was raised, and none of 6 negative
+    commands matched. A target named exactly desktop.ini did not match, and the cmd /c echo
+    false positive still did. Over 30 days on that tenant it matched only the stand-ins of the
+    earlier review. The query changed again after that run and has not run on a tenant in this
+    form: a longer name such as "desktop.ini&x.exe" is no longer left out in a cmd.exe line, +s
+    and +h have to be words of their own, and Users\Public has to be the whole folder name.
 upstream_hold:
   sigma: >-
     Three SigmaHQ rules already cover attrib. A small update to one of them, Hiding Files with

@@ -42,11 +42,16 @@ s1_tenant_test:
     under %TEMP%, another option order with extra spaces, and the tmpXXXX.tmp.bat batch). An
     at-logon task in Program Files, a daily task, /rl limited, schtasks /query and an ordinary
     batch file did not match. Over the 30 days before the test the query matched nothing in
-    about 954,000 Windows process events. The query changed after the test and has not run on a
-    tenant since: quoted options and values, and a colon before the value, now match too.
-    On 2026-12-29 the en dash, em dash and horizontal bar before create were removed, because
-    schtasks.exe refuses them. Since 2026-12-30 the batch file name has to end after .bat, so
-    tmpXXXX.tmp.bat.txt no longer matches.
+    about 954,000 Windows process events. The query changed after that test: quoted options and
+    values, and a colon before the value, now match too. On 2026-12-29 the en dash, em dash and
+    horizontal bar before create were removed, because schtasks.exe refuses them. A SentinelOne
+    maintainer ran the changed query on 2026-12-31, in the review of Sentinel-One/ai-siem#199,
+    as a Custom Detection rule on a lab tenant with harmless stand-ins on a Windows Server 2022
+    endpoint. All 6 positive commands matched, among them quoted options, quoted values and
+    /sc:onlogon, a live alert was raised, and none of 5 negative commands matched. Over 30 days
+    on that tenant it matched only the stand-ins of the earlier review. The query changed again
+    after that run and has not run on a tenant in this form: the batch file name has to end
+    after .bat, so tmpXXXX.tmp.bat.txt no longer matches.
 upstream_hold:
   sigma: >-
     SigmaHQ already finds the task half with three rules (81325ce1, 7a02e22e and 92626ddd). Only the

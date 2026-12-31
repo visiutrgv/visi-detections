@@ -42,14 +42,20 @@ s1_tenant_test:
     without a hidden window, a hidden window with an inline command or with -File and a script,
     -WindowStyle Normal, and a cmd line that only names the switches did not match. pwsh.exe was
     checked on a sample command line only. Over the 30 days before the test the query matched
-    nothing, with about 1,800 PowerShell starts. The query changed after the test and has not run
-    on a tenant since: a lone dash without -Command, a quoted dash, -File - with
-    arguments, Unicode dashes, shortened values and the value 1 now match too.
-    Edited again on 2026-12-29, also not run on a tenant: switches written with two dashes match,
-    and -wd and -wo, which set the working directory, no longer count as the window style.
-    Since 2026-12-30 only -WindowStyle itself counts, in full or shortened, so a script's own -Width 1 does not.
-    What the tested query matched and this one does not: -Command - with other arguments after
-    it, such as -Command - foo, because PowerShell refuses that.
+    nothing, with about 1,800 PowerShell starts. The query changed after that test: a lone dash
+    without -Command, a quoted dash, -File - with arguments, Unicode dashes, shortened values
+    and the value 1 now match too. Edited again on 2026-12-29: switches written with two dashes
+    match, and -wd and -wo, which set the working directory, no longer count as the window
+    style. What the query of 2026-12-28 matched and this one does not: -Command - with other
+    arguments after it, such as -Command - foo, because PowerShell refuses that. A SentinelOne
+    maintainer ran the changed query on 2026-12-31, in the review of Sentinel-One/ai-siem#199,
+    as a Custom Detection rule on a lab tenant with harmless stand-ins on a Windows Server 2022
+    endpoint. All 11 positive commands matched, a live alert was raised, and none of 7 negative
+    commands matched. Ten of the 11 ran their script in Windows PowerShell 5.1, which refuses
+    the eleventh, --w hidden. pwsh.exe was not installed there and was again checked on sample
+    command lines only. Over 30 days on that tenant it matched only the stand-ins of the earlier
+    review. The query changed again after that run and has not run on a tenant in this form:
+    only -WindowStyle itself counts, in full or shortened, so a script's own -Width 1 does not.
 stand_ins: >-
   Each powershell.exe and pwsh.exe was a renamed copy of whoami.exe, which refuses the arguments, so no
   PowerShell read a script. Only the program names and the command lines are real.
