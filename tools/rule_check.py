@@ -656,7 +656,7 @@ def command_lines(rule: Rule):
         yield "error", f"no {' and no '.join(missing)} line in {rule.file}, so nothing shows which forms of the command the rule finds"
 
 
-SHELL_LINE = re.compile(r"((?:\S*busybox\s+)?\S+\s+(?:-\S+\s+)*?-[A-Za-z]*c\s+)(\S.*)", re.S)
+SHELL_LINE = re.compile(r"((?:\S*busybox\s+)?\S+\s+(?:-\S+\s+)*?-[A-Za-z]*c\s+(?:--\s+)?)(\S.*)", re.S)
 REDIRECT = re.compile(r"\s*\d?>+\s*\S+$")
 
 

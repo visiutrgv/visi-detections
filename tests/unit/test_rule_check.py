@@ -328,6 +328,7 @@ class Shells(Case):
 
         self.assertEqual(script("/usr/bin/dash", "sh -c 'pkill x'"), ("sh -c ", "pkill x"))
         self.assertEqual(script("/usr/bin/bash", "bash -x -lc a 'b' 'c'"), ("bash -x -lc ", "a 'b' 'c'"))
+        self.assertEqual(script("/usr/bin/dash", "sh -c -- pkill x"), ("sh -c -- ", "pkill x"))  # glibc's system()
         self.assertEqual(script("/usr/bin/busybox", "busybox sh -c id"), ("busybox sh -c ", "id"))
         self.assertIsNone(script("/usr/bin/bash", "bash /opt/skill -c x"))
         self.assertIsNone(script("/usr/bin/python3", "python3 -c x"))
