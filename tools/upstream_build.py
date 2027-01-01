@@ -280,7 +280,7 @@ class Rule:
                + (" One command can start more than one process that matches." if c["true_positive"] > attacks else ""),
                f"- {count(look_alikes, 'benign look-alike')}: {c['benign'] or 'none'} of the {c['benign_events']:,} events match."]
         if c["lines"]:
-            out.append(f"- {count(c['lines'], 'example command line')}, not recorded: the {c['lines_match']} that should match do, the other {c['lines'] - c['lines_match']} don't.")
+            out.append(f"- {count(c['lines'], 'example command line')}, tested as text and not as recorded events: the {c['lines_match']} that should match do, the other {c['lines'] - c['lines_match']} don't.")
         normal = self.normal_events()
         if normal:
             out.append(f"- {normal:,} events of ordinary activity on lab hosts: no match.")
@@ -913,7 +913,7 @@ def elastic(r: Rule) -> Submission:
         f"- {count(len(r.tests('true_positive')), 'attack command')}: {count(matched, 'matching event')}."
         + (" One command can start more than one process that matches, so one action can raise more than one alert." if matched > len(r.tests("true_positive")) else ""),
         f"- {count(len(r.tests('benign')), 'benign look-alike')}: {benign} of the events match.",
-        *([f"- {count(c['lines'], 'example command line')}, not recorded: the {c['lines_match']} that should match do, the other {c['lines'] - c['lines_match']} don't."] if c.get("lines") else []),
+        *([f"- {count(c['lines'], 'example command line')}, tested as text and not as recorded events: the {c['lines_match']} that should match do, the other {c['lines'] - c['lines_match']} don't."] if c.get("lines") else []),
         "",
         f"The logs are in [`datasets/{r.name}`]({REPO_URL}/tree/main/datasets/{r.name}). They are Sysmon events mapped to ECS fields. "
         + ("Sysmon has no argument list, so `process.args` is the command line split at spaces. " if "process.args" in ec.query_of(text) else "")

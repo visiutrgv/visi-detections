@@ -39,7 +39,7 @@ benign:
       New-Item -ItemType Directory -Force -Path $d | Out-Null
       Copy-Item C:\Windows\System32\whoami.exe 'C:\Users\victim\AppData\Local\BraveSoftware\Update\BraveUpdate.exe'
       Remove-Item -Recurse -Force 'C:\Users\victim\AppData\Local\BraveSoftware'
-  - name: browser program and a settings file under BraveSoftware
+  - name: browser program and a text log under BraveSoftware
     description: Near miss for branch 2, brave.exe in the Brave-Browser\Application subfolder and a text file in the BraveSoftware root.
     command: |
       $d = 'C:\Users\victim\AppData\Local\BraveSoftware\Brave-Browser\Application'
