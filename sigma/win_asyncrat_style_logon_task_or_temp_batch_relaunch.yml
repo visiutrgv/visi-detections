@@ -69,7 +69,7 @@ falsepositives:
   - A cmd.exe command that only reads, copies or deletes such a batch file, as in cmd /c del C:\Temp\tmp1234.tmp.bat
   - Analysts or IR scripts whose own command line quotes these schtasks arguments
 level: high
-x_expected_alert_scenario: A command line asks for an at-logon scheduled task with the highest run level and names a path in AppData\Roaming, AppData\Local or C:\Users\Public, or a cmd.exe command line names a batch file like tmpXXXX.tmp.bat. Either can be a program installing itself to start again. Check whether the task was registered and what it starts, or whether the batch file ran and what it did.
+x_expected_alert_scenario: A command line asks for an at-logon scheduled task with the highest run level and names a path in AppData\Roaming, AppData\Local or C:\Users\Public or a variable such as %TEMP%, or a cmd.exe command line names a batch file like tmpXXXX.tmp.bat. Either can be a program installing itself to start again. Check whether the task was registered and what it starts, or whether the batch file ran and what it did.
 x_performance_impact: Low - substring matching and short bounded regexes on the process command line.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5

@@ -39,7 +39,8 @@ s1_tenant_test:
     which matched and raised an alert, as did busybox killall, and a killall of an unlisted
     name did not match.
     The query changed after both tests and has not run on a tenant since: in a shell or
-    BusyBox command line the kill command must stand where a shell runs one, and the
+    BusyBox command line the kill command must stand where a shell runs one or behind a
+    word such as sudo, and the
     shell's own kill counts, also in a BusyBox shell. No longer matched, for example: a plain
     kill in a BusyBox shell line behind a wrapper that is not listed, such as ssh, runuser or
     find -exec, behind su with another user name than root, behind sudo -u with another name
@@ -48,4 +49,5 @@ s1_tenant_test:
     directly before the kill), or one written by echo for another shell to run. pkill and
     killall run that way on the same host still match as their own process. BusyBox awk
     matches only when a string ends right after the kill and its options, as in
-    system("kill -9 "$1), not when printf, sprintf or inner quotes build the command.
+    system("kill -9 "$1), also when it only prints that string,
+    but not when the string has a % format or inner quotes.
