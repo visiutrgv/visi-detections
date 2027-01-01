@@ -16,11 +16,11 @@ description: |
     "moneroocean" stays in.
     Not covered:
     - for example, the kill of a shell itself behind a wrapper that is not listed, such as ssh, runuser or find -exec
-    - the same kill behind su with another user name than root, behind sudo -u with another name and a second wrapper or more than three options, or where a value with a blank in quotes (X='a b') stands next to some wrappers or three times in a row, or a redirect goes to a file name with a blank
-    - a kill command that comes from a variable ($SUDO counts, but only directly before the kill)
+    - the same kill behind su with another user name than root, in some cases behind sudo -u with another name and a second wrapper or more than three options, or where a value with a blank in quotes (X='a b') stands next to some wrappers or three times in a row, or a redirect goes to a file name with a blank
+    - a kill command that comes from a variable ($SUDO counts directly before the kill, but mostly not with options or another wrapper)
     - process IDs that are read from a file
     - a line that only writes the command for another shell to run, as into a crontab or a pipe to sh; a pkill that it starts later matches
-    - a script file whose awk runs the kill, where awk is not BusyBox; BusyBox awk matches only when a string ends right after the kill and its options, as in system("kill -9 "$1), also when it only prints that string, but not when the string has a % format or inner quotes
+    - a script file whose awk runs the kill, where awk is not BusyBox; BusyBox awk matches when a string ends with the kill and its options, as in system("kill -9 "$1), also when it only prints that string, but mostly not when the string has a % format or inner quotes
 references:
     - https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html
     - https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/
@@ -121,7 +121,7 @@ falsepositives:
     - A kill command that is only text in a shell line, such as a commit message, a note written with a here-document, grep -E 'stop|kill xmrig' or echo sudo pkill xmrig
     - A script that checks with command -v kill whether the command exists and also names a listed miner
 level: high
-x_expected_alert_scenario: A dropper on a compromised Linux server runs pkill or killall against kinsing, kdevtmpfsi, xmrig or similar rival miners, or stops c3pool_miner.service, before installing its own miner.
+x_expected_alert_scenario: A command line on a Linux host names a miner such as kinsing, kdevtmpfsi or xmrig together with pkill, killall or kill, or systemctl stops a c3pool unit. Droppers do this to rival miners before they install their own. Check what was killed, what started the command, and whether a miner was installed after it.
 x_tuning: >-
     One dropper run produces a burst of matches within seconds (one for the shell and
     one for pkill per name). SentinelOne raises one alert per source storyline, so set a
