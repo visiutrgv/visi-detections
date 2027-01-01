@@ -2,7 +2,7 @@ title: Potential Brave Updater Masquerading Via File Name or BraveSoftware Folde
 id: 53c6e965-df44-41d8-af6b-0e4826f8060d
 status: experimental
 description: |
-  Detects a file with a program extension (.exe, .com, .scr or .pif) that is created with the name BraveUpdate outside a \BraveSoftware\Update\ folder and outside the temporary folders that Brave's installer unpacks to, or with any name directly in AppData\Local\BraveSoftware.
+  Detects a file with a program extension (.exe, .com, .scr or .pif) and the name BraveUpdate outside a \BraveSoftware\Update\ folder and outside the temporary folders that Brave's installer unpacks to, or with any name directly in AppData\Local\BraveSoftware.
   Those temporary folders are named GUM, one to four hexadecimal digits and .tmp, and stand directly in Temp, SystemTemp or a numbered folder of a Remote Desktop session in Temp. In them only BraveUpdate.exe is left out, because the installer unpacks no other form of the name.
   Brave keeps its own programs in subfolders of AppData\Local\BraveSoftware, such as Brave-Browser and Update.
   A QuasarRAT sample wrote BraveSetup.exe directly into that folder and BraveUpdate.exe into AppData\Roaming\SubDir in VISI's malware sandbox.
@@ -23,7 +23,7 @@ references:
   - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/utils.h#L940-L951
 author: Damian Villarreal (VISI)
 date: 2026-12-28
-modified: 2026-12-30
+modified: 2026-12-31
 tags:
   - attack.stealth
   - attack.t1036.005
@@ -52,7 +52,7 @@ falsepositives:
   - Brave's installer where the user's TEMP was moved to a folder that is not named Temp
   - A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known)
 level: medium
-x_expected_alert_scenario: A file named BraveUpdate with a program extension (.exe, .com, .scr or .pif) appeared outside the folders that Brave's updater uses, or a file with such an extension appeared directly in AppData\Local\BraveSoftware. Either can be malware that hides behind Brave's name, so check that it is a program, which process put it there and whether Brave signed it.
+x_expected_alert_scenario: A file named BraveUpdate with a program extension (.exe, .com, .scr or .pif) was created, changed or renamed outside the folders that Brave's updater uses, or a file with such an extension and any name directly in AppData\Local\BraveSoftware. In the installer's temporary folders only BraveUpdate.exe is left out. Either can be malware that hides behind Brave's name, so check that it is a program, which process made the change and whether Brave signed it.
 x_performance_impact: Low - a few short regexes and plain text comparisons on the path of file events.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
