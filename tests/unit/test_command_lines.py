@@ -44,6 +44,21 @@ class CommandLines(unittest.TestCase):
                 re.search(regex, start + unit * (32000 // len(unit)) + end, re.I)
                 self.assertLess(time.perf_counter() - begin, 1, (regex, start, unit, end))
 
+    def test_the_purge_rule_is_fast(self):
+        """Each repeated part of its regular expressions may be read in one way only. "<<a " could be read in two,
+        and each further one doubled the time. The short lines come first, so that such a fault fails and does not hang.
+        A part that repeats without a limit and takes its own beginning for a value, as in "sudo -u sudo -u ", is slow on the long lines."""
+        detection = yaml.safe_load((ROOT / "sigma" / "linux_competing_cryptominer_purge.yml").read_text(encoding="utf-8"))["detection"]
+        regexes = [x for d in detection.values() if isinstance(d, dict) for k, v in d.items() if "|re" in k for x in (v if isinstance(v, list) else [v])]
+        self.assertEqual(len(regexes), 6)
+        units = ("<<a ", "-- ", "-c -- ", '>"a" ', ">&a ", "-c ", "env ", "\nenv ", "timeout 5 ", 'timeout "5" ', "chroot -a -c ", "flock 5 ", "exec -a env ", "env -C /bin/env ", "/bin/env ",
+                 'X="" ', "X=' env' ", "'x=", "{X=", ";/", "-{ env ", "{ env >&", "\tenv\t5 ",
+                 "sudo -u ", "env  -I ", "sudo -&", '\n" X="', "--rcfile ", "$X timeout T -c\n", '"kill', 'system("')
+        for size, unit, start, regex in itertools.product((24, 5000), units, ("sh -c ", "bash -O x -c X='a' ", "awk "), regexes):
+            begin = time.perf_counter()
+            re.search(regex, start + unit * size + "!")
+            self.assertLess(time.perf_counter() - begin, 1, (regex, start, unit, size))
+
     def test_windash(self):
         def tree(condition: str):
             return et.ec.Query(et.ec.SigmaRule.from_yaml(
