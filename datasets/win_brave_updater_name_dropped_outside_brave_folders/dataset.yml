@@ -33,5 +33,5 @@ not_tested: >-
   excluded folders come from Brave's source code. The .com, .scr and .pif names and the SystemTemp folder
   are not in the recordings either.
 stand_ins: >-
-  The files that were dropped are copies of whoami.exe under the names above, and none of them was
+  The programs that were dropped are copies of whoami.exe under the names above, and none of them was
   started.

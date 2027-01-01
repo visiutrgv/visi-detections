@@ -18,7 +18,7 @@ description: |
     - for example, a shell's own kill command behind a wrapper that is not listed, such as ssh, runuser or find -exec
     - the same kill behind su with another user name than root before -c, in some cases behind sudo -u with another name and a second wrapper or more than three options, or where a value with a blank in quotes (X='a b') stands next to some wrappers or three times in a row, or a redirect goes to a file name with a blank
     - a kill command that comes from a variable ($SUDO counts directly before the kill, but mostly not with options or another wrapper)
-    - process IDs that are read from a file
+    - process IDs that are read from a file, when the command line names no miner or pool
     - a line that only writes the command for another shell to run, as into a crontab or a pipe to sh; a pkill that it starts later matches
     - a script file whose awk runs the kill, where awk is not BusyBox; BusyBox awk matches when a string ends with the kill and its options, as in system("kill -9 "$1), also when it only prints that string, but mostly not when the string has a % format or inner quotes
 references:
@@ -128,6 +128,6 @@ x_tuning: >-
     cool-off on the rule: in a SentinelOne lab test, 13 matching events raised 5 alerts
     without one and 1 alert with a 60-minute cool-off (coolOffSettings.renotifyMinutes).
     A real dropper may give a different count. Kill lists whose names are not in this
-    rule, or that kill by mining-pool port or by PIDs read from hidden files, need a
-    separate rule.
+    rule, or that kill by mining-pool port or by PIDs read from hidden files without a miner's
+    name on the command line, need a separate rule.
 x_performance_impact: Low - an image check first (pkill, killall, kill, pgrep, busybox, a shell or systemctl), then string matching; shell, pgrep and BusyBox command lines also go through up to six regular expressions.
