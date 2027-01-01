@@ -1,0 +1,14 @@
+author: Damian Villarreal, VISI
+id: 9e78d7a4-0bea-5cbd-9b52-bcdf34c895bf
+date: '2026-12-27'
+description: 'AsyncRAT-Style Logon Task to AppData, Temp or Public Folder, or Temp Batch Relaunch: cmd-style schtasks onlogon highest task to Users Public; dash options, upper case and an action under %TEMP%; cmd runs a temp-named relaunch batch. Recorded on Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31, with harmless stand-ins and no internet access.'
+environment: visi_range_windows
+directory: win_asyncrat_style_logon_task_or_temp_batch_relaunch
+mitre_technique:
+    - T1053.005
+    - T1059.003
+datasets:
+    -   name: sysmon_windows
+        path: /datasets/attack_techniques/T1053.005/win_asyncrat_style_logon_task_or_temp_batch_relaunch/sysmon_windows.log
+        sourcetype: XmlWinEventLog
+        source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational

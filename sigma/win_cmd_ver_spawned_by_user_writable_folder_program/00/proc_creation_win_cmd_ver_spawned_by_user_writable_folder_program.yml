@@ -1,0 +1,51 @@
+title: Windows Version Discovery Via Cmd From a Common User-Writable Folder
+id: 575eefed-deec-4810-92c5-7731ba2c0b10
+status: experimental
+description: |
+    Detects cmd.exe started with /c or /r and only the ver command, by a program whose path contains AppData\Local\Temp, AppData\Roaming, Downloads, Users\Public or Windows\Temp.
+    Users can usually write to these folders. The rule only looks for their names anywhere in the path and does not check permissions, so D:\Archive\Windows\Temp matches too.
+    A second cmd /c ver at the end of the line counts as well, whatever stands before it, as in cmd /c echo x & cmd /c ver.
+    A VenusStealer sample packed with PyInstaller and started from %TEMP% ran cmd.exe /c "ver" in VISI's malware sandbox.
+    Python's platform module runs this command to read the Windows version in Python 3.8 to 3.11 (from 3.8.10 and 3.9.5). Python 3.12 and later ask WMI first and run ver only if that fails.
+    The folder is the one the parent program was started from, not the _MEI folder that a PyInstaller program unpacks its files to.
+references:
+    - https://visiutrgv.org/research/sandbox/2e7371ac46e29730ed2739b041c619ea86d41a7b5032259a02f9fc8ac397988a/
+    - https://github.com/python/cpython/blob/3d8993a744813c5144851da5347d7b4b1885f234/Lib/platform.py#L356-L366
+    - https://github.com/python/cpython/blob/0a7dcbdb13f1f2ab6e76e1cff47e80fb263f5da0/Lib/platform.py#L359-L369
+    - https://github.com/python/cpython/blob/de54cf5be371a6f5e2e9f208c38def5f81d3ef02/Lib/platform.py#L263-L292
+    - https://github.com/python/cpython/blob/2dc476bcb9142cd25d7e1d52392b73a3dcdf1756/Lib/platform.py#L384-L413
+author: Damian Villarreal (VISI)
+date: 2026-12-28
+tags:
+    - attack.discovery
+    - attack.t1082
+    - attack.execution
+    - attack.t1059.003
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection_image:
+        Image|endswith: '\cmd.exe'
+    # cmd.exe skips all text before its first /c, /k or /r, its own name too, so "/c ver" and "x /r ver" work like "cmd /c ver".
+    # It reads a slash together with the next character, so the /c in "cmd //c ver" is no switch.
+    # The second alternative finds a cmd that another one starts, as in cmd /c "cmd /c ver".
+    selection_ver:
+        CommandLine|re|i: '(^[^/]*(/[^crk][^/]*)*|cmd(\.exe)?"?[\s,;=]*(/[^\s/crk][^\s/]*\s*){0,8})/[cr][\s"@(^,;=]*v\^?e\^?r[\s".,;:=+&()^\\\[\]]*$'
+    selection_parent:
+        ParentImage|contains:
+            - '\AppData\Local\Temp\'
+            - '\AppData\Roaming\'
+            - '\Downloads\'
+            - '\Users\Public\'
+            - '\Windows\Temp\'
+    condition: selection_image and selection_ver and selection_parent
+falsepositives:
+    - Python 3.8 to 3.11 (from 3.8.10 and 3.9.5) installed by uv, which keeps it under AppData\Roaming\uv, also when a virtual environment in another folder uses it; pip and any script that calls platform.system(), platform.release(), platform.machine() or platform.platform() then run this command
+    - Legitimate Python tools packed with PyInstaller on those Python versions and run from one of these folders, which run the command for the same calls
+    - Legitimate Python tools packed with Nuitka as one file on those Python versions and run from one of these folders; built with Nuitka 2.6 or older, or with --onefile-no-dll, they run from the folder they unpack to, by default in %TEMP%, wherever the file itself is
+    - Other per-user programs kept under AppData\Roaming that run cmd /c ver to check the Windows version
+    - Installers unpacked into Temp that run cmd /c ver to check the Windows version
+    - A command that only ends in such text, as in cmd /c echo cmd /c ver
+    - A program in a folder that has one of these names but that users can't write to, such as a Downloads folder inside Program Files
+level: low

@@ -1,0 +1,61 @@
+title: AsyncRAT-Style Logon Task to AppData, Temp or Public Folder, or Temp Batch Relaunch
+id: 58561f86-fa17-4cf8-9cd3-43cf1eaa45bf
+status: experimental
+description: |
+    Detects a schtasks command line that asks for an at-logon task with the highest run level and names a path in AppData\Roaming, AppData\Local (with its Temp folder) or Users\Public, or a cmd.exe command line that names a batch file like a .NET temporary file (tmpXXXX.tmp.bat).
+    A command line does not show whether the task was registered, whether the path is the program it starts, or whether the batch file ran.
+    The public AsyncRAT source code creates the task when it installs itself with admin rights, and runs the batch file with or without them. An AsyncRAT sample did both in VISI's malware sandbox. The batch file waits, starts the installed copy and deletes itself.
+    The folders are AppData\Roaming, AppData\Local with its Temp folder and C:\Users\Public, written out or as %APPDATA%, %LOCALAPPDATA%, %TEMP%, %TMP% or %PUBLIC%. Task and payload names are not checked, since builders change them.
+    A task created through cmd /c schtasks can match twice, once for cmd.exe and once for schtasks.exe. Both command lines have to name one of these folders: cmd.exe replaces %TEMP%, so when that is C:\Windows\Temp, only its own line matches.
+    The level is high because such a task can start a program with elevated rights at every logon from a folder an ordinary user can write to.
+references:
+    - https://visiutrgv.org/research/sandbox/c48104caf420b760048570b9d525b5ab2fb07c00c7c7bd83c6fca527004f94af/
+    - https://github.com/NYAN-x-CAT/AsyncRAT-C-Sharp/blob/0f0cba4ec3985c38082c6abb3e1e01895120ffb6/AsyncRAT-C%23/Client/Install/NormalStartup.cs#L32-L79
+author: Damian Villarreal (VISI)
+date: 2026-12-26
+tags:
+    - attack.execution
+    - attack.persistence
+    - attack.privilege-escalation
+    - attack.t1053.005
+    - attack.t1059.003
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection_schtasks_image:
+        Image|endswith: '\schtasks.exe'
+    selection_schtasks_cli:
+        CommandLine|contains: 'schtasks'
+    # Only / and - here: schtasks.exe refuses an en dash, em dash or horizontal bar before an option.
+    selection_create:
+        CommandLine|contains:
+            - '/create'
+            - '-create'
+    selection_onlogon:
+        CommandLine|re: '(/|-)[sS][cC]"?(:|\s+)("+\s*)?[oO][nN][lL][oO][gG][oO][nN]'
+    selection_highest:
+        CommandLine|re: '(/|-)[rR][lL]"?(:|\s+)("+\s*)?[hH][iI][gG][hH][eE][sS][tT]'
+    selection_user_target:
+        CommandLine|contains:
+            - '\AppData\Roaming\'
+            - '\AppData\Local\'
+            - '\Users\Public\'
+            - '%APPDATA%'
+            - '%LOCALAPPDATA%'
+            - '%TEMP%'
+            - '%TMP%'
+            - '%PUBLIC%'
+    selection_cmd:
+        Image|endswith: '\cmd.exe'
+    # After .bat only what ends a file name for cmd.exe, so tmpXXXX.tmp.bat.txt does not count.
+    selection_tmp_bat:
+        CommandLine|re: '\\[tT][mM][pP][0-9a-fA-F]{1,8}\.[tT][mM][pP]\.[bB][aA][tT]([\s"&|<>(),;=]|$)'
+    condition: >
+        ((selection_schtasks_image or selection_schtasks_cli) and selection_create and selection_onlogon and selection_highest and selection_user_target) or (selection_cmd and selection_tmp_bat)
+falsepositives:
+    - Per-user software installers (for example updaters installed under AppData\Local) that register an at-logon task with the highest run level; exclude the vendor's exact task action path
+    - Installers or uninstallers that run a GetTempFileName cleanup batch (tmpXXXX.tmp.bat) through cmd.exe; exclude the installer by its exact ParentImage
+    - A cmd.exe command that only reads, copies or deletes such a batch file, as in cmd /c del C:\Temp\tmp1234.tmp.bat
+    - Analysts or IR scripts whose own command line quotes these schtasks arguments
+level: high

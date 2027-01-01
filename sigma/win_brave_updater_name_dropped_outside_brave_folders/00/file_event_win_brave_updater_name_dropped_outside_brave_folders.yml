@@ -1,0 +1,47 @@
+title: Potential Brave Updater Masquerading Via File Name or BraveSoftware Folder
+id: 53c6e965-df44-41d8-af6b-0e4826f8060d
+status: experimental
+description: |
+    Detects a file with a program extension (.exe, .com, .scr or .pif) and the name BraveUpdate outside a \BraveSoftware\Update\ folder and outside the temporary folders that Brave's installer unpacks to, or with any name directly in AppData\Local\BraveSoftware.
+    The rule leaves out temporary folders named GUM, one to four hexadecimal digits and .tmp that stand directly in Temp, SystemTemp or a numbered folder in Temp, which Windows can use for a Remote Desktop session. In them only BraveUpdate.exe is left out, because the installer unpacks no other form of the name.
+    Brave keeps its own programs in subfolders of AppData\Local\BraveSoftware, such as Brave-Browser and Update.
+    A QuasarRAT sample wrote BraveSetup.exe directly into that folder and BraveUpdate.exe into AppData\Roaming\SubDir in VISI's malware sandbox.
+references:
+    - https://visiutrgv.org/research/sandbox/b6d48c125cbc7e307594d69991faeb8b8be83bf3c1ad47fe882fa6a55bee2850/
+    - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/mi_exe_stub/mi.cc#L344-L409
+    - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/utils.h#L1044-L1082
+    - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/constants.h#L188-L197
+    - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/main.scons#L68-L74
+    - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/omaha_version_utils.py#L114-L135
+    - https://github.com/brave/omaha/blob/8bc4c5b1d4ca9aeb4a464fe458d5a3d1554503df/omaha/base/utils.h#L940-L951
+    - https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-gettempfilenamea
+author: Damian Villarreal (VISI)
+date: 2026-12-28
+tags:
+    - attack.stealth
+    - attack.t1036.005
+logsource:
+    product: windows
+    category: file_event
+detection:
+    selection_update_name:
+        TargetFilename|endswith:
+            - '\BraveUpdate.exe'
+            - '\BraveUpdate.com'
+            - '\BraveUpdate.scr'
+            - '\BraveUpdate.pif'
+    filter_optional_update_folder:
+        TargetFilename|contains: '\BraveSoftware\Update\'
+    # Brave's installer unpacks BraveUpdate.exe into a GUM<hex>.tmp folder: with admin rights in Windows\SystemTemp, or in
+    # BraveSoftware\Temp in Program Files if SystemTemp cannot be used; without them in the folder GetTempPath returns,
+    # which in a Remote Desktop session can be Temp\<session number>.
+    filter_optional_omaha_temp:
+        TargetFilename|re|i: '\\(SystemTemp|Temp(\\[0-9]+)?)\\GUM[0-9A-Fa-f]{1,4}\.tmp\\BraveUpdate\.exe$'
+    selection_brave_root_program:
+        TargetFilename|re|i: '\\AppData\\Local\\BraveSoftware\\[^\\]+\.(exe|com|scr|pif)$'
+    condition: (selection_update_name and not 1 of filter_optional_*) or selection_brave_root_program
+falsepositives:
+    - Software packaging, deployment or backup tools that put a copy of BraveUpdate.exe in a folder of their own
+    - Brave's installer where the user's temporary folder (TMP or TEMP) was moved to a folder that is not named Temp
+    - A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known)
+level: medium

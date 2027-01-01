@@ -1,0 +1,14 @@
+author: Damian Villarreal, VISI
+id: 89564092-b008-54c1-a1a9-265bc21d9687
+date: '2026-12-28'
+description: 'Windows Version Discovery Via Cmd From a Common User-Writable Folder: program in TEMP runs cmd.exe /C ver; program in C:\Users\Public runs cmd /c ver. Recorded on Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31, with harmless stand-ins and no internet access.'
+environment: visi_range_windows
+directory: win_cmd_ver_spawned_by_user_writable_folder_program
+mitre_technique:
+    - T1082
+    - T1059.003
+datasets:
+    -   name: sysmon_windows
+        path: /datasets/attack_techniques/T1082/win_cmd_ver_spawned_by_user_writable_folder_program/sysmon_windows.log
+        sourcetype: XmlWinEventLog
+        source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational

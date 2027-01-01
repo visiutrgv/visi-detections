@@ -1,0 +1,14 @@
+author: Damian Villarreal, VISI
+id: c92eea57-ea5a-5a5e-be6c-68f93843ad4d
+date: '2026-12-27'
+description: 'Potential Hidden PowerShell Execution With Script From Standard Input: stand-in powershell.exe with the sample''s exact arguments; short switches through cmd /c; pwsh.exe stand-in with shortened switches. Recorded on Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31, with harmless stand-ins and no internet access.'
+environment: visi_range_windows
+directory: win_powershell_hidden_window_script_from_stdin
+mitre_technique:
+    - T1059.001
+    - T1564.003
+datasets:
+    -   name: sysmon_windows
+        path: /datasets/attack_techniques/T1059.001/win_powershell_hidden_window_script_from_stdin/sysmon_windows.log
+        sourcetype: XmlWinEventLog
+        source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational

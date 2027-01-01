@@ -1,0 +1,13 @@
+author: Damian Villarreal, VISI
+id: e4c8f165-845f-5395-853c-6dfdf6f4aa13
+date: '2026-12-28'
+description: 'Potential Brave Updater Masquerading Via File Name or BraveSoftware Folder: BraveUpdate.exe dropped in a folder under AppData\Roaming; setup program dropped in the root of AppData\Local\BraveSoftware; BraveUpdate.exe dropped in a new ProgramData folder. Recorded on Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31, with harmless stand-ins and no internet access.'
+environment: visi_range_windows
+directory: win_brave_updater_name_dropped_outside_brave_folders
+mitre_technique:
+    - T1036.005
+datasets:
+    -   name: sysmon_windows
+        path: /datasets/attack_techniques/T1036.005/win_brave_updater_name_dropped_outside_brave_folders/sysmon_windows.log
+        sourcetype: XmlWinEventLog
+        source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational

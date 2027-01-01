@@ -1,0 +1,14 @@
+author: Damian Villarreal, VISI
+id: df4c0812-254e-564c-ba46-c18bdf517e3d
+date: '2026-12-27'
+description: 'Potential System and Hidden Attributes Set by Attrib in User-Writable Folder: attrib hides a dropped file in the user''s Temp folder; cmd runs attrib on the whole Temp folder; upper-case options before a Users Public path; cmd hides a ProgramData folder recursively. Recorded on Windows Server 2025 Standard Evaluation (Server Core), Sysmon 15.31, with harmless stand-ins and no internet access.'
+environment: visi_range_windows
+directory: win_attrib_system_hidden_on_user_writable_path
+mitre_technique:
+    - T1564.001
+    - T1059.003
+datasets:
+    -   name: sysmon_windows
+        path: /datasets/attack_techniques/T1564.001/win_attrib_system_hidden_on_user_writable_path/sysmon_windows.log
+        sourcetype: XmlWinEventLog
+        source: XmlWinEventLog:Microsoft-Windows-Sysmon/Operational

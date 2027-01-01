@@ -1,0 +1,56 @@
+title: Potential System and Hidden Attributes Set by Attrib in User-Writable Folder
+id: ddc8d9f9-5469-4f91-a011-e2b175150efe
+status: experimental
+description: |
+    Detects attrib.exe, or cmd.exe with attrib in its command line, with both the system (+s) and hidden (+h) switches and a path in an AppData, Temp, ProgramData, Documents, Downloads, Desktop or Users\Public folder.
+    The folders themselves count as targets too, and slashes may lean either way. One action run through cmd /c or cmd /k usually gives two matching events, one for cmd.exe and one for attrib.exe.
+    Explorer does not show files with both attributes unless the user turns off the hiding of protected operating system files.
+    A DarkComet sample ran cmd.exe /k attrib with +s +h on its own executable in the user's Temp folder, and on the Temp folder itself, in VISI's malware sandbox.
+    Commands whose target is a path that ends in \desktop.ini are left out, because Explorer folder customization sets these attributes on it.
+references:
+    - https://visiutrgv.org/research/sandbox/e62b248d1dab0ee19cc57182864ad1d7bf0e34aef9dc5a3db525dbdbeb91da0d/
+    - https://any.run/cybersecurity-blog/darkcomet-rat-technical-analysis/
+    - https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/attrib
+author: Damian Villarreal (VISI)
+date: 2026-12-26
+tags:
+    - attack.stealth
+    - attack.t1564.001
+    - attack.execution
+    - attack.t1059.003
+logsource:
+    product: windows
+    category: process_creation
+detection:
+    selection_attrib:
+        Image|endswith: '\attrib.exe'
+    selection_cmd:
+        Image|endswith: '\cmd.exe'
+        CommandLine|contains: 'attrib'
+    # As words of their own: attrib refuses "+s" in quotes, +sh and +s+h, and A+S.txt is a file name.
+    selection_system:
+        CommandLine|re|i: '\s\+s([\s"&|)<>]|$)'
+    selection_hidden:
+        CommandLine|re|i: '\s\+h([\s"&|)<>]|$)'
+    selection_path:
+        CommandLine|re|i: '[\\/](Users[\\/]Public|AppData|Temp|ProgramData|Documents|Downloads|Desktop)([\\/"&|)<>]|\s+([-+][a-z]([^a-z]|$)|/[a-z]|[0-9]?[<>]|[&|)])|\s*$)'
+    filter_main_desktop_ini:
+        CommandLine|re|i: '[\\/]desktop\.ini"*(\s+[-+/][a-z])*\s*$'
+    # In cmd.exe the name may be followed by another command. Within quotes an & belongs to the name, so a
+    # quoted name has to end at the quote, and one without quotes has to follow attrib or a switch.
+    filter_main_desktop_ini_cmd_quoted:
+        Image|endswith: '\cmd.exe'
+        CommandLine|re|i: '"[^"]*[\\/]desktop\.ini"(\s+[-+/][a-z])*[\s"]*([0-9]?[<>]|[&|]|\)+([\s"&|<>]|$)|$)'
+    filter_main_desktop_ini_cmd_unquoted:
+        Image|endswith: '\cmd.exe'
+        CommandLine|re|i: '(attrib(\.exe)?"?|\s[-+/][a-z])\s+[^\s"&|<>]*[\\/]desktop\.ini(\s+[-+/][a-z])*([\s"]+[0-9][<>]|[\s"]*([&|<>]|\)+([\s"&|<>]|$)|$))'
+    condition: (selection_attrib or selection_cmd) and selection_system and selection_hidden and selection_path and not 1 of filter_main_*
+falsepositives:
+    - Installers or updaters that hide their own state folder under ProgramData or AppData with attrib +s +h; exclude the exact CommandLine or ParentImage
+    - Admin scripts that hide a marker file in a user profile
+    - A folder with one of these names anywhere else, on any drive or share, such as D:\Data\Documents
+    - A folder elsewhere whose name starts with one of these words and an & or a ), such as D:\Shares\Downloads & Drivers
+    - Folder customization through cd, as in cmd /c cd /d C:\Users\j\Documents && attrib +s +h desktop.ini, because the target then has no path
+    - A file or folder whose own name has +s or +h as a separate word, as in attrib +h "C:\Temp\a +s b.txt"
+    - A cmd.exe line that only mentions attrib +s +h with such a path as text (for example cmd /c echo)
+level: medium

@@ -1,0 +1,200 @@
+[metadata]
+creation_date = "2026/12/31"
+integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/31"
+
+[rule]
+author = ["Elastic", "Damian Villarreal"]
+description = """
+Identifies a process kill aimed at a rival cryptominer by name, the clean-up step that Linux cryptojacking droppers run
+before starting their own XMRig.
+"""
+false_positives = [
+    """
+    Incident response or clean-up scripts that remove miners (real miner activity, but authorized); allow-list them by
+    script path or parent process
+    """,
+    """
+    An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or
+    cpuminer/minerd)
+    """,
+    """
+    Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing;
+    allow-list them by parent process or path
+    """,
+    """
+    A shell line that signals another process and also names a listed miner or pool, for example one that reloads a
+    service with kill -HUP and then greps a log for xmrig
+    """,
+    "A miner's own start or health check script that uses kill -0 to test whether the miner still runs",
+    """
+    A kill command that is only text in a shell line, such as a commit message, a note written with a here-document,
+    grep -E 'stop|kill xmrig' or echo sudo pkill xmrig
+    """,
+    "A script that checks with command -v kill whether the command exists and also names a listed miner",
+]
+from = "now-9m"
+index = [
+    "logs-endpoint.events.process*",
+    "endgame-*",
+    "logs-crowdstrike.fdr*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Competing Cryptominer Purge on Linux"
+note = """## Triage and analysis
+
+### Investigating Competing Cryptominer Purge on Linux
+
+A command line on a Linux host names a miner such as kinsing, kdevtmpfsi or xmrig together with pkill, killall or kill, or asks systemctl to stop, disable, mask or kill a c3pool unit. Droppers do this to rival miners before they install their own. Check whether the command worked and on what, what started it, and whether a miner was installed after it.
+
+### Possible investigation steps
+
+- Read `process.command_line` in full, and check that `process.executable` is where that program is normally installed.
+- Follow `process.parent.executable` and the rest of the process tree to find what started it, such as a shell, a script, a scheduled task or service, a remote session or a web application.
+- Identify the account in `user.name` and decide whether it is expected to run this on this host.
+- Look for other alerts and for new files, network connections and persistence on the host around the time of the alert.
+- Search other hosts for the same command line, file hash or network destination.
+
+### False positive analysis
+
+- Incident response or clean-up scripts that remove miners (real miner activity, but authorized); allow-list them by script path or parent process.
+- An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or cpuminer/minerd).
+- Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing; allow-list them by parent process or path.
+- A shell line that signals another process and also names a listed miner or pool, for example one that reloads a service with kill -HUP and then greps a log for xmrig.
+- A miner's own start or health check script that uses kill -0 to test whether the miner still runs.
+- A kill command that is only text in a shell line, such as a commit message, a note written with a here-document, grep -E 'stop|kill xmrig' or echo sudo pkill xmrig.
+- A script that checks with command -v kill whether the command exists and also names a listed miner.
+
+### What this rule does not cover
+
+- for example, a shell's own kill command behind a wrapper that is not listed, such as ssh, runuser or find -exec.
+- The same kill behind su with another user name than root before -c, in some cases behind sudo -u with another name and a second wrapper or more than three options, or where a value with a blank in quotes (X='a b') stands next to some wrappers or three times in a row, or a redirect goes to a file name with a blank.
+- A kill command that comes from a variable ($SUDO counts directly before the kill, but mostly not with options or another wrapper).
+- Process IDs that are read from a file, when the command line names no miner or pool.
+- A line that only writes the command for another shell to run, as into a crontab or a pipe to sh; a pkill that it starts later matches.
+- A script file whose awk runs the kill, where awk is not BusyBox; BusyBox awk matches when a string ends with the kill and its options, as in system("kill -9 "$1), also when it only prints that string, but mostly not when the string has a % format or inner quotes.
+
+### Response and remediation
+
+- If the activity is not authorized, isolate the Linux host and end the process and what it started.
+- Keep copies of the malicious files and scripts for analysis, then remove them and any persistence that starts them again. Leave programs that belong to the system in place.
+- Find how the attacker got in, close that path, and reset the credentials the host held.
+- Restore the host to a known good state, and add what you found (addresses, hashes, file names) to your blocklists.
+"""
+references = [
+    "https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html",
+    "https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/",
+    "https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules-threat-hunting/linux/process_creation/proc_creation_lnx_susp_process_termination_via_kill.yml",
+]
+risk_score = 73
+rule_id = "4036c6d1-0ff8-5fce-a39f-ad9f6f1dc216"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect, either "Traditional Endpoints" or "Cloud Workloads".
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/8.10/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+  event.action in ("exec", "exec_event", "start", "ProcessRollup2", "executed", "process_started") and
+  (
+    (
+      (
+        process.name : ("pkill", "killall", "kill") or
+        (
+          process.name : ("pgrep", "busybox") and
+          process.command_line regex """(\S*/)?(busybox\s+)?((pkill|killall|kill)\s|awk\s[\s\S]*\"([^\"]*[\s;\&\|/])?kill\s[A-Z\dns \-]*\").*"""
+        ) or
+        (
+          (
+            process.name : ("sh", "bash", "dash") or
+            (
+              process.name : "busybox" and
+              process.command_line regex """(\S*busybox\s+)?(\S*[/\-])?(ba|da|a|hu)?sh\s.*"""
+            )
+          ) and
+          (
+            process.command_line regex """(((\S*busybox\s+)?\S+(\s+(-([abd-z]*o\s+[a-z]+|-\S+|[^\sc\-][^\sc]*)))*\s+-[abd-z]*c[a-z]*|.*([\s;\&\|\(\)`\"']|\#01[12])(env|nice|nohup|setsid|exec(\s+-a\s+\S+)?|sudo|doas|xargs))(\s+-[CDIdug]\s+[^\s\-]\S*|\s+-[LnPs]\s+[\d\$]\S*|\s+-\S+){0,3}\s+([\"']\s*)?|.*([;\|\(\)`]|[^\<\>]\&|[\s;\&\|\(\)`\"']\{\s|[^\S ]|\#01[12](\{\s)?)[ \"']*)(\$\{?\w+\}?[\"']? +)?(/[\w\./\-]*/|\\)?(pkill|killall|kill)([\s;\&\|\)\<\>`\"'\#].*)?""" or
+            process.command_line regex """(\S+\s([^\-]|-(-\S*|[^\sc\-]*)\s)*-[abd-z]*c[a-z]*\s(-- )?|.*[;\|\(\)`]|.*[^\<\>]\&|.*[\s;\&\|\(\)`\"']\{\s|.*[^\S ]|.*\#01[12](\{\s)?)[ \"']*((((/[\w\./\-]*/)?(if|elif|while|until|then|do|else|time|eval|builtin|env|nice|nohup|setsid|exec|command|!|sudo|doas|xargs|timeout|stdbuf|busybox|su|trap|nsenter|unshare|ionice|taskset|(ba|da|a)?sh|(chroot|flock)( +[\-\d][\w:=\.\-]*)*[ \"']+[/\$\.a-z][\w\./\{\}\-]*)|\d?[\<\>]+\&?[ \"']*([^\s;\&\|\<\>\(\)`\#\{\"']|\$\{)+)[\"']?(\s[ \"']*([\-\d\.\$%][\w\.,:=/%\{\}\-]*|\{\}|[A-Z]+|root)[\"']?)*|[a-zA-Z_]\w*=([^\s;\&\|\(\)`\#\{]|\$\{)*) [ \"']*)+(/[\w\./\-]*/|\\)?(pkill|killall|kill)([\s;\&\|\)\<\>`\"'\#].*)?""" or
+            process.command_line regex """.*(\s-[abd-z]*c[a-z]*\s(-- )?|[;\|\(\)`]|[^\<\>]\&|[\s;\&\|\(\)`\"']\{\s|[^\S ]|\#01[12](\{\s)?)[ \"']*((if|then|do|else|!|env|sudo|\w+=[\w\./\~,\-]*) +)*(\w+=(\"[^\"]*\"|'[^']*') +){1,2}((exec|command|sudo|env|nice|nohup|timeout|\w+=[\w\./\~,\-]*|-[\w=\-]*|\d\w*|\d?[\<\>]+ *[\w\./\&\-]+) +)*([\"'] *)?(/[\w\./\-]*/|\\)?(pkill|killall|kill)([\s;\&\|\)\<\>`\"'\#].*)?""" or
+            process.command_line regex """\S+\s+(-\S+\s+){0,9}([\-\+]O\s+\w+|\+[a-z]+(\s+[a-z]+)?|--(rc|init-)file\s+\S+)\s+(-\S+\s+)*-[abd-z]*c[a-z]*\s+(-- )?([\"']\s*)?(/[\w\./\-]*/|\\)?(pkill|killall|kill)([\s;\&\|\)\<\>`\"'\#].*)?"""
+          )
+        )
+      ) and
+      process.command_line : (
+        "*kdevtmpfsi*", "*kingsin*", "*kinsin*", "*kthreaddi*", "*dbused*", "*pdefenderd*", "*updatecheckerd*",
+        "*phpguard*", "*xmrig*", "*xmr-stak*", "*minerd*", "*c3pool*", "*supportxmr*", "*nanopool*", "*moneroocean*",
+        "*stratum*", "*meminitsrv*", "*hezb*", "*bashirc*", "*crypto-pool*"
+      )
+    ) or
+    (
+      process.name : "systemctl" and
+      process.command_line : "*c3pool*" and
+      process.command_line : ("* stop *", "* disable *", "* mask *", "* kill *")
+    )
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1489"
+name = "Service Stop"
+reference = "https://attack.mitre.org/techniques/T1489/"
+
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+[[rule.threat.technique.subtechnique]]
+id = "T1496.001"
+name = "Compute Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+

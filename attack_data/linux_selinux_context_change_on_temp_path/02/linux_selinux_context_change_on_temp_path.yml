@@ -1,0 +1,18 @@
+author: Damian Villarreal, VISI
+id: e603db14-27ac-537f-9685-a5fb5f273e54
+date: '2026-12-24'
+description: 'SELinux Context Change or Relabel Applied to a File in a Temporary Directory: chcon relabels a dropped binary in /tmp as bin_t; chcon copies the sshd label onto a file in /var/tmp; runcon starts a /dev/shm payload unconfined; setfattr writes security.selinux on a dropped file. Recorded on Debian 13, Sysmon for Linux, auditd, with harmless stand-ins and no internet access.'
+environment: visi_range
+directory: linux_selinux_context_change_on_temp_path
+mitre_technique:
+    - T1222.002
+    - T1685
+datasets:
+    -   name: sysmon_linux
+        path: /datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/sysmon_linux.log
+        sourcetype: sysmon:linux
+        source: Syslog:Linux-Sysmon/Operational
+    -   name: linux_auditd
+        path: /datasets/attack_techniques/T1222.002/linux_selinux_context_change_on_temp_path/linux_auditd.log
+        sourcetype: auditd
+        source: auditd
