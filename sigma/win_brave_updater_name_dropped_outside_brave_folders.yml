@@ -52,7 +52,7 @@ falsepositives:
   - Brave's installer where the user's TEMP was moved to a folder that is not named Temp
   - A Brave release that puts a program directly in AppData\Local\BraveSoftware (none is known)
 level: medium
-x_expected_alert_scenario: A file named BraveUpdate with a program extension (.exe, .com, .scr or .pif) was created, changed or renamed outside the folders that Brave's updater uses, or a file with such an extension and any name directly in AppData\Local\BraveSoftware. In the installer's temporary folders only BraveUpdate.exe is left out. Either can be malware that hides behind Brave's name, so check that it is a program, which process made the change and whether Brave signed it.
+x_expected_alert_scenario: A file named BraveUpdate with a program extension (.exe, .com, .scr or .pif) was created, changed or renamed outside the updater and installer paths that this rule leaves out, or a file with such an extension and any name directly in AppData\Local\BraveSoftware. In the installer's temporary folders only BraveUpdate.exe is left out. Either can be malware that hides behind Brave's name, so check that it is a program, which process made the change and whether Brave signed it.
 x_performance_impact: Low - a few short regexes and plain text comparisons on the path of file events.
 x_visi_ai_drafted: true
 x_visi_drafted_by: claude-opus-5-5
